@@ -2,7 +2,8 @@
 #
 #   docker build -f apps/rivet-cloud/Dockerfile -t rivet-cloud .
 #
-# or let deploy/compose.yaml build it. The program runs as its own user, keeps everything in
+# or let deploy/compose.build.yaml build it. Either compiles Rust (about 4 GB of RAM, many minutes),
+# so never on a production host: deploy/compose.yaml pulls the image GitHub builds instead. The program runs as its own user, keeps everything in
 # /data, and listens on port 8080 for a proxy that adds HTTPS (Coolify's, Caddy, tailscale serve).
 
 FROM rust:1-slim-trixie AS build

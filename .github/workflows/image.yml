@@ -1,0 +1,128 @@
+name: Rivet Cloud image
+
+# Builds Rivet Cloud's image on GitHub's runners, for amd64 and arm64, so a server never has to
+# compile it. From main, and only while the repository variable RIVET_CLOUD_PUBLISH is 1, it is
+# pushed to ghcr.io/rivetsoft/rivet-cloud as :edge and :sha-<short commit>; never :latest. Without
+# the variable, and on pull requests, the image is built and started once to check it, then dropped.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/rivet-cloud/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/rivet-cloud-image.yml
+  pull_request:
+    paths:
+      - apps/rivet-cloud/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/rivet-cloud-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rivet-cloud-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/rivetsoft/rivet-cloud
+  PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.RIVET_CLOUD_PUBLISH == '1' }}
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Sign in to ghcr.io
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Each architecture builds natively on its own runner and is pushed by digest alone; the
+      # publish job below puts the two under one set of tags.
+      - name: Build
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/rivet-cloud/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          labels: org.opencontainers.image.source=https://github.com/rivetsoft/apps
+          cache-from: type=gha,scope=rivet-cloud-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=rivet-cloud-${{ matrix.arch }}
+          outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) || 'type=docker,name=rivet-cloud:check' }}
+
+      - name: The image starts and answers its health check
+        if: env.PUBLISH != 'true'
+        run: |
+          docker run -d --name rivet-cloud -p 127.0.0.1:8080:8080 rivet-cloud:check
+          for i in $(seq 30); do
+            curl -fsS http://127.0.0.1:8080/health && exit 0
+            sleep 1
+          done
+          docker logs rivet-cloud
+          exit 1
+
+      - name: Keep the digest
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: mkdir -p /tmp/digests && touch "/tmp/digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@v4
+        if: env.PUBLISH == 'true'
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish :edge
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.RIVET_CLOUD_PUBLISH == '1'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag both architectures as :edge and :sha-<short commit>
+        working-directory: /tmp/digests
+        run: |
+          docker buildx imagetools create -t "$IMAGE:edge" -t "$IMAGE:sha-${GITHUB_SHA::7}" $(printf "$IMAGE@sha256:%s " *)
+          docker buildx imagetools inspect "$IMAGE:edge"
