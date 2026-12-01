@@ -3,19 +3,22 @@
 # SERVICE_URL_RIVET_CLOUD_8080. Without Coolify, add compose.local.yaml to reach it on this
 # machine, and put HTTPS in front of it. The steps are in apps/rivet-cloud/README.md.
 #
-# Until images are published, Docker builds it from the repository: from GitHub by default, or
-# from a checkout when RIVET_CLOUD_SOURCE names one (RIVET_CLOUD_SOURCE=../../.. from this folder).
+# It pulls the image GitHub builds from main and never compiles anything on this machine. To build
+# from source instead, see compose.build.yaml, and never do that on a server that hosts anything else.
 services:
   rivet-cloud:
-    build:
-      context: ${RIVET_CLOUD_SOURCE:-https://github.com/rivetsoft/apps.git#main}
-      dockerfile: apps/rivet-cloud/Dockerfile
-    image: rivet-cloud:local
+    image: ghcr.io/rivetsoft/rivet-cloud:edge
     restart: unless-stopped
     environment:
       - SERVICE_URL_RIVET_CLOUD_8080
     volumes:
       - rivet-cloud-data:/data
+    # A ceiling, so the server can never take a host's memory or processors from what else runs there.
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1"
     healthcheck:
       test: ["CMD", "rivet-cloud", "health"]
       interval: 30s

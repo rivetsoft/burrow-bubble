@@ -39,12 +39,18 @@ teammates and sharing.
 1. In your project, add a new resource: **Docker Compose Empty**.
 2. Paste in [`deploy/compose.yaml`](deploy/compose.yaml) and save.
 3. Give the `rivet-cloud` service a domain. Coolify's proxy adds HTTPS.
-4. Deploy. The first build takes several minutes.
+4. Deploy. Coolify pulls the image, `ghcr.io/rivetsoft/rivet-cloud:edge`, which GitHub builds
+   from `main`; nothing is compiled on your server.
 5. Open the service's **Logs**, find the line with the setup code, then open your domain and
    enter it.
 
-Your data lives in the `rivet-cloud-data` volume. Until images are published, Coolify builds the
-image from this repository's `main` branch.
+Your data lives in the `rivet-cloud-data` volume. The server is held to 512 MB of memory and one
+processor, so it can't crowd out what else runs on the host.
+
+> **Never build Rivet Cloud on a server that runs anything else.** Building it compiles Rust: it
+> needs about 4 GB of RAM and takes many minutes, and on a busy server it can take down every site
+> and service there until it ends. `compose.yaml` only pulls the image; `compose.build.yaml` builds
+> from source, and belongs on a computer of your own.
 
 ## Running it with Docker Compose
 
@@ -52,12 +58,19 @@ From a checkout of this repository:
 
 ```sh
 cd apps/rivet-cloud/deploy
-RIVET_CLOUD_SOURCE=../../.. docker compose -f compose.yaml -f compose.local.yaml up -d --build
+docker compose -f compose.yaml -f compose.local.yaml up -d
 docker compose logs rivet-cloud    # the setup code
 ```
 
 Then open http://127.0.0.1:8080 on that machine. To reach it from other devices, put HTTPS in front
 of port 8080: `tailscale serve --bg 8080` for a box at home, or Caddy for a server with a domain.
+
+To run your own checkout instead of the published image, add `compose.build.yaml`, on a computer of
+your own, never on a production host:
+
+```sh
+RIVET_CLOUD_SOURCE=../../.. docker compose -f compose.yaml -f compose.build.yaml -f compose.local.yaml up -d --build
+```
 
 ## Running it without Docker
 
@@ -66,8 +79,9 @@ cargo build --release -p rivet-cloud
 target/release/rivet-cloud serve --data ~/rivet-cloud --listen 127.0.0.1:8080
 ```
 
-`rivet-cloud --help` lists the commands. `RIVET_CLOUD_DATA` and `RIVET_CLOUD_LISTEN` do what
-`--data` and `--listen` do.
+The build has the same needs (about 4 GB of RAM, many minutes), so build it somewhere other than
+the server, then copy the program over. `rivet-cloud --help` lists the commands. `RIVET_CLOUD_DATA`
+and `RIVET_CLOUD_LISTEN` do what `--data` and `--listen` do.
 
 ## What it keeps
 
