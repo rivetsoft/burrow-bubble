@@ -213,16 +213,17 @@ impl Cloud {
         }
         let person_name = clean_name(person_name, "Your name")?;
         let device_name = clean_name(device_name, "The device's name")?;
-        let person = self.id();
-        let instance = self.id();
+        let (person, instance, device, token) = (self.id(), self.id(), self.id(), self.token());
         store::make_private_dir(&store::instance_dir(&self.data, &instance)).map_err(Error::Internal)?;
+        // The owner and their first device are made together, so a failed write leaves the
+        // server with no owner and the same setup code still working.
         let tx = self.db.transaction()?;
         tx.execute("INSERT INTO people (id, name, role, instance, created) VALUES (?1, ?2, 'owner', ?3, ?4)", params![person, person_name, instance, now])?;
+        insert_device(&tx, &device, &token, &person, &device_name, Kind::Computer, now)?;
         tx.commit()?;
         self.setup = None;
-        let joined = self.add_device(&person, &device_name, Kind::Computer, now)?;
-        self.audit(now, Some(&person), Some(&joined.session.device), "set up", "");
-        Ok(joined)
+        self.audit(now, Some(&person), Some(&device), "set up", "");
+        Ok(Joined { session: self.session(&token, now)?, token })
     }
 
     /// Checks a device's token and notes that it was seen.
@@ -257,7 +258,7 @@ impl Cloud {
         };
         let secret = self.token();
         let expires = now + PAIRING_LIFE;
-        self.db.execute("INSERT INTO pairings (id, person, secret, code, kind, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![self.id(), by.person, hash(&secret), hash(&code), kind.as_str(), expires])?;
+        self.db.execute("INSERT INTO pairings (id, person, device, secret, code, kind, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![self.id(), by.person, by.device, hash(&secret), hash(&code), kind.as_str(), expires])?;
         self.audit(now, Some(&by.person), Some(&by.device), "started pairing", kind.as_str());
         Ok(Pairing { code, secret, expires })
     }
@@ -273,11 +274,15 @@ impl Cloud {
             return Err(Error::Forbidden("That code doesn't match a pairing, or it has expired. Make a new one on a paired device.".into()));
         };
         let device_name = clean_name(device_name, "The device's name")?;
-        self.db.execute("DELETE FROM pairings WHERE id = ?1", [&pairing])?;
+        let (device, token) = (self.id(), self.token());
+        // The pairing is used up in the same step that makes the device.
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM pairings WHERE id = ?1", [&pairing])?;
+        insert_device(&tx, &device, &token, &person, &device_name, Kind::parse(&kind).unwrap_or(Kind::Phone), now)?;
+        tx.commit()?;
         self.pair_misses = Misses::default();
-        let joined = self.add_device(&person, &device_name, Kind::parse(&kind).unwrap_or(Kind::Phone), now)?;
-        self.audit(now, Some(&person), Some(&joined.session.device), "paired", &kind);
-        Ok(joined)
+        self.audit(now, Some(&person), Some(&device), "paired", &kind);
+        Ok(Joined { session: self.session(&token, now)?, token })
     }
 
     /// The person's devices, newest first.
@@ -311,14 +316,6 @@ impl Cloud {
         Ok(())
     }
 
-    fn add_device(&mut self, person: &str, name: &str, kind: Kind, now: i64) -> Result<Joined, Error> {
-        let token = self.token();
-        let device = self.id();
-        self.db.execute("INSERT INTO devices (id, person, name, kind, scope, token, created, last_seen) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)", params![device, person, name, kind.as_str(), kind.scope().as_str(), hash(&token), now])?;
-        let session = self.session(&token, now)?;
-        Ok(Joined { token, session })
-    }
-
     fn audit(&self, now: i64, person: Option<&str>, device: Option<&str>, action: &str, detail: &str) {
         let _ = self.db.execute("INSERT INTO audit (at, person, device, action, detail) VALUES (?1, ?2, ?3, ?4, ?5)", params![now, person, device, action, detail]);
     }
@@ -349,6 +346,11 @@ impl Cloud {
             }
         }
     }
+}
+
+fn insert_device(db: &Connection, device: &str, token: &str, person: &str, name: &str, kind: Kind, now: i64) -> Result<(), Error> {
+    db.execute("INSERT INTO devices (id, person, name, kind, scope, token, created, last_seen) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)", params![device, person, name, kind.as_str(), kind.scope().as_str(), hash(token), now])?;
+    Ok(())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -493,6 +495,18 @@ mod tests {
     }
 
     #[test]
+    fn forgetting_a_device_cancels_the_pairings_it_made() {
+        let (mut c, _s) = cloud("forget-pairings");
+        let me = owner(&mut c).session;
+        let p = c.start_pairing(&me, Kind::Computer, 1000).unwrap();
+        let laptop = c.pair(&p.code, "Laptop", 1001).unwrap().session;
+        // A stolen laptop makes a pairing just before it's forgotten; the pairing goes with it.
+        let stolen = c.start_pairing(&laptop, Kind::Computer, 1002).unwrap();
+        c.forget(&me, &laptop.device, 1003).unwrap();
+        assert!(matches!(c.pair(&stolen.secret, "Again", 1004), Err(Error::Forbidden(_))));
+    }
+
+    #[test]
     fn a_forgotten_token_stops_working() {
         let (mut c, _s) = cloud("forget");
         let me = owner(&mut c).session;
@@ -508,7 +522,8 @@ mod tests {
         let (mut c, _s) = cloud("others");
         let me = owner(&mut c).session;
         c.db.execute("INSERT INTO people (id, name, role, instance, created) VALUES ('sam', 'Sam', 'teammate', 'sam-instance', 1)", []).unwrap();
-        let sam = c.add_device("sam", "Sam's phone", Kind::Phone, 1).unwrap().session;
+        insert_device(&c.db, "sams-phone", "sams-token", "sam", "Sam's phone", Kind::Phone, 1).unwrap();
+        let sam = c.session("sams-token", 1).unwrap();
         assert_eq!(c.forget(&me, &sam.device, 1005), Err(Error::NotFound));
         let mine = c.devices(&me).unwrap();
         assert!(mine.as_array().unwrap().iter().all(|d| d["id"] != sam.device.as_str()));

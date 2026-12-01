@@ -33,6 +33,8 @@ pub const MIGRATIONS: &[&str] = &[
     CREATE TABLE pairings (
         id TEXT PRIMARY KEY,
         person TEXT NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+        -- The device that made it: forgetting that device cancels its pairings.
+        device TEXT NOT NULL REFERENCES devices (id) ON DELETE CASCADE,
         secret TEXT NOT NULL UNIQUE,
         code TEXT NOT NULL,
         kind TEXT NOT NULL CHECK (kind IN ('computer', 'phone')),
@@ -75,7 +77,7 @@ pub fn make_private_dir(dir: &Path) -> Result<(), String> {
     if !dir.is_dir() {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| format!("Couldn't make {}: {e}", dir.display()))?;
     }
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| format!("Couldn't make {} private to this server: {e}", dir.display()))?;
     Ok(())
 }
 
