@@ -1,0 +1,523 @@
+//! Who may use the server: the owner's setup code, pairing new devices, and device tokens.
+//!
+//! There are no passwords. On first start the server prints a setup code to its log; whoever
+//! enters it becomes the owner, and that browser or computer becomes their first device. Every
+//! other device pairs with a short code, or a link, made on a device that's already paired. A
+//! device keeps a random token; the server keeps only its SHA-256 digest.
+
+use crate::store;
+use ring::digest::{SHA256, digest};
+use ring::rand::{SecureRandom, SystemRandom};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+/// How long a setup code is good for, in seconds.
+pub const SETUP_LIFE: i64 = 30 * 60;
+/// How long a pairing code or link is good for, in seconds.
+pub const PAIRING_LIFE: i64 = 2 * 60;
+/// Wrong codes in a row before codes are refused for a while.
+const MISSES: u32 = 5;
+const LOCKOUT: i64 = 15 * 60;
+/// The longest name a person or device may have, in characters.
+const NAME_MAX: usize = 60;
+
+#[derive(Debug, PartialEq)]
+pub enum Error {
+    BadRequest(String),
+    /// No token, or one the server doesn't know.
+    Unauthorized,
+    Forbidden(String),
+    /// Also what another person's things answer, so their ids can't be probed.
+    NotFound,
+    Conflict(String),
+    TooMany(String),
+    Internal(String),
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Error::Internal(e.to_string())
+    }
+}
+
+/// What a device may do. A computer has the person's full rights; a phone reads and writes the
+/// person's things but can't pair devices or change the server.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Scope {
+    Full,
+    Phone,
+}
+
+impl Scope {
+    fn as_str(self) -> &'static str {
+        match self {
+            Scope::Full => "full",
+            Scope::Phone => "phone",
+        }
+    }
+    fn parse(s: &str) -> Scope {
+        if s == "full" { Scope::Full } else { Scope::Phone }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Computer,
+    Phone,
+}
+
+impl Kind {
+    pub fn parse(s: &str) -> Option<Kind> {
+        match s {
+            "computer" => Some(Kind::Computer),
+            "phone" => Some(Kind::Phone),
+            _ => None,
+        }
+    }
+    fn as_str(self) -> &'static str {
+        match self {
+            Kind::Computer => "computer",
+            Kind::Phone => "phone",
+        }
+    }
+    fn scope(self) -> Scope {
+        match self {
+            Kind::Computer => Scope::Full,
+            Kind::Phone => Scope::Phone,
+        }
+    }
+}
+
+/// The device a request came from, and whose it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Session {
+    pub person: String,
+    pub person_name: String,
+    pub role: String,
+    pub instance: Option<String>,
+    pub device: String,
+    pub device_name: String,
+    pub scope: Scope,
+}
+
+impl Session {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "person": { "id": self.person, "name": self.person_name, "role": self.role },
+            "device": { "id": self.device, "name": self.device_name, "scope": self.scope.as_str() },
+        })
+    }
+}
+
+/// A device that has just joined: the token is shown to it once and never again.
+#[derive(Debug)]
+pub struct Joined {
+    pub token: String,
+    pub session: Session,
+}
+
+/// A pairing a paired device made for a new one.
+#[derive(Debug)]
+pub struct Pairing {
+    pub code: String,
+    pub secret: String,
+    pub expires: i64,
+}
+
+#[derive(Default)]
+struct Misses {
+    count: u32,
+    locked_until: i64,
+}
+
+impl Misses {
+    fn check(&mut self, now: i64) -> Result<(), Error> {
+        if now < self.locked_until {
+            let minutes = (self.locked_until - now + 59) / 60;
+            return Err(Error::TooMany(format!("Too many wrong codes. Try again in {minutes} minutes.")));
+        }
+        if self.locked_until != 0 {
+            *self = Misses::default();
+        }
+        Ok(())
+    }
+    fn miss(&mut self, now: i64) {
+        self.count += 1;
+        if self.count >= MISSES {
+            self.locked_until = now + LOCKOUT;
+        }
+    }
+}
+
+pub struct Cloud {
+    pub data: PathBuf,
+    db: Connection,
+    random: SystemRandom,
+    /// The setup code and when it stops working, while the server has no owner. Kept only in
+    /// memory: a restart prints a new one.
+    setup: Option<(String, i64)>,
+    setup_misses: Misses,
+    pair_misses: Misses,
+}
+
+impl Cloud {
+    pub fn open(data: PathBuf, now: i64) -> Result<Cloud, String> {
+        let db = store::open(&data, now)?;
+        let mut cloud = Cloud { data, db, random: SystemRandom::new(), setup: None, setup_misses: Misses::default(), pair_misses: Misses::default() };
+        if !cloud.has_owner().map_err(|e| format!("{e:?}"))? {
+            cloud.new_setup_code(now, false);
+        }
+        Ok(cloud)
+    }
+
+    pub fn has_owner(&self) -> Result<bool, Error> {
+        Ok(self.db.query_row("SELECT count(*) FROM people WHERE role = 'owner'", [], |r| r.get::<_, i64>(0))? > 0)
+    }
+
+    /// The setup code to print, while there is no owner.
+    pub fn setup_code(&self) -> Option<&str> {
+        self.setup.as_ref().map(|(c, _)| c.as_str())
+    }
+
+    /// A new setup code. The server prints the first one once it's listening.
+    fn new_setup_code(&mut self, now: i64, announce: bool) {
+        let n = self.number(1_000_000);
+        self.setup = Some((format!("{:03}-{:03}", n / 1000, n % 1000), now + SETUP_LIFE));
+        if announce {
+            self.announce_setup();
+        }
+    }
+
+    /// Prints the setup code to the log, which is where the owner finds it.
+    pub fn announce_setup(&self) {
+        if let Some(code) = self.setup_code() {
+            eprintln!("Rivet Cloud is ready to set up. Open this server's address and enter {code} to become its owner. The code works for 30 minutes.");
+        }
+    }
+
+    /// Makes the owner, their instance and their first device, from the code in the log.
+    pub fn set_up(&mut self, code: &str, person_name: &str, device_name: &str, now: i64) -> Result<Joined, Error> {
+        if self.has_owner()? {
+            return Err(Error::Conflict("This server already has an owner. Pair this device from one of theirs.".into()));
+        }
+        self.setup_misses.check(now)?;
+        let (want, until) = self.setup.clone().ok_or_else(|| Error::Internal("no setup code".into()))?;
+        if now >= until {
+            self.new_setup_code(now, true);
+            return Err(Error::Forbidden("That setup code has expired. There's a new one in the server's log.".into()));
+        }
+        if digits(code) != digits(&want) {
+            self.setup_misses.miss(now);
+            return Err(Error::Forbidden("That isn't the setup code. Check the server's log for the current one.".into()));
+        }
+        let person_name = clean_name(person_name, "Your name")?;
+        let device_name = clean_name(device_name, "The device's name")?;
+        let person = self.id();
+        let instance = self.id();
+        store::make_private_dir(&store::instance_dir(&self.data, &instance)).map_err(Error::Internal)?;
+        let tx = self.db.transaction()?;
+        tx.execute("INSERT INTO people (id, name, role, instance, created) VALUES (?1, ?2, 'owner', ?3, ?4)", params![person, person_name, instance, now])?;
+        tx.commit()?;
+        self.setup = None;
+        let joined = self.add_device(&person, &device_name, Kind::Computer, now)?;
+        self.audit(now, Some(&person), Some(&joined.session.device), "set up", "");
+        Ok(joined)
+    }
+
+    /// Checks a device's token and notes that it was seen.
+    pub fn session(&self, token: &str, now: i64) -> Result<Session, Error> {
+        let session = self
+            .db
+            .query_row(
+                "SELECT p.id, p.name, p.role, p.instance, d.id, d.name, d.scope
+                 FROM devices d JOIN people p ON p.id = d.person WHERE d.token = ?1",
+                [hash(token)],
+                |r| Ok(Session { person: r.get(0)?, person_name: r.get(1)?, role: r.get(2)?, instance: r.get(3)?, device: r.get(4)?, device_name: r.get(5)?, scope: Scope::parse(&r.get::<_, String>(6)?) }),
+            )
+            .optional()?
+            .ok_or(Error::Unauthorized)?;
+        self.db.execute("UPDATE devices SET last_seen = ?1 WHERE id = ?2", params![now, session.device])?;
+        Ok(session)
+    }
+
+    /// A code and a link a new device can pair with, for the next two minutes.
+    pub fn start_pairing(&mut self, by: &Session, kind: Kind, now: i64) -> Result<Pairing, Error> {
+        if by.scope != Scope::Full {
+            return Err(Error::Forbidden("A phone can't pair other devices. Pair from a computer.".into()));
+        }
+        self.db.execute("DELETE FROM pairings WHERE expires <= ?1", [now])?;
+        let code = loop {
+            let n = self.number(1_000_000);
+            let code = format!("{n:06}");
+            let taken: i64 = self.db.query_row("SELECT count(*) FROM pairings WHERE code = ?1", [hash(&code)], |r| r.get(0))?;
+            if taken == 0 {
+                break code;
+            }
+        };
+        let secret = self.token();
+        let expires = now + PAIRING_LIFE;
+        self.db.execute("INSERT INTO pairings (id, person, secret, code, kind, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![self.id(), by.person, hash(&secret), hash(&code), kind.as_str(), expires])?;
+        self.audit(now, Some(&by.person), Some(&by.device), "started pairing", kind.as_str());
+        Ok(Pairing { code, secret, expires })
+    }
+
+    /// Pairs a new device with a code or the secret from a pairing link. Either works once.
+    pub fn pair(&mut self, code_or_secret: &str, device_name: &str, now: i64) -> Result<Joined, Error> {
+        self.pair_misses.check(now)?;
+        let given = code_or_secret.trim();
+        let key = if given.len() == 64 { hash(given) } else { hash(&digits(given)) };
+        let found: Option<(String, String, String)> = self.db.query_row("SELECT id, person, kind FROM pairings WHERE (secret = ?1 OR code = ?1) AND expires > ?2", params![key, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+        let Some((pairing, person, kind)) = found else {
+            self.pair_misses.miss(now);
+            return Err(Error::Forbidden("That code doesn't match a pairing, or it has expired. Make a new one on a paired device.".into()));
+        };
+        let device_name = clean_name(device_name, "The device's name")?;
+        self.db.execute("DELETE FROM pairings WHERE id = ?1", [&pairing])?;
+        self.pair_misses = Misses::default();
+        let joined = self.add_device(&person, &device_name, Kind::parse(&kind).unwrap_or(Kind::Phone), now)?;
+        self.audit(now, Some(&person), Some(&joined.session.device), "paired", &kind);
+        Ok(joined)
+    }
+
+    /// The person's devices, newest first.
+    pub fn devices(&self, by: &Session) -> Result<Value, Error> {
+        let mut stmt = self.db.prepare("SELECT id, name, kind, scope, created, last_seen FROM devices WHERE person = ?1 ORDER BY created DESC, id")?;
+        let rows = stmt.query_map([&by.person], |r| {
+            let id: String = r.get(0)?;
+            Ok(json!({
+                "id": id,
+                "name": r.get::<_, String>(1)?,
+                "kind": r.get::<_, String>(2)?,
+                "scope": r.get::<_, String>(3)?,
+                "created": r.get::<_, i64>(4)?,
+                "last_seen": r.get::<_, i64>(5)?,
+                "this_device": id == by.device,
+            }))
+        })?;
+        Ok(Value::Array(rows.collect::<Result<_, _>>()?))
+    }
+
+    /// Forgets a device: its token stops working at once. A phone may forget only itself.
+    pub fn forget(&self, by: &Session, device: &str, now: i64) -> Result<(), Error> {
+        if by.scope != Scope::Full && device != by.device {
+            return Err(Error::Forbidden("A phone can forget only itself. Forget other devices from a computer.".into()));
+        }
+        let n = self.db.execute("DELETE FROM devices WHERE id = ?1 AND person = ?2", params![device, by.person])?;
+        if n == 0 {
+            return Err(Error::NotFound);
+        }
+        self.audit(now, Some(&by.person), Some(&by.device), "forgot a device", device);
+        Ok(())
+    }
+
+    fn add_device(&mut self, person: &str, name: &str, kind: Kind, now: i64) -> Result<Joined, Error> {
+        let token = self.token();
+        let device = self.id();
+        self.db.execute("INSERT INTO devices (id, person, name, kind, scope, token, created, last_seen) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)", params![device, person, name, kind.as_str(), kind.scope().as_str(), hash(&token), now])?;
+        let session = self.session(&token, now)?;
+        Ok(Joined { token, session })
+    }
+
+    fn audit(&self, now: i64, person: Option<&str>, device: Option<&str>, action: &str, detail: &str) {
+        let _ = self.db.execute("INSERT INTO audit (at, person, device, action, detail) VALUES (?1, ?2, ?3, ?4, ?5)", params![now, person, device, action, detail]);
+    }
+
+    fn bytes<const N: usize>(&self) -> [u8; N] {
+        let mut b = [0u8; N];
+        self.random.fill(&mut b).expect("the system's random number source");
+        b
+    }
+
+    /// 32 random bytes as hex: a device token or a pairing secret.
+    fn token(&self) -> String {
+        hex(&self.bytes::<32>())
+    }
+
+    /// 16 random bytes as hex: an id for a person, instance, device or pairing.
+    fn id(&self) -> String {
+        hex(&self.bytes::<16>())
+    }
+
+    /// A random number below `below`, without the bias a plain remainder has.
+    fn number(&self, below: u64) -> u64 {
+        let zone = u64::MAX - u64::MAX % below;
+        loop {
+            let n = u64::from_le_bytes(self.bytes::<8>());
+            if n < zone {
+                return n % below;
+            }
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hash(s: &str) -> String {
+    hex(digest(&SHA256, s.as_bytes()).as_ref())
+}
+
+/// Only the digits of a code, so "482-913", "482 913" and "482913" are the same.
+fn digits(s: &str) -> String {
+    s.chars().filter(char::is_ascii_digit).collect()
+}
+
+fn clean_name(name: &str, what: &str) -> Result<String, Error> {
+    let name: String = name.trim().chars().filter(|c| !c.is_control()).collect();
+    if name.is_empty() {
+        return Err(Error::BadRequest(format!("{what} can't be empty.")));
+    }
+    if name.chars().count() > NAME_MAX {
+        return Err(Error::BadRequest(format!("{what} can be at most {NAME_MAX} characters.")));
+    }
+    Ok(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn cloud(name: &str) -> (Cloud, Scratch) {
+        let dir = std::env::temp_dir().join(format!("rivet-cloud-auth-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        (Cloud::open(dir.clone(), 1000).unwrap(), Scratch(dir))
+    }
+
+    fn owner(c: &mut Cloud) -> Joined {
+        let code = c.setup_code().unwrap().to_string();
+        c.set_up(&code, "Aaron", "Latitude", 1000).unwrap()
+    }
+
+    #[test]
+    fn setup_makes_the_owner_their_instance_and_first_device() {
+        let (mut c, _s) = cloud("setup");
+        assert!(!c.has_owner().unwrap());
+        let code = c.setup_code().unwrap().to_string();
+        assert_eq!(code.len(), 7);
+        let joined = c.set_up(&code.replace('-', " "), " Aaron ", "Latitude", 1000).unwrap();
+        assert_eq!(joined.token.len(), 64);
+        let s = c.session(&joined.token, 1001).unwrap();
+        assert_eq!((s.person_name.as_str(), s.role.as_str(), s.scope), ("Aaron", "owner", Scope::Full));
+        assert!(store::instance_dir(&c.data, s.instance.as_deref().unwrap()).is_dir());
+        assert!(c.setup_code().is_none());
+        // The token itself is never stored.
+        let stored: String = c.db.query_row("SELECT token FROM devices", [], |r| r.get(0)).unwrap();
+        assert_ne!(stored, joined.token);
+    }
+
+    #[test]
+    fn setup_happens_once() {
+        let (mut c, _s) = cloud("once");
+        owner(&mut c);
+        let again = c.set_up("000-000", "Someone", "Laptop", 1002).unwrap_err();
+        assert!(matches!(again, Error::Conflict(_)));
+    }
+
+    #[test]
+    fn wrong_setup_codes_lock_setup_for_a_while() {
+        let (mut c, _s) = cloud("lock");
+        let code = c.setup_code().unwrap().to_string();
+        let wrong = if code == "000-000" { "111-111" } else { "000-000" };
+        for _ in 0..5 {
+            assert!(matches!(c.set_up(wrong, "A", "B", 1000), Err(Error::Forbidden(_))));
+        }
+        // Even the right code waits out the lock.
+        assert!(matches!(c.set_up(&code, "A", "B", 1000), Err(Error::TooMany(_))));
+        assert!(c.set_up(&code, "A", "B", 1000 + LOCKOUT).is_ok());
+    }
+
+    #[test]
+    fn an_expired_setup_code_is_replaced() {
+        let (mut c, _s) = cloud("expired");
+        let code = c.setup_code().unwrap().to_string();
+        assert!(matches!(c.set_up(&code, "A", "B", 1000 + SETUP_LIFE), Err(Error::Forbidden(_))));
+        let fresh = c.setup_code().unwrap().to_string();
+        assert!(c.set_up(&fresh, "A", "B", 1000 + SETUP_LIFE + 1).is_ok());
+    }
+
+    #[test]
+    fn a_new_device_pairs_once_with_the_code_or_the_link() {
+        let (mut c, _s) = cloud("pair");
+        let me = owner(&mut c).session;
+        let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
+        assert_eq!(p.code.len(), 6);
+        let phone = c.pair(&p.code, "Pixel", 1010).unwrap();
+        assert_eq!(phone.session.scope, Scope::Phone);
+        assert_eq!(phone.session.person, me.person);
+        // A code works once.
+        assert!(matches!(c.pair(&p.code, "Again", 1011), Err(Error::Forbidden(_))));
+        let p = c.start_pairing(&me, Kind::Computer, 1020).unwrap();
+        let laptop = c.pair(&p.secret, "Tower", 1030).unwrap();
+        assert_eq!(laptop.session.scope, Scope::Full);
+        assert_eq!(c.devices(&me).unwrap().as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_pairing_expires_after_two_minutes() {
+        let (mut c, _s) = cloud("pair-expiry");
+        let me = owner(&mut c).session;
+        let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
+        assert!(matches!(c.pair(&p.code, "Pixel", 1000 + PAIRING_LIFE), Err(Error::Forbidden(_))));
+    }
+
+    #[test]
+    fn wrong_pairing_codes_lock_pairing() {
+        let (mut c, _s) = cloud("pair-lock");
+        let me = owner(&mut c).session;
+        let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
+        let wrong = if p.code == "000000" { "111111" } else { "000000" };
+        for _ in 0..5 {
+            assert!(matches!(c.pair(wrong, "Pixel", 1001), Err(Error::Forbidden(_))));
+        }
+        assert!(matches!(c.pair(&p.code, "Pixel", 1002), Err(Error::TooMany(_))));
+    }
+
+    #[test]
+    fn a_phone_cant_pair_devices_or_forget_others() {
+        let (mut c, _s) = cloud("scopes");
+        let me = owner(&mut c).session;
+        let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
+        let phone = c.pair(&p.code, "Pixel", 1001).unwrap().session;
+        assert!(matches!(c.start_pairing(&phone, Kind::Computer, 1002), Err(Error::Forbidden(_))));
+        assert!(matches!(c.forget(&phone, &me.device, 1003), Err(Error::Forbidden(_))));
+        c.forget(&phone, &phone.device, 1004).unwrap();
+    }
+
+    #[test]
+    fn a_forgotten_token_stops_working() {
+        let (mut c, _s) = cloud("forget");
+        let me = owner(&mut c).session;
+        let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
+        let phone = c.pair(&p.code, "Pixel", 1001).unwrap();
+        c.forget(&me, &phone.session.device, 1002).unwrap();
+        assert_eq!(c.session(&phone.token, 1003), Err(Error::Unauthorized));
+        assert_eq!(c.session("not a token", 1003), Err(Error::Unauthorized));
+    }
+
+    #[test]
+    fn another_persons_device_is_not_found() {
+        let (mut c, _s) = cloud("others");
+        let me = owner(&mut c).session;
+        c.db.execute("INSERT INTO people (id, name, role, instance, created) VALUES ('sam', 'Sam', 'teammate', 'sam-instance', 1)", []).unwrap();
+        let sam = c.add_device("sam", "Sam's phone", Kind::Phone, 1).unwrap().session;
+        assert_eq!(c.forget(&me, &sam.device, 1005), Err(Error::NotFound));
+        let mine = c.devices(&me).unwrap();
+        assert!(mine.as_array().unwrap().iter().all(|d| d["id"] != sam.device.as_str()));
+    }
+
+    #[test]
+    fn names_are_trimmed_and_bounded() {
+        assert_eq!(clean_name("  Pixel\u{7}  ", "Name").unwrap(), "Pixel");
+        assert!(clean_name("   ", "Name").is_err());
+        assert!(clean_name(&"x".repeat(61), "Name").is_err());
+    }
+}

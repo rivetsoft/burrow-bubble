@@ -1,0 +1,27 @@
+# Rivet Cloud with Docker Compose. Works pasted into Coolify (a Docker Compose service) and with
+# plain `docker compose up -d`. Coolify gives it a domain with HTTPS through its proxy, from
+# SERVICE_URL_RIVET_CLOUD_8080. Without Coolify, add compose.local.yaml to reach it on this
+# machine, and put HTTPS in front of it. The steps are in apps/rivet-cloud/README.md.
+#
+# Until images are published, Docker builds it from the repository: from GitHub by default, or
+# from a checkout when RIVET_CLOUD_SOURCE names one (RIVET_CLOUD_SOURCE=../../.. from this folder).
+services:
+  rivet-cloud:
+    build:
+      context: ${RIVET_CLOUD_SOURCE:-https://github.com/rivetsoft/apps.git#main}
+      dockerfile: apps/rivet-cloud/Dockerfile
+    image: rivet-cloud:local
+    restart: unless-stopped
+    environment:
+      - SERVICE_URL_RIVET_CLOUD_8080
+    volumes:
+      - rivet-cloud-data:/data
+    healthcheck:
+      test: ["CMD", "rivet-cloud", "health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  rivet-cloud-data:

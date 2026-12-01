@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Rivet Cloud</title>
+<style>
+  :root { --ink: #24121b; --paper: #e9dee5; --white: #f7f2f4; --mauve: #b09aa2; --pink: #d53f8c; color-scheme: light dark; }
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: var(--paper); color: var(--ink); }
+  main { max-width: 30rem; margin: 3rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  .card { background: var(--white); border: 3px solid var(--ink); border-radius: 10px; box-shadow: 5px 5px 0 var(--ink); padding: 1.25rem; margin: 1.25rem 0; }
+  label { display: block; font-weight: 600; margin-top: .75rem; }
+  input { box-sizing: border-box; width: 100%; font: inherit; padding: .5rem; border: 2px solid var(--ink); border-radius: 6px; background: var(--white); color: var(--ink); }
+  button { font: inherit; font-weight: 600; margin-top: 1rem; margin-right: .5rem; padding: .5rem 1rem; border: 2px solid var(--ink); border-radius: 6px; background: var(--pink); color: var(--white); cursor: pointer; }
+  button.quiet { background: transparent; color: var(--ink); }
+  .note { color: #5c4651; margin: .25rem 0 0; }
+  .error { color: #b3261e; font-weight: 600; }
+  .code { font: 700 2.25rem/1.2 ui-monospace, monospace; letter-spacing: .15em; margin: .5rem 0; }
+  .link { word-break: break-all; font-family: ui-monospace, monospace; font-size: .85rem; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .5rem 0; border-top: 1px solid var(--mauve); }
+  li:first-child { border-top: 0; }
+  li button { margin: 0; }
+  [hidden] { display: none !important; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #e9dee5; --paper: #1a0d14; --white: #24121b; }
+    .card { box-shadow: 5px 5px 0 #000; }
+    .note { color: var(--mauve); }
+    .error { color: #ff8a80; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Rivet Cloud</h1>
+  <p class="note" id="who"></p>
+
+  <form class="card" id="setup" hidden>
+    <h2>Set up this server</h2>
+    <p class="note">Enter the setup code from this server's log. You become its owner, and this browser becomes your first device.</p>
+    <label for="setup-code">Setup code</label>
+    <input id="setup-code" autocomplete="one-time-code" inputmode="numeric" required>
+    <label for="setup-name">Your name</label>
+    <input id="setup-name" autocomplete="name" required>
+    <label for="setup-device">This device's name</label>
+    <input id="setup-device" required>
+    <button>Set Up</button>
+    <p class="error" role="alert"></p>
+  </form>
+
+  <form class="card" id="pair" hidden>
+    <h2>Pair this device</h2>
+    <p class="note" id="pair-hint">Enter the code shown on a device that's already paired.</p>
+    <label for="pair-code" id="pair-code-label">Pairing code</label>
+    <input id="pair-code" autocomplete="one-time-code" inputmode="numeric">
+    <label for="pair-device">This device's name</label>
+    <input id="pair-device" required>
+    <button>Pair</button>
+    <p class="error" role="alert"></p>
+  </form>
+
+  <section class="card" id="paired" hidden>
+    <h2>Devices</h2>
+    <ul id="devices"></ul>
+    <div id="pairing-buttons">
+      <button class="quiet" data-kind="computer">Pair a Computer</button>
+      <button class="quiet" data-kind="phone">Pair a Phone</button>
+    </div>
+    <div id="pairing" hidden>
+      <p class="note">On the new device, open this server and enter the code, or open the link. It works once, for 2 minutes.</p>
+      <p class="code" id="pairing-code"></p>
+      <p class="link" id="pairing-link"></p>
+    </div>
+    <p class="error" role="alert"></p>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const secret = location.hash.length > 1 ? location.hash.slice(1) : "";
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify({ ...body, browser: true }) : undefined,
+    credentials: "same-origin",
+  });
+  const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || "The server didn't answer. Try again."), { status: res.status });
+  return data;
+}
+
+function show(id) {
+  for (const s of ["setup", "pair", "paired"]) $(s).hidden = s !== id;
+}
+
+function fail(form, e) {
+  form.querySelector(".error").textContent = e.message;
+}
+
+function ago(seconds) {
+  const s = Math.max(0, Date.now() / 1000 - seconds);
+  if (s < 90) return "now";
+  if (s < 5400) return Math.round(s / 60) + " minutes ago";
+  if (s < 129600) return Math.round(s / 3600) + " hours ago";
+  return Math.round(s / 86400) + " days ago";
+}
+
+async function load() {
+  const health = await api("GET", "/health");
+  if (!health.set_up) return show("setup");
+  let me;
+  try {
+    me = await api("GET", "/api/v1/me");
+  } catch (e) {
+    if (e.status !== 401) throw e;
+    if (secret) {
+      $("pair-hint").textContent = "This link pairs this device. Give it a name.";
+      $("pair-code").hidden = $("pair-code-label").hidden = true;
+    }
+    return show("pair");
+  }
+  history.replaceState(null, "", "/");
+  $("who").textContent = me.device.name + ", paired for " + me.person.name + ".";
+  $("pairing-buttons").hidden = me.device.scope !== "full";
+  const { devices } = await api("GET", "/api/v1/devices");
+  const list = $("devices");
+  list.replaceChildren();
+  for (const d of devices) {
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    text.textContent = d.name + (d.this_device ? " (this device)" : "") + ", " + d.kind + ", seen " + ago(d.last_seen);
+    const forget = document.createElement("button");
+    forget.className = "quiet";
+    forget.textContent = "Forget";
+    forget.hidden = me.device.scope !== "full" && !d.this_device;
+    forget.onclick = async () => {
+      if (forget.dataset.sure !== "yes") {
+        forget.dataset.sure = "yes";
+        forget.textContent = "Forget Device";
+        text.textContent = d.this_device ? "This device will need a new code to connect again." : d.name + " will need a new code to connect again.";
+        return;
+      }
+      try {
+        await api("DELETE", "/api/v1/devices/" + d.id);
+        load();
+      } catch (e) { fail($("paired"), e); }
+    };
+    li.append(text, forget);
+    list.append(li);
+  }
+  show("paired");
+}
+
+$("setup").onsubmit = async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("POST", "/api/v1/setup", { code: $("setup-code").value, name: $("setup-name").value, device: $("setup-device").value });
+    load();
+  } catch (e) { fail($("setup"), e); }
+};
+
+$("pair").onsubmit = async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("POST", "/api/v1/pair", { code: secret || $("pair-code").value, device: $("pair-device").value });
+    load();
+  } catch (e) { fail($("pair"), e); }
+};
+
+for (const b of document.querySelectorAll("[data-kind]")) {
+  b.onclick = async () => {
+    try {
+      const p = await api("POST", "/api/v1/pairings", { kind: b.dataset.kind });
+      $("pairing-code").textContent = p.code.slice(0, 3) + " " + p.code.slice(3);
+      $("pairing-link").textContent = location.origin + p.path;
+      $("pairing").hidden = false;
+    } catch (e) { fail($("paired"), e); }
+  };
+}
+
+load().catch((e) => { $("who").textContent = e.message; });
+</script>
+</body>
+</html>

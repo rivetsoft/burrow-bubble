@@ -1,0 +1,254 @@
+//! The HTTP side: the routes, reading a device's token, and turning results into responses.
+//!
+//! Every route but the page, /health, setup and pairing needs a device token, from an
+//! `Authorization: Bearer` header (apps, curl) or the page's cookie (a browser). The cookie is
+//! HttpOnly and SameSite=Strict, so the page's script can't read it and other sites can't send it.
+
+use crate::auth::{Cloud, Error, Joined, Kind, Session};
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, Json, Path, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+pub type Shared = Arc<Mutex<Cloud>>;
+
+const COOKIE: &str = "rivet_cloud";
+const PAGE: &str = include_str!("page.html");
+
+pub fn router(cloud: Shared) -> Router {
+    Router::new()
+        .route("/", get(page))
+        .route("/pair", get(page))
+        .route("/health", get(health))
+        .route("/api/v1/setup", post(set_up))
+        .route("/api/v1/pair", post(pair))
+        .route("/api/v1/pairings", post(start_pairing))
+        .route("/api/v1/me", get(me))
+        .route("/api/v1/devices", get(devices))
+        .route("/api/v1/devices/{id}", delete(forget))
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .with_state(cloud)
+}
+
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            Error::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
+            Error::Unauthorized => (StatusCode::UNAUTHORIZED, "This device isn't paired with this server. Pair it with a code from a paired device.".to_string()),
+            Error::Forbidden(m) => (StatusCode::FORBIDDEN, m),
+            Error::NotFound => (StatusCode::NOT_FOUND, "Not found.".to_string()),
+            Error::Conflict(m) => (StatusCode::CONFLICT, m),
+            Error::TooMany(m) => (StatusCode::TOO_MANY_REQUESTS, m),
+            Error::Internal(detail) => {
+                eprintln!("Rivet Cloud: {detail}");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong on the server. Its log has the details.".to_string())
+            }
+        };
+        (status, Json(json!({ "error": message }))).into_response()
+    }
+}
+
+fn lock(cloud: &Shared) -> std::sync::MutexGuard<'_, Cloud> {
+    cloud.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn text(body: &Value, key: &str) -> String {
+    body.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+fn token_of(headers: &HeaderMap) -> Option<String> {
+    if let Some(bearer) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")) {
+        return Some(bearer.trim().to_string());
+    }
+    headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|c| c.trim().strip_prefix(&format!("{COOKIE}=")).map(str::to_string))
+}
+
+fn session(cloud: &Shared, headers: &HeaderMap) -> Result<Session, Error> {
+    let token = token_of(headers).ok_or(Error::Unauthorized)?;
+    lock(cloud).session(&token, now())
+}
+
+/// Behind HTTPS (Coolify's proxy, Caddy, tailscale serve), the cookie is marked Secure.
+fn cookie(headers: &HeaderMap, value: &str, max_age: i64) -> HeaderValue {
+    let https = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()) == Some("https");
+    let secure = if https { "; Secure" } else { "" };
+    HeaderValue::from_str(&format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}")).expect("a plain cookie")
+}
+
+/// A browser gets its token as a cookie it can't read; anything else gets it in the reply, once.
+fn joined(headers: &HeaderMap, body: &Value, j: Joined) -> Response {
+    let mut reply = j.session.to_json();
+    if body.get("browser").and_then(Value::as_bool) == Some(true) {
+        let mut res = (StatusCode::CREATED, Json(reply)).into_response();
+        res.headers_mut().insert(header::SET_COOKIE, cookie(headers, &j.token, 400 * 24 * 60 * 60));
+        return res;
+    }
+    reply["token"] = Value::String(j.token);
+    (StatusCode::CREATED, Json(reply)).into_response()
+}
+
+async fn page() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-store"), (header::X_FRAME_OPTIONS, "DENY")], Html(PAGE))
+}
+
+async fn health(State(cloud): State<Shared>) -> Result<Json<Value>, Error> {
+    let owner = lock(&cloud).has_owner()?;
+    Ok(Json(json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION"), "set_up": owner })))
+}
+
+async fn set_up(State(cloud): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
+    let j = lock(&cloud).set_up(&text(&body, "code"), &text(&body, "name"), &text(&body, "device"), now())?;
+    Ok(joined(&headers, &body, j))
+}
+
+async fn pair(State(cloud): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
+    let j = lock(&cloud).pair(&text(&body, "code"), &text(&body, "device"), now())?;
+    Ok(joined(&headers, &body, j))
+}
+
+async fn start_pairing(State(cloud): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
+    let by = session(&cloud, &headers)?;
+    let kind = Kind::parse(&text(&body, "kind")).ok_or_else(|| Error::BadRequest("Choose computer or phone.".into()))?;
+    let p = lock(&cloud).start_pairing(&by, kind, now())?;
+    // The secret goes after # in the link, so it never reaches a proxy's log.
+    Ok((StatusCode::CREATED, Json(json!({ "code": p.code, "secret": p.secret, "path": format!("/pair#{}", p.secret), "expires": p.expires }))).into_response())
+}
+
+async fn me(State(cloud): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    Ok(Json(session(&cloud, &headers)?.to_json()))
+}
+
+async fn devices(State(cloud): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    let by = session(&cloud, &headers)?;
+    Ok(Json(json!({ "devices": lock(&cloud).devices(&by)? })))
+}
+
+async fn forget(State(cloud): State<Shared>, headers: HeaderMap, Path(id): Path<String>) -> Result<Response, Error> {
+    let by = session(&cloud, &headers)?;
+    lock(&cloud).forget(&by, &id, now())?;
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    if id == by.device {
+        res.headers_mut().insert(header::SET_COOKIE, cookie(&headers, "", 0));
+    }
+    Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// A real server on a free port, in its own runtime, for the life of the test. Returns its
+    /// address and the setup code it would print.
+    fn start(name: &str) -> (String, String) {
+        let dir = std::env::temp_dir().join(format!("rivet-cloud-http-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cloud = Cloud::open(dir, now()).unwrap();
+        let code = cloud.setup_code().unwrap().to_string();
+        let cloud = Arc::new(Mutex::new(cloud));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        listener.set_nonblocking(true).unwrap();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                axum::serve(listener, router(cloud)).await.unwrap();
+            });
+        });
+        (addr, code)
+    }
+
+    fn call(addr: &str, method: &str, path: &str, headers: &[(&str, &str)], body: Option<Value>) -> (u16, String, Value) {
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        let body = body.map(|b| b.to_string()).unwrap_or_default();
+        let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
+        if !body.is_empty() {
+            req.push_str("Content-Type: application/json\r\n");
+        }
+        for (k, v) in headers {
+            req.push_str(&format!("{k}: {v}\r\n"));
+        }
+        req.push_str("\r\n");
+        req.push_str(&body);
+        s.write_all(req.as_bytes()).unwrap();
+        let mut reply = String::new();
+        s.read_to_string(&mut reply).unwrap();
+        let (head, rest) = reply.split_once("\r\n\r\n").unwrap();
+        let status = head[9..12].parse().unwrap();
+        (status, head.to_string(), serde_json::from_str(rest).unwrap_or(Value::Null))
+    }
+
+    fn bearer(token: &Value) -> String {
+        format!("Bearer {}", token.as_str().unwrap())
+    }
+
+    #[test]
+    fn setup_pairing_and_scopes_over_http() {
+        let (addr, code) = start("flow");
+        let (status, _, health) = call(&addr, "GET", "/health", &[], None);
+        assert_eq!((status, &health["set_up"]), (200, &Value::Bool(false)));
+
+        // Only the page, /health, setup and pairing answer without a token.
+        assert_eq!(call(&addr, "GET", "/", &[], None).0, 200);
+        assert_eq!(call(&addr, "GET", "/api/v1/me", &[], None).0, 401);
+        assert_eq!(call(&addr, "GET", "/api/v1/me", &[("Authorization", "Bearer nope")], None).0, 401);
+        assert_eq!(call(&addr, "POST", "/api/v1/pairings", &[], Some(json!({ "kind": "phone" }))).0, 401);
+
+        let wrong = if code == "000-000" { "111-111" } else { "000-000" };
+        assert_eq!(call(&addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": wrong, "name": "Aaron", "device": "Latitude" }))).0, 403);
+        let (status, _, owner) = call(&addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Latitude" })));
+        assert_eq!(status, 201);
+        assert_eq!(owner["person"]["role"], "owner");
+        let owner_auth = bearer(&owner["token"]);
+        assert_eq!(call(&addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "B", "device": "C" }))).0, 409);
+        assert_eq!(call(&addr, "GET", "/health", &[], None).2["set_up"], true);
+
+        // The owner's computer makes a phone pairing; the phone joins with the code.
+        let (status, _, p) = call(&addr, "POST", "/api/v1/pairings", &[("Authorization", &owner_auth)], Some(json!({ "kind": "phone" })));
+        assert_eq!(status, 201);
+        assert_eq!(p["path"].as_str().unwrap(), format!("/pair#{}", p["secret"].as_str().unwrap()));
+        let (status, _, phone) = call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Pixel" })));
+        assert_eq!(status, 201);
+        assert_eq!(phone["device"]["scope"], "phone");
+        let phone_auth = bearer(&phone["token"]);
+
+        // A phone can't pair devices or forget the computer.
+        assert_eq!(call(&addr, "POST", "/api/v1/pairings", &[("Authorization", &phone_auth)], Some(json!({ "kind": "computer" }))).0, 403);
+        let owner_device = owner["device"]["id"].as_str().unwrap();
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/devices/{owner_device}"), &[("Authorization", &phone_auth)], None).0, 403);
+
+        // A browser pairs with the link's secret and gets a cookie instead of a token.
+        let (_, _, p) = call(&addr, "POST", "/api/v1/pairings", &[("Authorization", &owner_auth)], Some(json!({ "kind": "computer" })));
+        let (status, head, browser) = call(&addr, "POST", "/api/v1/pair", &[("X-Forwarded-Proto", "https")], Some(json!({ "code": p["secret"], "device": "Firefox", "browser": true })));
+        assert_eq!(status, 201);
+        assert!(browser.get("token").is_none());
+        let cookie_line = head.lines().find(|l| l.to_ascii_lowercase().starts_with("set-cookie:")).unwrap();
+        assert!(cookie_line.contains("HttpOnly") && cookie_line.contains("SameSite=Strict") && cookie_line.contains("Secure"), "{cookie_line}");
+        let cookie = cookie_line.split_once(':').unwrap().1.trim().split(';').next().unwrap().to_string();
+        let (status, _, me) = call(&addr, "GET", "/api/v1/me", &[("Cookie", &cookie)], None);
+        assert_eq!((status, me["device"]["name"].as_str()), (200, Some("Firefox")));
+
+        // The owner sees three devices, forgets the phone, and the phone's token stops working.
+        let (_, _, list) = call(&addr, "GET", "/api/v1/devices", &[("Authorization", &owner_auth)], None);
+        assert_eq!(list["devices"].as_array().unwrap().len(), 3);
+        let phone_device = phone["device"]["id"].as_str().unwrap();
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/devices/{phone_device}"), &[("Authorization", &owner_auth)], None).0, 204);
+        assert_eq!(call(&addr, "GET", "/api/v1/me", &[("Authorization", &phone_auth)], None).0, 401);
+        assert_eq!(call(&addr, "DELETE", "/api/v1/devices/unknown", &[("Authorization", &owner_auth)], None).0, 404);
+    }
+
+    #[test]
+    fn a_body_too_large_is_refused() {
+        let (addr, _) = start("large");
+        let big = json!({ "code": "x".repeat(20_000), "device": "Pixel" });
+        assert_eq!(call(&addr, "POST", "/api/v1/pair", &[], Some(big)).0, 413);
+    }
+}

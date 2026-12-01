@@ -1,0 +1,10 @@
+# For plain Docker Compose: makes Rivet Cloud reachable on this machine at http://127.0.0.1:8080.
+#
+#   docker compose -f compose.yaml -f compose.local.yaml up -d
+#
+# Put HTTPS in front of that port (Caddy, or tailscale serve) before using it from other devices.
+# Coolify doesn't need this file: its proxy reaches the container directly.
+services:
+  rivet-cloud:
+    ports:
+      - "127.0.0.1:${RIVET_CLOUD_PORT:-8080}:8080"
