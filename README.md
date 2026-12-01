@@ -23,7 +23,11 @@ Here now:
   code and a link, good once for 2 minutes. Five wrong codes in a row stop pairing for 15 minutes.
 - **Devices.** Each device has its own token, and the server keeps only its digest. A phone can do
   less than a computer: it can't pair other devices or forget them. Forgetting a device ends its
-  token at once.
+  token at once. Your last computer can't be forgotten, because only a computer can pair others.
+- **Locked out.** If you can't reach a paired computer, run `rivet-cloud reset-owner-pairing` where
+  the server runs (`docker exec CONTAINER rivet-cloud reset-owner-pairing`, or `docker compose exec
+  rivet-cloud rivet-cloud reset-owner-pairing`). It prints a code that pairs a new computer as
+  yours for 10 minutes, and your other devices stay paired.
 - **`/health`**, for Docker's health check and for you.
 
 Not yet, each in its own later version: Riveting on the server, the Rivet mobile app, push

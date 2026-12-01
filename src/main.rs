@@ -21,11 +21,17 @@ const HELP: &str = "Rivet Cloud, the Rivet server you host yourself
 Usage:
   rivet-cloud serve [--data FOLDER] [--listen ADDRESS:PORT]
   rivet-cloud health [--listen ADDRESS:PORT]
+  rivet-cloud reset-owner-pairing [--data FOLDER]
   rivet-cloud --version
 
 serve     Runs the server. The first time, it prints a setup code to its log: open the
           server's address and enter it to become the owner.
 health    Exits 0 when the server on this machine answers, 1 when it doesn't.
+reset-owner-pairing
+          Prints a code that pairs a new computer as the owner's, for when the owner
+          can't reach a paired computer. Run it where the server runs (in Docker, with
+          docker exec), with the same data folder. The code works for 10 minutes, and the
+          owner's other devices stay paired.
 
 --data    Where the server keeps everything (RIVET_CLOUD_DATA; by default
           ~/.local/share/rivet-cloud). Back up this folder.
@@ -40,6 +46,7 @@ fn main() {
     let result = match args.first().map(String::as_str) {
         Some("serve") => serve(data_folder(flag("--data")), &listen),
         Some("health") => health(&listen),
+        Some("reset-owner-pairing") => reset_owner_pairing(data_folder(flag("--data"))),
         Some("--version" | "-V") => {
             println!("rivet-cloud {VERSION}");
             Ok(())
@@ -74,6 +81,17 @@ fn serve(data: PathBuf, listen: &str) -> Result<(), String> {
         shared.lock().unwrap_or_else(|e| e.into_inner()).announce_setup();
         axum::serve(listener, http::router(shared)).with_graceful_shutdown(stopped()).await.map_err(|e| format!("The server stopped: {e}"))
     })
+}
+
+/// A pairing code for the owner, printed where only someone with the server's shell sees it.
+fn reset_owner_pairing(data: PathBuf) -> Result<(), String> {
+    let mut cloud = auth::Cloud::open(data, http::now())?;
+    let pairing = cloud.owner_pairing(http::now()).map_err(|e| match e {
+        auth::Error::Conflict(m) => m,
+        other => format!("Couldn't make a pairing code: {other:?}"),
+    })?;
+    println!("On the computer you want to use, open this server's address and enter {} under Pair this device. The code works for 10 minutes. Your other devices stay paired.", pairing.code);
+    Ok(())
 }
 
 /// Docker stops a container with SIGTERM, and a terminal with Ctrl+C.

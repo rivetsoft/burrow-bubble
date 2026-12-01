@@ -48,6 +48,21 @@ pub const MIGRATIONS: &[&str] = &[
         action TEXT NOT NULL,
         detail TEXT NOT NULL DEFAULT ''
     );",
+    // 2: a pairing made from the server's shell (rivet-cloud reset-owner-pairing) has no device.
+    "CREATE TABLE pairings_2 (
+        id TEXT PRIMARY KEY,
+        person TEXT NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+        -- The device that made it: forgetting that device cancels its pairings. None when it
+        -- was made from the server's shell.
+        device TEXT REFERENCES devices (id) ON DELETE CASCADE,
+        secret TEXT NOT NULL UNIQUE,
+        code TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('computer', 'phone')),
+        expires INTEGER NOT NULL
+    );
+    INSERT INTO pairings_2 SELECT id, person, device, secret, code, kind, expires FROM pairings;
+    DROP TABLE pairings;
+    ALTER TABLE pairings_2 RENAME TO pairings;",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {

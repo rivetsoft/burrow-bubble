@@ -16,6 +16,9 @@ use std::path::PathBuf;
 pub const SETUP_LIFE: i64 = 30 * 60;
 /// How long a pairing code or link is good for, in seconds.
 pub const PAIRING_LIFE: i64 = 2 * 60;
+/// How long a pairing code made from the server's shell is good for: long enough to walk to a
+/// browser.
+pub const RECOVERY_LIFE: i64 = 10 * 60;
 /// Wrong codes in a row before codes are refused for a while.
 const MISSES: u32 = 5;
 const LOCKOUT: i64 = 15 * 60;
@@ -247,7 +250,26 @@ impl Cloud {
         if by.scope != Scope::Full {
             return Err(Error::Forbidden("A phone can't pair other devices. Pair from a computer.".into()));
         }
+        let pairing = self.make_pairing(&by.person, Some(&by.device), kind, now, PAIRING_LIFE)?;
+        self.audit(now, Some(&by.person), Some(&by.device), "started pairing", kind.as_str());
+        Ok(pairing)
+    }
+
+    /// A code that pairs a new computer for the owner, made from the server's shell for an owner
+    /// who can't reach a paired computer. Their other devices stay as they are.
+    pub fn owner_pairing(&mut self, now: i64) -> Result<Pairing, Error> {
+        let owner: Option<String> = self.db.query_row("SELECT id FROM people WHERE role = 'owner'", [], |r| r.get(0)).optional()?;
+        let Some(owner) = owner else {
+            return Err(Error::Conflict("This server has no owner yet. Start it and enter the setup code from its log.".into()));
+        };
+        let pairing = self.make_pairing(&owner, None, Kind::Computer, now, RECOVERY_LIFE)?;
+        self.audit(now, Some(&owner), None, "started pairing from the server's shell", Kind::Computer.as_str());
+        Ok(pairing)
+    }
+
+    fn make_pairing(&mut self, person: &str, device: Option<&str>, kind: Kind, now: i64, life: i64) -> Result<Pairing, Error> {
         self.db.execute("DELETE FROM pairings WHERE expires <= ?1", [now])?;
+        let expires = now + life;
         let code = loop {
             let n = self.number(1_000_000);
             let code = format!("{n:06}");
@@ -257,9 +279,7 @@ impl Cloud {
             }
         };
         let secret = self.token();
-        let expires = now + PAIRING_LIFE;
-        self.db.execute("INSERT INTO pairings (id, person, device, secret, code, kind, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![self.id(), by.person, by.device, hash(&secret), hash(&code), kind.as_str(), expires])?;
-        self.audit(now, Some(&by.person), Some(&by.device), "started pairing", kind.as_str());
+        self.db.execute("INSERT INTO pairings (id, person, device, secret, code, kind, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![self.id(), person, device, hash(&secret), hash(&code), kind.as_str(), expires])?;
         Ok(Pairing { code, secret, expires })
     }
 
@@ -303,15 +323,23 @@ impl Cloud {
         Ok(Value::Array(rows.collect::<Result<_, _>>()?))
     }
 
-    /// Forgets a device: its token stops working at once. A phone may forget only itself.
-    pub fn forget(&self, by: &Session, device: &str, now: i64) -> Result<(), Error> {
+    /// Forgets a device: its token stops working at once. A phone may forget only itself, and
+    /// no one may forget their last computer, which would leave no device that can pair another.
+    pub fn forget(&mut self, by: &Session, device: &str, now: i64) -> Result<(), Error> {
         if by.scope != Scope::Full && device != by.device {
             return Err(Error::Forbidden("A phone can forget only itself. Forget other devices from a computer.".into()));
         }
-        let n = self.db.execute("DELETE FROM devices WHERE id = ?1 AND person = ?2", params![device, by.person])?;
-        if n == 0 {
+        let tx = self.db.transaction()?;
+        let scope: Option<String> = tx.query_row("SELECT scope FROM devices WHERE id = ?1 AND person = ?2", params![device, by.person], |r| r.get(0)).optional()?;
+        let Some(scope) = scope else {
             return Err(Error::NotFound);
+        };
+        let computers: i64 = tx.query_row("SELECT count(*) FROM devices WHERE person = ?1 AND scope = 'full'", [&by.person], |r| r.get(0))?;
+        if Scope::parse(&scope) == Scope::Full && computers <= 1 {
+            return Err(Error::Forbidden("This is your last computer, and only a computer can pair new devices. Pair another computer first, then forget this one.".into()));
         }
+        tx.execute("DELETE FROM devices WHERE id = ?1 AND person = ?2", params![device, by.person])?;
+        tx.commit()?;
         self.audit(now, Some(&by.person), Some(&by.device), "forgot a device", device);
         Ok(())
     }
@@ -492,6 +520,34 @@ mod tests {
         assert!(matches!(c.start_pairing(&phone, Kind::Computer, 1002), Err(Error::Forbidden(_))));
         assert!(matches!(c.forget(&phone, &me.device, 1003), Err(Error::Forbidden(_))));
         c.forget(&phone, &phone.device, 1004).unwrap();
+    }
+
+    #[test]
+    fn the_last_computer_cant_be_forgotten() {
+        let (mut c, _s) = cloud("last-computer");
+        let me = owner(&mut c).session;
+        let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
+        let phone = c.pair(&p.code, "Pixel", 1001).unwrap().session;
+        assert!(matches!(c.forget(&me, &me.device, 1002), Err(Error::Forbidden(_))), "not from itself, though a phone is left");
+        let p = c.start_pairing(&me, Kind::Computer, 1003).unwrap();
+        let laptop = c.pair(&p.code, "Laptop", 1004).unwrap().session;
+        c.forget(&laptop, &me.device, 1005).unwrap();
+        assert!(matches!(c.forget(&laptop, &laptop.device, 1006), Err(Error::Forbidden(_))), "the laptop is the last one now");
+        c.forget(&phone, &phone.device, 1007).unwrap();
+    }
+
+    #[test]
+    fn the_owner_can_pair_a_computer_from_the_servers_shell() {
+        let (mut c, _s) = cloud("shell-pairing");
+        assert!(matches!(c.owner_pairing(1000), Err(Error::Conflict(_))), "no owner yet: the setup code is the way in");
+        let me = owner(&mut c).session;
+        let p = c.owner_pairing(1000).unwrap();
+        assert_eq!(p.expires, 1000 + RECOVERY_LIFE);
+        let new = c.pair(&p.code, "New laptop", 1000 + RECOVERY_LIFE - 1).unwrap().session;
+        assert_eq!((new.person.as_str(), new.role.as_str(), new.scope), (me.person.as_str(), "owner", Scope::Full));
+        assert!(matches!(c.pair(&p.code, "Again", 1000 + RECOVERY_LIFE - 1), Err(Error::Forbidden(_))), "a code works once");
+        let late = c.owner_pairing(2000).unwrap();
+        assert!(matches!(c.pair(&late.code, "Late", 2000 + RECOVERY_LIFE), Err(Error::Forbidden(_))), "and expires");
     }
 
     #[test]
