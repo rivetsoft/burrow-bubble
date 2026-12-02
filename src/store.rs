@@ -165,6 +165,37 @@ pub const MIGRATIONS: &[&str] = &[
         version INTEGER NOT NULL,
         PRIMARY KEY (instance, app, key)
     );",
+    // 9: AI agents (the MCP endpoint): whether a person lets them in, the agents they let in
+    // with what each may do, the agents' sign-in apps (OAuth clients) and their one-time codes.
+    "CREATE TABLE agent_access (
+        person TEXT PRIMARY KEY REFERENCES people (id) ON DELETE CASCADE,
+        since INTEGER NOT NULL
+    );
+    CREATE TABLE agents (
+        id TEXT PRIMARY KEY,
+        person TEXT NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        rights TEXT NOT NULL,
+        digest TEXT NOT NULL UNIQUE,
+        made TEXT NOT NULL CHECK (made IN ('sign-in', 'hand')),
+        created INTEGER NOT NULL,
+        last_used INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE oauth_clients (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        redirects TEXT NOT NULL,
+        created INTEGER NOT NULL
+    );
+    CREATE TABLE oauth_codes (
+        digest TEXT PRIMARY KEY,
+        client TEXT NOT NULL REFERENCES oauth_clients (id) ON DELETE CASCADE,
+        person TEXT NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+        rights TEXT NOT NULL,
+        redirect TEXT NOT NULL,
+        challenge TEXT NOT NULL,
+        expires INTEGER NOT NULL
+    );",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {
