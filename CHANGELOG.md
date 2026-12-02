@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Providers on the server's page.** A paired computer's browser lists Claude, Codex and Grok
+  under Providers, with whether each is installed and signed in. The owner installs and updates
+  them there, and you sign in with the link and code the server passes on, or sign out.
 - **AI agents can use your notes.** Turn on Let AI agents use my data on the server's page, then
   add the server's `/mcp` address to Claude, ChatGPT or another agent as a connector. The agent
   asks you on the server's page first, and gets only what you tick (read, change). It can list,
@@ -71,11 +74,11 @@
   to its log: enter it on the server's page to become its owner. From a paired computer you pair
   other computers and phones with a six-digit code or a link, see your devices and forget any of
   them.
-- **Your Rivets can live on the server.** The server runs their engines, so they keep working with
+- **Your Rivets can live on the server.** The server runs their providers, so they keep working with
   your laptop shut: the same Rivets, chats, rooms, hand-offs, board and memory as Riveting, with
   every change sent to your devices as it happens. Talk to them with curl or
   `riveting say --server` for now; the Riveting window comes next.
-- **Engines installed and signed in from your computer.** The owner installs Claude, Codex or Grok
+- **Providers installed and signed in from your computer.** The owner installs Claude, Codex or Grok
   on the server, and you sign in with your own account through a link and code the server passes
   on, since the server has no browser.
 - **Nothing is compiled on your server.** The compose file pulls a ready-made image instead of

@@ -368,7 +368,7 @@ function drawPair(note) {
     '<button class="btn accent big wide" id="pair-go">' + I("phone") + "Pair Phone</button>" +
     '<div class="err" id="pair-err" role="alert">' + esc(note || "") + "</div>" +
     "</form>" +
-    '<p class="hint">The code works once, for 2 minutes. A phone can read and write to your Rivets, but can\'t pair devices or sign in engines.</p>' +
+    '<p class="hint">The code works once, for 2 minutes. A phone can read and write to your Rivets, but can\'t pair devices or sign in to providers.</p>' +
     "</main></div>";
   const device = $("#device");
   device.value = /iPhone/.test(navigator.userAgent) ? "iPhone" : /iPad/.test(navigator.userAgent) ? "iPad" : /Android/.test(navigator.userAgent) ? "Android phone" : "Phone";
@@ -1044,7 +1044,7 @@ function chatScreen() {
 }
 
 function askCard(r, ask) {
-  const words = ask.kind === "token" ? "Answer it in Riveting on a paired computer. A phone can't give engines keys." : "Fix it in Riveting on a paired computer.";
+  const words = ask.kind === "token" ? "Answer it in Riveting on a paired computer. A phone can't give providers keys." : "Fix it in Riveting on a paired computer.";
   return '<div class="card pad" role="status"><div class="row"><span class="chip warn">' + I("lock", "sm") + 'Needs you</span><span class="grow"></span><button class="btn ghost small" data-act="dismiss" data-rivet="' + esc(r.id) + '">Dismiss</button></div><p>' + esc(ask.sentence) + '</p><p class="muted small">' + words + "</p></div>";
 }
 

@@ -391,14 +391,14 @@ impl Place {
                     event
                 }
                 Notice::Token(rivet, ask) => {
-                    // The engine isn't signed in: here that's a sign-in under Engines, or an API key in the form.
-                    let sentence = if ask.id == "login" { format!("{} isn't signed in on this server. Sign in under Engines, or give it an API key.", ask.engine) } else { ask.sentence };
+                    // The provider isn't signed in: here that's a sign-in under Providers, or an API key in the form.
+                    let sentence = if ask.id == "login" { format!("{} isn't signed in on this server. Sign in to it under Providers on a paired computer, or give it an API key.", ask.engine) } else { ask.sentence };
                     let event = json!({ "type": "ask", "rivet": rivet, "id": ask.id, "engine": ask.engine, "sentence": sentence });
                     self.asked(&rivet, Some(event.clone()));
                     event
                 }
                 Notice::Missing(rivet, _) => {
-                    let event = json!({ "type": "missing", "rivet": rivet, "sentence": "No engine is installed on this server yet. Install Claude, Codex or Grok under Engines." });
+                    let event = json!({ "type": "missing", "rivet": rivet, "sentence": "No provider is installed on this server yet. Install Claude, Codex or Grok under Providers on a paired computer." });
                     self.asked(&rivet, Some(event.clone()));
                     event
                 }
@@ -879,9 +879,9 @@ async fn engine_list(State(app): State<App>, headers: HeaderMap) -> Result<Json<
 
 async fn install(State(app): State<App>, headers: HeaderMap, UrlPath(engine): UrlPath<String>) -> Result<StatusCode, Error> {
     let (s, _) = instance(&app, &headers).await?;
-    full(&s, "install engines")?;
+    full(&s, "install providers")?;
     if s.role != "owner" {
-        return Err(Error::Forbidden("Only the server's owner can install engines.".into()));
+        return Err(Error::Forbidden("Only the server's owner can install providers.".into()));
     }
     app.rivetings.engines.install(engine_of(&engine)?)?;
     Ok(StatusCode::ACCEPTED)
@@ -889,21 +889,21 @@ async fn install(State(app): State<App>, headers: HeaderMap, UrlPath(engine): Ur
 
 async fn sign_in(State(app): State<App>, headers: HeaderMap, UrlPath(engine): UrlPath<String>) -> Result<StatusCode, Error> {
     let (s, i) = instance(&app, &headers).await?;
-    full(&s, "sign in to an engine")?;
+    full(&s, "sign in to a provider")?;
     app.rivetings.engines.sign_in(&i.signins, engine_of(&engine)?, i.events.clone())?;
     Ok(StatusCode::ACCEPTED)
 }
 
 async fn sign_in_code(State(app): State<App>, headers: HeaderMap, UrlPath(engine): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
     let (s, i) = instance(&app, &headers).await?;
-    full(&s, "sign in to an engine")?;
+    full(&s, "sign in to a provider")?;
     app.rivetings.engines.code(&i.signins, engine_of(&engine)?, &text(&body, "code"))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn sign_out(State(app): State<App>, headers: HeaderMap, UrlPath(engine): UrlPath<String>) -> Result<StatusCode, Error> {
     let (s, i) = instance(&app, &headers).await?;
-    full(&s, "sign out of an engine")?;
+    full(&s, "sign out of a provider")?;
     let p = engine_of(&engine)?;
     app.rivetings.engines.sign_out(&i.signins, p)?;
     i.events.send(json!({ "type": "engine", "engine": rivet_team::providers::id(p), "signed_in": false }));
