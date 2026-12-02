@@ -145,6 +145,16 @@ pub const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (instance, vault, path)
     );
     CREATE INDEX note_files_by_version ON note_files (instance, vault, version);",
+    // 7: The last versions of each note, so when two devices change one, the server has the
+    // version both started from for a three-way merge.
+    "CREATE TABLE note_past (
+        instance TEXT NOT NULL,
+        vault TEXT NOT NULL,
+        path TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        body BLOB NOT NULL,
+        PRIMARY KEY (instance, vault, path, version)
+    );",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {

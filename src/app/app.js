@@ -597,9 +597,9 @@ function change(record, fields) {
 
 // --- Notes ---------------------------------------------------------------------------------
 // The vaults Rivet Notes syncs. Lists and the notes last read are kept on this phone, so the tab
-// reads without a connection; a save sends the note with the version it was edited on, and when
-// another device changed it since, this phone's text is saved beside it as a conflict copy, as
-// on a computer.
+// reads without a connection; a save sends the note with the version it was edited on. When
+// another device changed it since, the server merges the two, or when they changed the same
+// lines this phone's text is saved beside it as a conflict copy, as on a computer.
 
 const notesKept = () => {
   const keys = Object.keys(S.notes.texts);
@@ -641,8 +641,9 @@ async function loadNotes() {
   notesKept();
 }
 
-// Saves a note on the server. Changed on another device since: this text goes beside it as a
-// conflict copy, and the note is read again. Gives the version saved, or null for a copy.
+// Saves a note on the server. Changed on another device since: the server merges the two, or
+// this text goes beside it as a conflict copy. Gives the version saved, or null when the note
+// should be read again.
 async function putNote(vault, path, base, text) {
   const res = await noteFetch("PUT", fileUrl(vault, path, base), text);
   const data = await res.json().catch(() => ({}));
@@ -658,6 +659,10 @@ async function putNote(vault, path, base, text) {
   }
   if (res.status === 401) throw new Failed(401, data.error || "");
   if (!res.ok) throw new Failed(res.status, data.error || "The server couldn't save it (" + res.status + ").");
+  if (data.merged) {
+    toast("This note changed on another device too. Both changes are in it now.");
+    return null;
+  }
   return data.version;
 }
 

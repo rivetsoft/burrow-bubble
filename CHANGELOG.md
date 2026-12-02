@@ -3,10 +3,10 @@
 ## Unreleased
 
 - **Notes vault sync.** Rivet Notes syncs each vault whose switch is on, as plain files in a folder
-  per vault on the server. A note changed on two devices before they synced is never merged or
-  lost: the first change stays as the note, and the other device saves its copy beside it as a
-  conflict copy. A deleted note goes to the server's trash for 30 days. Merging changes to
-  different parts of one note is coming next.
+  per vault on the server. A note changed on two devices before they synced is merged when they
+  changed different lines, from the version both started from. When they changed the same lines,
+  nothing is lost: the first change stays as the note, and the other device saves its copy beside
+  it as a conflict copy. A deleted note goes to the server's trash for 30 days.
 - **A Notes tab in the phone app**: your vaults, search, reading a note, ticking its tasks, quick
   edits and new notes. It keeps the last lists and notes it saw, and a save made with no
   connection waits and syncs when the server answers.
