@@ -233,7 +233,7 @@ PAGES.devices = async (box) => {
   const card = h("div", { class: "boxed", html:
     '<div class="setrow"><span class="tile">' + I(d.scope === "phone" ? "phone" : "computer") + '</span><div class="grow"><div class="ttl ell">' + esc(d.name) + '</div><div class="sub ell">' + esc(location.host) + " · " + esc(me.person.name) + "</div></div>" + (d.scope === "phone" ? '<span class="chip accent">Phone</span>' : '<span class="chip">Computer</span>') + "</div>" +
     pushRow() +
-    (S.installer ? '<div class="setrow"><div class="grow"><div class="ttl">Add to home screen</div><div class="sub">Opens full screen, with its own icon.</div></div><button class="btn accent" data-act="install">Install</button></div>' : "") });
+    installRow() });
   box.append(heading("This device", 2), card);
 
   box.append(intro("Devices", "Everything paired with this server. Forget one and it's signed out at once.", full() ? btn("", "accent", () => ((P.form = "kinds"), (P.pairing = null), stopPairing(), showPage()), { html: I("plus") + "Pair a Device" }) : null));

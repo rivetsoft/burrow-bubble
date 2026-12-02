@@ -106,6 +106,7 @@ const S = {
   online: true,
   events: null,
   installer: null,
+  installed: false,
   sending: false,
   reg: null, // the service worker's registration, once it's registered
   push: null, // this phone's notifications: { key, state: on, off, blocked or unsupported }
@@ -1333,6 +1334,20 @@ function pushRow() {
   return row("When a Rivet answers or needs you.", '<button class="btn accent" data-act="push-on"' + attrs + ">Turn On</button>");
 }
 
+// Adding the app to the home screen: the browser's own prompt where it offers one, Share on an
+// iPhone or iPad, where Safari has no prompt, and the browser's menu on any other phone. Nothing
+// once it runs from the home screen.
+function installRow() {
+  if (S.installed || matchMedia("(display-mode: standalone)").matches || navigator.standalone) return "";
+  const row = (sub, button) => '<div class="setrow"><div class="grow"><div class="ttl">Add to home screen</div><div class="sub">' + sub + "</div></div>" + (button || "") + "</div>";
+  if (S.installer) return row("Opens full screen, with its own icon.", '<button class="btn accent" data-act="install">Install</button>');
+  const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (!apple && S.me.device.scope !== "phone") return "";
+  if (!isSecureContext) return row("Open this server at its https:// address to add it to your home screen.");
+  if (apple) return row("Tap Share, then Add to Home Screen.");
+  return row("In your browser's menu, choose Add to Home Screen or Install App.");
+}
+
 function grow(t) {
   t.style.height = "auto";
   t.style.height = Math.min(Math.ceil(t.scrollHeight + t.offsetHeight - t.clientHeight) + 1, 140) + "px";
@@ -1421,8 +1436,10 @@ app.addEventListener("click", async (e) => {
   if (act === "vault-new") return newVault();
   if (act === "push-on" || act === "push-off") return setPush(act === "push-on");
   if (act === "install" && S.installer) {
-    S.installer.prompt();
+    const prompt = S.installer;
     S.installer = null;
+    prompt.prompt();
+    prompt.userChoice.then((c) => ((S.installed = S.installed || c.outcome === "accepted"), showPage()), () => {});
     return showPage();
   }
   if (act === "page") return openPage(el.dataset.page);
@@ -1537,6 +1554,11 @@ app.addEventListener("keydown", (e) => {
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
   S.installer = e;
+  if (S.tab === "prefs") showPage();
+});
+window.addEventListener("appinstalled", () => {
+  S.installer = null;
+  S.installed = true;
   if (S.tab === "prefs") showPage();
 });
 // A window made wide or narrow changes between the ribbon and the tabs.
