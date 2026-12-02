@@ -309,7 +309,11 @@ impl Place {
                     }
                     json!({ "type": "ended", "conv": conv.key(), "index": i, "line": line_json(line), "to": to })
                 }
-                Notice::Token(rivet, ask) => json!({ "type": "ask", "rivet": rivet, "id": ask.id, "engine": ask.engine, "sentence": ask.sentence }),
+                Notice::Token(rivet, ask) => {
+                    // The engine isn't signed in: here that's a sign-in under Engines, or an API key in the form.
+                    let sentence = if ask.id == "login" { format!("{} isn't signed in on this server. Sign in under Engines, or give it an API key.", ask.engine) } else { ask.sentence };
+                    json!({ "type": "ask", "rivet": rivet, "id": ask.id, "engine": ask.engine, "sentence": sentence })
+                }
                 Notice::Missing(rivet, _) => json!({ "type": "missing", "rivet": rivet, "sentence": "No engine is installed on this server yet. Install Claude, Codex or Grok under Engines." }),
                 Notice::Refused(name, detail) => json!({ "type": "refused", "name": name, "detail": detail }),
             };
