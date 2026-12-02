@@ -27,7 +27,7 @@ const MAX_VALUE: usize = 4096;
 const AHEAD: u64 = 60_000;
 
 pub fn routes() -> Router<App> {
-    Router::new().route("/api/v1/settings", get(apps)).route("/api/v1/settings/{app}/changes", post(sync_with)).layer(DefaultBodyLimit::max(MAX_BODY))
+    Router::new().route("/api/v1/settings", get(apps)).route("/api/v1/settings/look", get(look)).route("/api/v1/settings/{app}/changes", post(sync_with)).layer(DefaultBodyLimit::max(MAX_BODY))
 }
 
 /// An app's name as its settings folder has it: rivet-terminal, riveting.
@@ -54,6 +54,31 @@ fn computer(app: &App, headers: &HeaderMap, name: &str) -> Result<String, Error>
 
 fn version(db: &Connection, instance: &str, app: &str) -> Result<i64, Error> {
     Ok(db.query_row("SELECT COALESCE(MAX(version), 0) FROM setting_keys WHERE instance = ?1 AND app = ?2", params![instance, app], |r| r.get(0))?)
+}
+
+/// The look the person's computers sync: light or dark, the accent and the style, each as last
+/// set in any Rivet app that syncs its settings (Rivet Notes, Rivet Edit, Rivet Terminal). The web
+/// app's "From your computer" follows it, so any of the person's devices may read it, phones
+/// included. A key no app syncs, or one left to follow the desktop, is left out.
+async fn look(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    let who = session(&app.cloud, &headers)?;
+    let Some(instance) = who.instance else { return Ok(Json(json!({}))) };
+    let cloud = lock_cloud(&app.cloud);
+    let mut stmt = cloud.db().prepare("SELECT key, value, app FROM setting_keys WHERE instance = ?1 AND app != ?2 AND key IN ('theme', 'accent', 'style') ORDER BY clock DESC")?;
+    let rows: Vec<(String, String, String)> = stmt.query_map(params![instance, WEB], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+    let mut out = serde_json::Map::new();
+    for (key, value, from) in rows {
+        let ok = match key.as_str() {
+            "theme" => matches!(value.as_str(), "light" | "dark" | "system"),
+            "accent" => value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit()),
+            _ => matches!(value.as_str(), "modern" | "retro"),
+        };
+        if ok && !out.contains_key(&key) {
+            out.entry("app").or_insert(Value::String(from));
+            out.insert(key, Value::String(value.to_ascii_lowercase()));
+        }
+    }
+    Ok(Json(Value::Object(out)))
 }
 
 /// The apps whose settings sync, with how many keys each has.
@@ -181,5 +206,25 @@ mod tests {
         let (_, _, b) = call(&addr, "POST", "/api/v1/settings/rivet-cloud-web/changes", &[("Authorization", &auth)], Some(json!({ "since": 0, "changes": [] })));
         assert_eq!(b["changes"], json!([{ "key": "board", "value": "off", "clock": "1764000000000.0000.pixel" }]), "the computer sees the phone's switch");
         assert_eq!(call(&addr, "POST", "/api/v1/settings/rivet-terminal/changes", &[("Authorization", &phone)], Some(json!({ "changes": [] }))).0, 403);
+    }
+
+    #[test]
+    fn every_device_reads_the_look_the_computers_sync() {
+        let (addr, code, _) = start_in("settings-look");
+        let auth = owner(&addr, &code);
+        let (_, _, p) = call(&addr, "POST", "/api/v1/pairings", &[("Authorization", &auth)], Some(json!({ "kind": "phone" })));
+        let (_, _, phone) = call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Pixel" })));
+        let phone = bearer(&phone["token"]);
+        assert_eq!(call(&addr, "GET", "/api/v1/settings/look", &[("Authorization", &phone)], None).2, json!({}), "nothing synced yet");
+
+        let sync = |app: &str, changes: serde_json::Value| call(&addr, "POST", &format!("/api/v1/settings/{app}/changes"), &[("Authorization", &auth)], Some(json!({ "since": 0, "changes": changes })));
+        sync("rivet-notes", json!([{ "key": "theme", "value": "dark", "clock": "1764000000000.0000.laptop" }, { "key": "accent", "value": "#3584E4", "clock": "1764000000000.0001.laptop" }, { "key": "style", "value": "retro", "clock": "1764000000000.0002.laptop" }]));
+        // Later, Rivet Terminal on another computer: light, and a style left to the desktop.
+        sync("rivet-terminal", json!([{ "key": "theme", "value": "light", "clock": "1764000009000.0000.desk" }, { "key": "style", "value": "follow", "clock": "1764000009000.0001.desk" }, { "key": "font_size", "value": "14", "clock": "1764000009000.0002.desk" }]));
+        // The web app's own settings aren't a computer's look.
+        call(&addr, "POST", "/api/v1/settings/rivet-cloud-web/changes", &[("Authorization", &phone)], Some(json!({ "since": 0, "changes": [{ "key": "theme", "value": "dark", "clock": "1764000099000.0000.pixel" }] })));
+        let (s, _, look) = call(&addr, "GET", "/api/v1/settings/look", &[("Authorization", &phone)], None);
+        assert_eq!((s, look), (200, json!({ "theme": "light", "accent": "#3584e4", "style": "retro", "app": "rivet-terminal" })));
+        assert_eq!(call(&addr, "GET", "/api/v1/settings/look", &[], None).0, 401);
     }
 }

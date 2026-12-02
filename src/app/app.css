@@ -393,6 +393,25 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .wide .nform { padding: 18px 24px; }
 .gap-s { height: 10px; }
 
+/* Look: where the colors come from, the accents as swatches, and the palettes as tiles in their
+   own colors (set from schemes.js when the page draws). */
+.setrow.stack-row { flex-direction: column; align-items: stretch; gap: 10px; }
+.setrow.stack-row .seg { align-self: flex-start; flex-wrap: wrap; }
+.setrow.stack-row .pnote { flex: none; }
+.setrow.wrap { flex-wrap: wrap; }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.swatch { width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 0; background: var(--c); box-shadow: 0 0 0 2px var(--surface); }
+.swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--strong); }
+[data-look="retro"] .swatch { border-radius: var(--r-xs); border: 1.5px solid var(--outline); box-shadow: 2px 2px 0 var(--hard); }
+[data-look="retro"] .swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--strong); }
+.ptiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 0 12px; }
+.ptile { display: flex; flex-direction: column; gap: 10px; height: 64px; padding: 9px 11px; border-radius: var(--r-md); border: 1px solid var(--edge); text-align: left; font-size: 13px; font-weight: 500; }
+.ptile[aria-checked="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.ptile .dots { display: flex; gap: 5px; }
+.ptile .dots i { width: 10px; height: 10px; border-radius: 50%; }
+[data-look="retro"] .ptile { border-radius: var(--r-xs); border: 2px solid var(--outline); box-shadow: 3px 3px 0 var(--hard); font-family: var(--mono); font-size: 12px; }
+[data-look="retro"] .ptile[aria-checked="true"] { border-color: var(--pink); box-shadow: 3px 3px 0 var(--pink); }
+
 /* Preferences: a page of rows, each with what it is, a line under it, and its buttons. */
 .prefs { padding: 4px 0 0; }
 .pad-x { margin-left: 16px; margin-right: 16px; }
