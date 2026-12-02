@@ -347,7 +347,7 @@ pub fn agent_of(cloud: &Cloud, token: &str) -> Result<Agent, Option<String>> {
     let found: Option<(String, String, String, Option<String>)> = cloud.db().query_row("SELECT a.id, a.rights, a.person, p.instance FROM agents a JOIN people p ON p.id = a.person WHERE a.digest = ?1", [hash(token)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().ok().flatten();
     let (id, rights, person, instance) = found.ok_or(None)?;
     if !is_on(cloud, &person).unwrap_or(false) {
-        return Err(Some("AI agents are turned off for this person. Turn on Let AI agents use my data on the server's page.".into()));
+        return Err(Some("AI agents are turned off for this person. Turn on Let AI agents use my data in Rivet Cloud's Preferences, on the AI agents page.".into()));
     }
     let _ = cloud.db().execute("UPDATE agents SET last_used = ?1 WHERE id = ?2", params![now(), id]);
     Ok(Agent { id, instance: instance.ok_or(None)?, rights: rights.split_whitespace().map(str::to_string).collect() })

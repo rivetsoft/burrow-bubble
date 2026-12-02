@@ -5,7 +5,9 @@
 //!
 //! The server keeps each app's synced keys as a plain `key=value` file in the instance
 //! (instances/<id>/settings/<app>), the same lines the app's own settings file has, and each
-//! key's clock and version in SQLite. Computers only: a phone has no app settings to share.
+//! key's clock and version in SQLite. Computers only, as a phone has no app settings to share,
+//! with one exception: the web app's own settings (which apps it shows, whether its first-run
+//! guide was seen), which follow the person to every device, phones included.
 
 use crate::auth::{Error, Scope};
 use crate::http::{App, lock_cloud, session};
@@ -37,9 +39,14 @@ fn key_ok(key: &str) -> bool {
     !key.is_empty() && key.len() <= 100 && key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
-fn computer(app: &App, headers: &HeaderMap) -> Result<String, Error> {
+/// The web app's settings, kept as an app of its own.
+const WEB: &str = "rivet-cloud-web";
+
+/// The instance whose settings a device may sync: a computer's for any app, a phone's for the
+/// web app's only.
+fn computer(app: &App, headers: &HeaderMap, name: &str) -> Result<String, Error> {
     let who = session(&app.cloud, headers)?;
-    if who.scope != Scope::Full {
+    if who.scope != Scope::Full && name != WEB {
         return Err(Error::Forbidden("Settings sync between computers. Turn it on in an app's Preferences on a computer.".into()));
     }
     who.instance.ok_or(Error::NotFound)
@@ -51,7 +58,7 @@ fn version(db: &Connection, instance: &str, app: &str) -> Result<i64, Error> {
 
 /// The apps whose settings sync, with how many keys each has.
 async fn apps(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
-    let instance = computer(&app, &headers)?;
+    let instance = computer(&app, &headers, "")?;
     let cloud = lock_cloud(&app.cloud);
     let db = cloud.db();
     let mut stmt = db.prepare("SELECT app, COUNT(*), MAX(version) FROM setting_keys WHERE instance = ?1 GROUP BY app ORDER BY app")?;
@@ -62,7 +69,7 @@ async fn apps(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>,
 /// Takes a computer's changed keys and answers with every key changed since its last sync, and
 /// the value kept for each key it sent (a change with an older clock than the server's loses).
 async fn sync_with(State(app): State<App>, headers: HeaderMap, Path(name): Path<String>, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
-    let instance = computer(&app, &headers)?;
+    let instance = computer(&app, &headers, &name)?;
     if !app_ok(&name) {
         return Err(Error::NotFound);
     }
@@ -159,5 +166,20 @@ mod tests {
         let (_, _, p) = call(&addr, "POST", "/api/v1/pairings", &[("Authorization", &auth)], Some(json!({ "kind": "phone" })));
         let (_, _, phone) = call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Pixel" })));
         assert_eq!(call(&addr, "GET", "/api/v1/settings", &[("Authorization", &bearer(&phone["token"]))], None).0, 403);
+    }
+
+    #[test]
+    fn a_phone_syncs_the_web_apps_settings_and_no_others() {
+        let (addr, code, _) = start_in("settings-web");
+        let auth = owner(&addr, &code);
+        let (_, _, p) = call(&addr, "POST", "/api/v1/pairings", &[("Authorization", &auth)], Some(json!({ "kind": "phone" })));
+        let (_, _, phone) = call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Pixel" })));
+        let phone = bearer(&phone["token"]);
+        let off = json!({ "since": 0, "changes": [{ "key": "board", "value": "off", "clock": "1764000000000.0000.pixel" }] });
+        let (s, _, b) = call(&addr, "POST", "/api/v1/settings/rivet-cloud-web/changes", &[("Authorization", &phone)], Some(off));
+        assert_eq!((s, b["taken"].as_i64()), (200, Some(1)));
+        let (_, _, b) = call(&addr, "POST", "/api/v1/settings/rivet-cloud-web/changes", &[("Authorization", &auth)], Some(json!({ "since": 0, "changes": [] })));
+        assert_eq!(b["changes"], json!([{ "key": "board", "value": "off", "clock": "1764000000000.0000.pixel" }]), "the computer sees the phone's switch");
+        assert_eq!(call(&addr, "POST", "/api/v1/settings/rivet-terminal/changes", &[("Authorization", &phone)], Some(json!({ "changes": [] }))).0, 403);
     }
 }

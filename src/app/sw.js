@@ -3,7 +3,7 @@
 // kept here and nothing is sent later: everything under /api/ goes to the server or fails.
 // It also shows the server's notifications, and opens the conversation one is about.
 const VERSION = "__VERSION__";
-const SHELL = ["./", "look.js", "app.js", "app.css", "manifest.webmanifest", "icon.svg", "icon-192.png", "apple-touch-icon.png"];
+const SHELL = ["./", "look.js", "qr.js", "prefs.js", "start.js", "app.js", "app.css", "manifest.webmanifest", "icon.svg", "icon-192.png", "apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open("shell-" + VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -44,7 +44,7 @@ self.addEventListener("notificationclick", (e) => {
   const conv = (e.notification.data && e.notification.data.conv) || "";
   e.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
-      const open = list.find((c) => new URL(c.url).pathname.startsWith("/app/"));
+      const open = list.find((c) => new URL(c.url).pathname.startsWith("/app/")) || list.find((c) => new URL(c.url).pathname === "/");
       if (open) {
         if (conv) open.postMessage({ open: conv });
         return open.focus();

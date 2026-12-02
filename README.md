@@ -9,7 +9,9 @@ It sets up the server's owner, pairs your computers and phones with a short code
 token for each device that you can forget at any time. Your Rivets can live on it: the server runs
 their providers, so they keep working with your laptop shut. Riveting moves your Rivets there from
 Preferences, Rivet Cloud, and shows them from the server; `riveting say --server` and the API reach
-them too. On your phone, the Rivet app at `/app/` reads and writes to them.
+them too. In a browser, the server's own address opens Rivet Cloud's web app: your Rivets, board,
+notes, calendar and bookmarks, with Preferences for the server. On your phone, the same app at
+`/app/` installs to the home screen.
 
 No Rivet app needs Rivet Cloud, and none connects to one unless you add a server. Rivetsoft
 doesn't run Rivet Cloud for anyone; it's yours to run, free, with nothing held back.
@@ -20,8 +22,9 @@ Here now:
 
 - **Setup.** On first start the server prints a setup code to its log. Open the server's address,
   enter the code and your name, and that browser becomes your first device. The code works for 30
-  minutes; a new one is printed after it expires or when the server restarts.
-- **Pairing.** On a paired computer, choose Pair a Computer or Pair a Phone. You get a six-digit
+  minutes; a new one is printed after it expires or when the server restarts. A guide then walks
+  you through pairing a computer and a phone.
+- **Pairing.** On a paired computer, open Preferences, then Devices, and choose Pair a Device. You get a six-digit
   code and a link, good once for 2 minutes. Five wrong codes in a row stop pairing for 15 minutes.
 - **Devices.** Each device has its own token, and the server keeps only its digest. A phone can do
   less than a computer: it can't pair other devices or forget them. Forgetting a device ends its
@@ -34,7 +37,8 @@ Here now:
 - **Rivets on the server.** The same Rivets, chats, rooms, hand-offs, board and memory as Riveting
   on your computer, run by the same code, with every change sent to your devices as it happens.
   See [Rivets on the server](#rivets-on-the-server).
-- **The Rivet app for phones.** See [On your phone](#on-your-phone).
+- **The web app**, in a browser and on your phone. See [In a browser](#in-a-browser) and
+  [On your phone](#on-your-phone).
 - **Calendars and contacts.** See [Calendars and contacts](#calendars-and-contacts).
 - **Bookmarks and a start page.** See [Bookmarks and the start page](#bookmarks-and-the-start-page).
 - **Notes vaults.** See [Notes](#notes).
@@ -57,11 +61,11 @@ starts you with one calendar (Personal) and one address book (Contacts); apps ca
   signs in as that computer, so there's no password, and syncs both ways like any CalDAV account. A
   computer that isn't paired yet can be paired there with a code.
 - **Phones and other apps** (iPhone's Calendar and Contacts, DAVx5, Thunderbird, GNOME Calendar,
-  vdirsyncer): on the server's page in a computer's browser, Make an App Password, one for each app.
+  vdirsyncer): in Preferences, Calendars and contacts, in a computer's browser, Make an App Password, one for each app.
   Sign in with the server's address followed by `/dav`, your name as the user name, and that
   password. It's shown once, and it opens `/dav` and nothing else. Revoke it there when you stop
   using the app.
-- **The phone app's Calendar tab** shows the next two weeks, read only.
+- **The web app's Calendar** shows the next two weeks, read only.
 
 Each calendar and address book is a plain folder in your instance (`instances/ID/calendars/NAME/`
 and `contacts/NAME/`), one `.ics` or `.vcf` file for each event or contact, with `displayname` and
@@ -79,12 +83,12 @@ event of the kind asked for, and the app picks; phones and DAVx5 handle that.
   yet) and turn on Sync bookmarks. It syncs every minute and soon after each change, while its
   window or its own start page runs. Turning it off leaves the bookmarks on the computer and the
   server's copy as they are.
-- **The phone app's Bookmarks tab**: groups, search, opening, adding, changing and removing. It keeps
+- **The web app's Bookmarks**: groups, search, opening, adding, changing and removing. It keeps
   the last list it saw, and changes made with no connection wait on the phone until the server
   answers. On Android, sharing a page to the installed app adds it as a bookmark.
 - **The start page** is at your server's address followed by `/start`, for any browser that's
-  paired (the server's page pairs it). `?look=retro` draws it in Retro. For a browser that can't be
-  paired, make a start page link on the server's page from a computer: anyone with it sees your
+  paired (the server's address pairs it). `?look=retro` draws it in Retro. For a browser that can't be
+  paired, make a start page link in Preferences, Start page, from a computer: anyone with it sees your
   bookmarks and can't change them. It's shown once and revoked there.
 
 Each group and bookmark is a record with an id, and each of its fields (name, address, note, tags,
@@ -101,9 +105,12 @@ Bookmarks' own file, `instances/ID/bookmarks/bookmarks`.
   server keeps it under the vault's folder name; another computer with a vault of the same name
   joins it. While the window is open, it syncs a few seconds after each save and every few
   seconds. Turning it off leaves every file here and on the server.
-- **The phone app's Notes tab**: vaults, search, reading a note, ticking tasks, quick edits and new
-  notes. It keeps the last lists and notes it saw, and a save made with no connection waits until
-  the server answers.
+- **The web app's Notes**: vaults, including those shared with you, search, reading a note,
+  ticking tasks, quick edits and new notes. In a wide window the vaults, the notes and the open
+  note sit side by side. A browser paired as a computer can make a new vault (New Vault); it's kept
+  on the server, and Rivet Notes on a computer joins it once a vault of the same name there has
+  Sync with Rivet Cloud on. It keeps the last lists and notes it saw, and a save made with no
+  connection waits until the server answers.
 
 Each vault is a plain folder in your instance, `instances/ID/notes/VAULT/`, so a backup is a copy
 of files. Each file has a version, its SHA-256 and its size in the database. A device sends a
@@ -128,12 +135,13 @@ on the server, then sends the ones the server doesn't have.
 
 The server keeps each app's synced settings as a plain `key=value` file,
 `instances/ID/settings/APP`, the same lines as the app's own settings file. Phones don't take
-part.
+part, except in the web app's own settings (`rivet-cloud-web`): which apps it shows, and whether
+its first-run guide was seen. Those follow you to every device, phones included.
 
 ## Teammates
 
 A household or a small team can share one server, each with a Rivet Cloud of their own: Rivets,
-chats, notes, calendars, bookmarks, settings and devices, kept apart. On the server's page the
+chats, notes, calendars, bookmarks, settings and devices, kept apart. In Preferences, People, the
 owner, or an admin, chooses Invite a Teammate, sets limits and sends the link (or reads out its
 eight-letter code, entered at `/join`). The invite works once, for 1 to 7 days, and the device the
 teammate joins on becomes their first computer.
@@ -159,7 +167,7 @@ desktop apps read.
 ## Shares
 
 Share a Notes vault with one person, to read or to read and change, without giving them a Rivet
-Cloud of their own. Under Shares on the server's page, choose Share a Vault, then someone already
+Cloud of their own. In Preferences, Shares, choose Share a Vault, then someone already
 on the server or Someone new, with an invite. An invite works like a teammate's (a link or an
 eight-letter code, once, for 1 to 7 days), and whoever joins with it is a **guest**: their devices,
 what's shared with them and their own activity, nothing else.
@@ -178,7 +186,7 @@ what's shared with them and their own activity, nothing else.
   the server, so removing one, or one leaving, is immediate.
 - **Activity** says who shared with whom, never what.
 
-The phone app's Notes tab doesn't show shared vaults yet. When rooms can be shared, a shared
+The web app's Notes shows shared vaults under Shared with me, to read or change as shared. When rooms can be shared, a shared
 room's Rivets will answer on the room owner's provider sign-ins, and the Share screen will say so
 before anything is shared.
 
@@ -186,7 +194,7 @@ before anything is shared.
 
 The server is an MCP server at `/mcp` (MCP's Streamable HTTP transport), so an AI agent such as
 Claude, ChatGPT, Claude Code or Codex can read and change your notes. It's off until you turn on
-**Let AI agents use my data** under AI agents on the server's page.
+**Let AI agents use my data** in Preferences, AI agents.
 
 - **Connecting an agent.** Add `https://your-server/mcp` as a connector in the agent. It signs in
   with OAuth: the server sends you to an approval page in a browser paired as a computer, showing
@@ -204,27 +212,53 @@ Claude, ChatGPT, Claude Code or Codex can read and change your notes. It's off u
   agent away until it's on again, and forgetting one ends its token. Each agent may make 120 calls
   a minute.
 
+## In a browser
+
+Open your server's address in a browser. Until the browser is paired it shows setup (the first
+time) or a pairing code to enter; `/pair`, `/join` and `/approve` open the same app at pairing, joining
+with an invite, and approving an AI agent. A browser paired as a computer can do what a computer
+can; one paired as a phone, what a phone can. It's an early alpha.
+
+In a window 900 pixels wide or more, a ribbon down the left edge holds the apps (Rivets, Board,
+Notes, Calendar and Bookmarks) and, at its foot, a cog that opens Preferences. Rivets shows your
+Rivets and rooms beside the open chat; Notes shows the vaults, the notes and the open note side by
+side; the board's columns sit side by side. A narrower window gets the phone's tabs.
+
+**Preferences** has a page for each part of the server: Apps, Devices, People, Shares, Providers,
+Calendars and contacts, Start page, AI agents, Activity, Look and About. The owner and admins see
+everyone on People with their limits; a teammate sees their own Rivet Cloud. A guest sees only
+Devices, People, Shares, Activity, Look and About, and only Notes among the apps.
+
+**Apps** has a switch for each app. One turned off leaves the ribbon and the tabs on every device
+you use, since the switch is kept with your settings on the server.
+
+**The first-run guide** opens after setup, or after joining as a teammate. It walks through
+pairing a computer (Riveting, Rivet Notes, Rivet Calendar or Rivet Bookmarks, each with what to turn
+on) and a phone (pairing, adding it to the home screen, notifications), with a code made right
+there, and lists each device as it pairs. Preferences, About, opens it again.
+
 ## On your phone
 
 Open your server's address followed by `/app/` on your phone, and pair it with a code from a paired
-computer (Pair a Device, then Phone). Then choose Add to Home Screen in your browser: it opens full
+computer (Preferences, Devices, Pair a Device, then Phone), or scan the code's QR code. Then choose Add to Home Screen in your browser: it opens full
 screen with its own icon. It's an early alpha.
 
 It shows your Rivets and rooms with their last line, each chat as it happens, and the board.
 You can write in a chat or a room and stop a Rivet that's answering. When a Rivet needs you, for
 example because its provider isn't signed in, the chat says so; you answer it in Riveting on a
-computer, because a phone can't sign in to providers or give them keys. The Server tab picks Modern or
-Retro, light, dark or your phone's setting, and can forget this phone.
+computer, because a phone can't sign in to providers or give them keys. The Preferences tab has the
+same pages as in a browser, so far as a phone may use them: Look picks Modern or Retro, light, dark
+or your phone's setting, and Devices can forget this phone.
 
 When the server can't be reached, the app still opens and shows what it last loaded, with sending
 off. It never keeps a message to send later, and it keeps none of your chats on the phone: only the
 app's own files are kept, so it opens without a connection.
 
-**Notifications.** Turn them on in the Server tab. Your phone then shows one when a Rivet answers
+**Notifications.** Turn them on in Preferences, Devices. Your phone then shows one when a Rivet answers
 you or needs you, even with the app closed, except for the chat you have open. A notification names
 the Rivet and says what happened ("Answered you.", "Needs you: …"), never what it wrote. Tapping it
-opens that chat. The server's page shows which devices get notifications, turns any of them off,
-and can turn them on for the browser you're using.
+opens that chat. Devices shows which devices get notifications, turns any of them off from a
+computer, and turns them on for the browser you're using.
 
 They use the Web Push standard. The server makes its own key the first time (`push-key` in the data
 folder), so there's no account to set up anywhere. Each notification is encrypted for the one phone
@@ -292,13 +326,13 @@ plugins, hooks or memory, and every request to run something refused. Rivets hav
 on the server yet.
 
 **Providers.** None is in the image. The owner installs them from a paired computer, under
-Providers on the server's page or on Riveting's Rivet Cloud page, and the
+Preferences, Providers, in a computer's browser or on Riveting's Rivet Cloud page, and the
 server fetches each one's Linux build from its maker's own package on the npm registry, checks
 it against the registry's SHA-512 and keeps it in `/data/tools`. Installing again updates it. All
 three take about 1 GB of the volume.
 
 **Signing in.** The server has no browser, so it runs each command's own sign-in and passes it
-to you, on the server's page and in Riveting: `claude auth login` gives a link to open and then waits for the code the page shows you,
+to you, in Preferences, Providers, and in Riveting: `claude auth login` gives a link to open and then waits for the code the page shows you,
 which you send back; `codex` and `grok` give a link and a code to confirm there. Sign in with your
 own Claude, ChatGPT or xAI account on any device. The command writes its sign-in file into your
 `signins` folder, every Rivet of yours uses it, and the server never reads it.
@@ -347,8 +381,8 @@ database instead of guessing.
 
 ## The API, so far
 
-All JSON. A device sends its token as `Authorization: Bearer TOKEN`; the page uses a cookie that
-its own script can't read.
+All JSON. A device sends its token as `Authorization: Bearer TOKEN`; the web app uses a cookie
+that its own script can't read.
 
 | Request | What it does |
 | --- | --- |
@@ -408,7 +442,7 @@ its own script can't read.
 | `GET /api/v1/start-links` | Your start page links: name, when made and last used, never the link |
 | `POST /api/v1/start-links` | `{"name"}`, from a computer: makes a read-only start page link; the reply has its `path`, once |
 | `DELETE /api/v1/start-links/ID` | From a computer: revokes one at once |
-| `GET /api/v1/notes` | Your vaults on the server, each with how many notes and its version |
+| `GET /api/v1/notes` | Your vaults on the server, each with how many notes and its version, and the vaults shared with you (`shared`) |
 | `POST /api/v1/notes` | `{"name"}`, from a computer: adds a vault, or answers 200 if it's there |
 | `GET /api/v1/notes/VAULT/changes` | `?since=VERSION`: every file changed since, with its version, hash, size and whether it's deleted |
 | `GET /api/v1/notes/VAULT/notes` | For the phone: the notes with their titles, first lines, tags and open tasks; `?q=` keeps those with every word |
@@ -421,9 +455,10 @@ its own script can't read.
 | `GET /api/v1/agents`, `POST /api/v1/agents`, `DELETE /api/v1/agents/ID` | The switch and the agents let in; a token made by hand (shown once); forgetting one |
 | `PUT /api/v1/agents/access` | `{"on"}`: Let AI agents use my data |
 | `GET /api/v1/settings` | From a computer: the apps whose settings sync, with how many settings each has |
-| `POST /api/v1/settings/APP/changes` | `{"since", "changes": [{"key", "value", "clock"}]}`: takes the newer changes and answers with every setting changed since, and the value kept for each one sent |
+| `POST /api/v1/settings/APP/changes` | `{"since", "changes": [{"key", "value", "clock"}]}`: takes the newer changes and answers with every setting changed since, and the value kept for each one sent. From a computer, or for `rivet-cloud-web` (the web app's own) from a phone too |
 | `GET /start` | The start page, for a paired browser; `/start/LINK` through a start page link |
-| `GET /app/` | The Rivet app for phones, with its manifest, icons and service worker |
+| `GET /`, `/pair`, `/join`, `/approve` | The web app, for a browser |
+| `GET /app/` | The web app where a phone installs it, with its manifest, icons and service worker |
 | `GET /app/faces/RRGGBB.svg` | A Rivet's face in its color |
 
 ## Building on it

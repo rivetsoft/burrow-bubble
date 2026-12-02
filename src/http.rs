@@ -8,7 +8,7 @@ use crate::auth::{Cloud, Error, Joined, Kind, Session};
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, FromRef, Json, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -29,14 +29,13 @@ impl FromRef<App> for Shared {
 }
 
 const COOKIE: &str = "rivet_cloud";
-const PAGE: &str = include_str!("page.html");
 
 pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Router {
     let app = App { cloud, rivetings };
     Router::new()
-        .route("/", get(page))
-        .route("/pair", get(page))
-        .route("/approve", get(page))
+        .route("/", get(crate::app::index))
+        .route("/pair", get(crate::app::index))
+        .route("/approve", get(crate::app::index))
         .route("/health", get(health))
         .route("/api/v1/setup", post(set_up))
         .route("/api/v1/pair", post(pair))
@@ -123,10 +122,6 @@ pub(crate) fn joined(headers: &HeaderMap, body: &Value, j: Joined) -> Response {
     }
     reply["token"] = Value::String(j.token);
     (StatusCode::CREATED, Json(reply)).into_response()
-}
-
-pub(crate) async fn page() -> impl IntoResponse {
-    ([(header::CACHE_CONTROL, "no-store"), (header::X_FRAME_OPTIONS, "DENY")], Html(PAGE))
 }
 
 async fn health(State(cloud): State<Shared>) -> Result<Json<Value>, Error> {

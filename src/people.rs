@@ -504,7 +504,7 @@ impl Cloud {
 
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/join", get(crate::http::page))
+        .route("/join", get(crate::app::index))
         .route("/api/v1/people", get(people))
         .route("/api/v1/people/{id}", axum::routing::patch(change).delete(remove))
         .route("/api/v1/people/{id}/owner", post(transfer))

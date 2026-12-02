@@ -1,8 +1,9 @@
-//! The Rivet app for phones: an installable web app the server serves at /app/. It pairs as a
-//! phone with a code, then reads and writes through the same API and event stream as the
-//! window, so what a phone may do is what a phone token allows. A service worker keeps the
-//! app's own files for opening without a connection; it never keeps the person's data or
-//! queues a write.
+//! Rivet Cloud's web app: an installable app the server serves at /app/, and at /, /pair,
+//! /approve and /join for a browser. It sets the server up, pairs a browser or a phone with a
+//! code, and then reads and writes through the same API and event stream as the window, so what
+//! a device may do is what its token allows. A wide window gets a ribbon of apps and
+//! Preferences; a phone gets tabs. A service worker keeps the app's own files for opening
+//! without a connection; it never keeps the person's data or queues a write.
 
 use crate::http::App;
 use axum::Router;
@@ -17,6 +18,9 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("", "text/html; charset=utf-8", include_bytes!("app/index.html")),
     ("look.js", "text/javascript; charset=utf-8", include_bytes!("app/look.js")),
     ("app.js", "text/javascript; charset=utf-8", include_bytes!("app/app.js")),
+    ("prefs.js", "text/javascript; charset=utf-8", include_bytes!("app/prefs.js")),
+    ("start.js", "text/javascript; charset=utf-8", include_bytes!("app/start.js")),
+    ("qr.js", "text/javascript; charset=utf-8", include_bytes!("app/qr.js")),
     ("app.css", "text/css; charset=utf-8", include_bytes!("app/app.css")),
     ("sw.js", "text/javascript; charset=utf-8", include_bytes!("app/sw.js")),
     ("manifest.webmanifest", "application/manifest+json", include_bytes!("app/manifest.webmanifest")),
@@ -27,8 +31,9 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("apple-touch-icon.png", "image/png", include_bytes!("app/apple-touch-icon.png")),
 ];
 
-/// The page may load only its own files and talk only to this server.
-const POLICY: &str = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+/// The page may load only its own files and talk only to this server. Its `<base>` may point only
+/// at this server too.
+const POLICY: &str = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 /// A digest of every file, written into the service worker: a server with new files has a
 /// new worker, which replaces the files the phone kept.
@@ -72,6 +77,12 @@ fn face(name: &str) -> Response {
 
 /// The pixel snap from docs/mascot (which the image's build leaves out), kept here as is.
 const FACE: &[u8] = include_bytes!("app/face.svg");
+
+/// The app's page, for the server's own addresses outside /app/. Its `<base>` points its files
+/// at /app/.
+pub(crate) async fn index() -> Response {
+    file("")
+}
 
 fn file(name: &str) -> Response {
     let Some((_, kind, bytes)) = FILES.iter().find(|(n, _, _)| *n == name && !(name.is_empty() && !n.is_empty())) else {
@@ -127,6 +138,12 @@ mod tests {
         assert_eq!(header(&head, "x-frame-options"), Some("DENY"));
         assert!(page.contains(r#"rel="manifest" href="manifest.webmanifest""#) && page.contains(r#"src="app.js""#));
         assert!(!page.contains("<script>") && !page.contains("style=\""), "nothing inline, so the policy can forbid it");
+        assert!(page.contains(r#"<base href="/app/">"#), "its files are found from the server's other addresses too");
+        for path in ["/", "/pair", "/approve", "/join"] {
+            let (status, head, same) = get_raw(&addr, path);
+            assert_eq!((status, same.as_slice()), (200, page.as_bytes()), "{path} is the app");
+            assert_eq!(header(&head, "content-security-policy"), Some(POLICY), "{path}");
+        }
 
         let (status, head, manifest) = get_raw(&addr, "/app/manifest.webmanifest");
         assert_eq!((status, header(&head, "content-type")), (200, Some("application/manifest+json")));
