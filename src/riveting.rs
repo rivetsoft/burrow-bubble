@@ -32,6 +32,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use tokio::sync::{broadcast, oneshot};
 
+/// The most Move My Rivets may send, as base64 in JSON: about 75 MB of files.
+const MOVE_LIMIT: usize = 100 * 1024 * 1024;
+
+/// What Move and Bring Back carry: Riveting's files, without each Rivet's engine folder, which
+/// is that engine's own and is made again where the Rivet runs.
+const MOVED: &[&str] = &["rivets.conf", "computers.conf", "chats", "rooms", "sides", "tasks", "seen", "memory", "files", "rivets"];
+
 /// Events kept for a client that reconnects.
 const KEPT: usize = 1000;
 
@@ -289,6 +296,44 @@ impl Place {
         }
     }
 
+    /// Reads the files again, after Move My Rivets brought them or Bring Them Back set them aside.
+    fn reload(&mut self) {
+        let mut desk = Desk::empty();
+        store::read_data(&mut desk, store::Old::default(), &self.data);
+        desk.person = std::mem::take(&mut self.desk.person);
+        desk.files = self.data.join("files");
+        self.desk = desk;
+        self.shown = self.convs().into_iter().map(|c| (c.key(), self.desk.lines(&c).to_vec())).collect();
+        self.busy.clear();
+        self.events.send(json!({ "type": "reload" }));
+    }
+
+    /// Every file Move and Bring Back carry, by its path in the data folder.
+    fn files(&self) -> Result<Vec<(String, Vec<u8>)>, Error> {
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) -> std::io::Result<()> {
+            for entry in std::fs::read_dir(dir)?.flatten() {
+                let path = entry.path();
+                let kind = entry.file_type()?;
+                if kind.is_dir() {
+                    walk(root, &path, out)?;
+                } else if kind.is_file() {
+                    out.push((path.strip_prefix(root).expect("under the root").to_string_lossy().into_owned(), std::fs::read(&path)?));
+                }
+            }
+            Ok(())
+        }
+        let mut out = Vec::new();
+        for name in MOVED {
+            let path = self.data.join(name);
+            if path.is_dir() {
+                walk(&self.data, &path, &mut out).map_err(|e| Error::Internal(format!("reading Riveting's files: {e}")))?;
+            } else if path.is_file() {
+                out.push((name.to_string(), std::fs::read(&path).map_err(|e| Error::Internal(format!("reading Riveting's files: {e}")))?));
+            }
+        }
+        Ok(out)
+    }
+
     fn save(&self) {
         if let Err(e) = store::write_data(&self.desk, &self.data) {
             eprintln!("Rivet Cloud: saving Riveting's files failed: {e}");
@@ -361,6 +406,12 @@ fn query(q: &Option<String>, key: &str) -> Option<u64> {
     q.as_deref()?.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('=')?.parse().ok())
 }
 
+/// A path Move My Rivets may write: relative, plain names, under one of [`MOVED`].
+fn movable(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    MOVED.contains(&parts[0]) && parts.iter().all(|p| !p.is_empty() && *p != "." && *p != ".." && !p.contains('\\') && !p.starts_with('.'))
+}
+
 fn text(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
@@ -389,6 +440,9 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/riveting/rivets", post(add_rivet))
         .route("/api/v1/riveting/rooms", post(add_room))
         .route("/api/v1/riveting/board", get(board))
+        .route("/api/v1/riveting/export", get(export))
+        .route("/api/v1/riveting/import", post(import).layer(axum::extract::DefaultBodyLimit::max(MOVE_LIMIT)))
+        .route("/api/v1/riveting/set-aside", post(set_aside))
         .route("/api/v1/riveting/chats/{conv}/lines", get(lines))
         .route("/api/v1/riveting/chats/{conv}/messages", post(send))
         .route("/api/v1/riveting/chats/{conv}/stop", post(stop))
@@ -504,6 +558,67 @@ async fn token(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<
         } else {
             p.team.give(&id, Token::new(value))
         }
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Bring Them Back, first step: every Riveting file, for the window to write on the computer.
+async fn export(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "bring the Rivets back")?;
+    let files = i.call(|p, _| Ok(json!(p.files()?.into_iter().map(|(path, bytes)| json!({ "path": path, "base64": engines::base64(&bytes) })).collect::<Vec<_>>()))).await?;
+    Ok(Json(json!({ "files": files })))
+}
+
+/// Move My Rivets: a computer's Riveting files, into an instance with no Rivets yet. It never
+/// merges into Rivets already here, so there's never one room with two histories.
+async fn import(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "move Rivets here")?;
+    let mut files = Vec::new();
+    for f in body.get("files").and_then(Value::as_array).ok_or_else(|| Error::BadRequest("Send the files to move.".into()))? {
+        let path = f["path"].as_str().unwrap_or_default().to_string();
+        let bytes = f["base64"].as_str().and_then(engines::unbase64);
+        match bytes {
+            Some(bytes) if movable(&path) => files.push((path, bytes)),
+            _ => return Err(Error::BadRequest(format!("{path} can't be moved here."))),
+        }
+    }
+    Ok(Json(
+        i.call(move |p, _| {
+            if !p.desk.rivets.is_empty() {
+                return Err(Error::Conflict("Rivets already live on this server. Bring them back to this computer first, or move these to another server.".into()));
+            }
+            for (path, bytes) in &files {
+                let to = p.data.join(path);
+                if let Some(dir) = to.parent() {
+                    std::fs::create_dir_all(dir).map_err(|e| Error::Internal(format!("moving Rivets here: {e}")))?;
+                }
+                std::fs::write(&to, bytes).map_err(|e| Error::Internal(format!("moving Rivets here: {e}")))?;
+            }
+            p.reload();
+            let lines: usize = p.convs().iter().map(|c| p.desk.lines(c).len()).sum();
+            Ok(json!({ "rivets": p.desk.rivets.len(), "rooms": p.desk.rooms.len(), "lines": lines, "files": files.len() }))
+        })
+        .await?,
+    ))
+}
+
+/// Bring Them Back, last step, once the computer has the files: every turn stops, and the
+/// server's copy is renamed `riveting.moved-SECONDS` beside it rather than deleted.
+async fn set_aside(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "bring the Rivets back")?;
+    i.call(|p, _| {
+        for id in p.desk.rivets.iter().map(|r| r.id.clone()).collect::<Vec<_>>() {
+            p.team.close(&mut p.desk, &id);
+        }
+        let aside = p.data.with_file_name(format!("riveting.moved-{}", now()));
+        std::fs::rename(&p.data, &aside).map_err(|e| Error::Internal(format!("setting Riveting's files aside: {e}")))?;
+        crate::store::make_private_dir(&p.data).map_err(Error::Internal)?;
+        p.reload();
         Ok(Value::Null)
     })
     .await?;
@@ -741,6 +856,46 @@ mod tests {
         let (_, _, engines) = call(&addr, "GET", "/api/v1/riveting/engines", &a, None);
         assert_eq!(engines["engines"][1]["signed_in"], false);
         assert_eq!(call(&addr, "POST", "/api/v1/riveting/engines/codex/sign-in/code", &a, Some(json!({ "code": "late" }))).0, 409);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+
+    #[test]
+    fn rivets_move_to_the_server_and_back_without_two_copies() {
+        let (addr, code, data) = start_in("riveting-move");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        // A computer's Riveting files, as the window writes them.
+        let laptop = data.join("laptop");
+        let sample = rivet_team::desk::Desk::sample();
+        rivet_team::store::write_data(&sample, &laptop).unwrap();
+        std::fs::create_dir_all(laptop.join("memory/rivets")).unwrap();
+        std::fs::write(laptop.join("memory/rivets/nova.md"), "# Nova\n\n- Aaron likes trains.\n").unwrap();
+        let mut sent = Vec::new();
+        for path in ["rivets.conf", "tasks", "memory/rivets/nova.md"].into_iter().map(String::from).chain(std::fs::read_dir(laptop.join("chats")).unwrap().flatten().map(|e| format!("chats/{}", e.file_name().to_string_lossy()))) {
+            sent.push(json!({ "path": path, "base64": crate::engines::base64(&std::fs::read(laptop.join(&path)).unwrap()) }));
+        }
+        let files = json!({ "files": sent });
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/import", &a, Some(json!({ "files": [{ "path": "../escape", "base64": "" }] }))).0, 400);
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/import", &a, Some(json!({ "files": [{ "path": "engines/nova/claude/x", "base64": "" }] }))).0, 400);
+        let (status, _, moved) = call(&addr, "POST", "/api/v1/riveting/import", &a, Some(files.clone()));
+        assert_eq!(status, 200, "{moved}");
+        assert_eq!(moved["rivets"].as_u64(), Some(sample.rivets.len() as u64));
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
+        assert_eq!(overview["rivets"].as_array().map(Vec::len), Some(sample.rivets.len()));
+        let nova = &sample.rivets[0];
+        let (_, _, lines) = call(&addr, "GET", &format!("/api/v1/riveting/chats/chat:{}/lines", nova.id), &a, None);
+        assert_eq!(lines["count"].as_u64(), Some(sample.lines(&rivet_team::desk::Conv::Chat(nova.id.clone())).len() as u64));
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/import", &a, Some(files)).0, 409, "never into Rivets already here");
+
+        let (_, _, back) = call(&addr, "GET", "/api/v1/riveting/export", &a, None);
+        let paths: Vec<&str> = back["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+        assert!(paths.contains(&"memory/rivets/nova.md") && paths.contains(&"chats/nova"), "{paths:?}");
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/set-aside", &a, None).0, 204);
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
+        assert_eq!(overview["rivets"], json!([]));
+        let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().path();
+        assert!(std::fs::read_dir(&instance).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("riveting.moved-")), "set aside, not deleted");
         let _ = std::fs::remove_dir_all(&data);
     }
 }

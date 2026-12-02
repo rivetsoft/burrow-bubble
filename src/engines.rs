@@ -335,7 +335,8 @@ fn get_json(url: &str) -> Result<Value, String> {
     serde_json::from_slice(&body).map_err(|e| format!("reading the npm registry's answer: {e}"))
 }
 
-fn base64(bytes: &[u8]) -> String {
+/// Bytes as standard base64, with padding.
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
@@ -345,6 +346,31 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// Standard base64 back to bytes. None when it isn't base64.
+pub(crate) fn unbase64(text: &str) -> Option<Vec<u8>> {
+    let value = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    let text = text.trim_end_matches('=').as_bytes();
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    for chunk in text.chunks(4) {
+        let n = chunk.iter().try_fold(0u32, |n, c| Some(n << 6 | value(*c)? as u32))? << (6 * (4 - chunk.len()));
+        let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+        match chunk.len() {
+            4 => out.extend_from_slice(&bytes),
+            3 => out.extend_from_slice(&bytes[..2]),
+            2 => out.push(bytes[0]),
+            _ => return None,
+        }
+    }
+    Some(out)
 }
 
 /// The SHA-512 of a file, as npm writes it in `integrity`.
@@ -440,6 +466,10 @@ mod tests {
         assert_eq!(base64(b"f"), "Zg==");
         assert_eq!(base64(b"fo"), "Zm8=");
         assert_eq!(base64(b"foo"), "Zm9v");
+        for s in [&b""[..], b"f", b"fo", b"foo", b"foob", &[0, 255, 128, 7, 9]] {
+            assert_eq!(unbase64(&base64(s)).unwrap(), s);
+        }
+        assert!(unbase64("no!").is_none());
         assert_eq!(base64(ring::digest::digest(&ring::digest::SHA512, b"abc").as_ref()), "3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==");
     }
 
