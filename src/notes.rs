@@ -226,11 +226,42 @@ fn plain(line: &str) -> String {
     l.replace("**", "").replace("__", "").replace('`', "")
 }
 
+/// A Markdown task's line (`- [ ] …`, `- [/] …` or `- [x] …`), as Rivet Notes reads one.
+fn is_task(line: &str) -> bool {
+    let b = line.trim_start().as_bytes();
+    b.len() >= 5 && matches!(b[0], b'-' | b'*' | b'+') && b[1] == b' ' && b[2] == b'[' && matches!(b[3], b' ' | b'x' | b'X' | b'/') && b[4] == b']' && (b.len() == 5 || b[5] == b' ')
+}
+
+/// A note's task lines outside code blocks, each with its line in the file (counting from 0),
+/// for the web app's Todos to read and tick the way Rivet Notes does.
+fn task_lines(text: &str) -> Vec<Value> {
+    let mut fence = false;
+    let mut out = Vec::new();
+    for (i, l) in text.lines().enumerate() {
+        let t = l.trim_start();
+        if t.starts_with(FENCE) || t.starts_with("~~~") {
+            fence = !fence;
+        } else if !fence && is_task(l) {
+            out.push(json!({ "line": i, "text": l.trim_end_matches('\r') }));
+        }
+    }
+    out
+}
+
+/// The tags that make a task a super todo, from Rivet Notes' synced settings, else its default.
+fn todo_tags(db: &Connection, instance: Option<&str>) -> Vec<String> {
+    let synced: Option<String> = instance.and_then(|i| db.query_row("SELECT value FROM setting_keys WHERE instance = ?1 AND app = 'rivet-notes' AND key = 'todo_tags'", [i], |r| r.get(0)).optional().ok().flatten());
+    let tags: Vec<String> = synced.unwrap_or_default().split(',').map(|t| t.trim().trim_start_matches('#').to_lowercase()).filter(|t| !t.is_empty()).collect();
+    if tags.is_empty() { vec!["task".into()] } else { tags }
+}
+
 /// The vault's notes for the phone, newest first, each with its title, first lines and tags.
-/// With ?q=, only the notes whose title, tags or text has every word.
+/// With ?q=, only the notes whose title, tags or text has every word. With ?tasks=1, each note's
+/// task lines too, and the tags that make a task a super todo.
 async fn list(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, uri: Uri) -> Result<Json<Value>, Error> {
-    let Target { instance, vault, .. } = target(&app, &headers, &at)?;
+    let Target { instance, vault, who, .. } = target(&app, &headers, &at)?;
     let q = query(&uri);
+    let with_tasks = q.get("tasks").is_some_and(|t| t == "1");
     let words: Vec<String> = q.get("q").map(|s| s.to_lowercase().split_whitespace().map(String::from).collect()).unwrap_or_default();
     let cloud = lock_cloud(&app.cloud);
     let db = cloud.db();
@@ -249,9 +280,17 @@ async fn list(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap
             }
         }
         let open_tasks = text.lines().filter(|l| l.trim_start().starts_with("- [ ]")).count();
-        notes.push(json!({ "path": path, "version": v, "modified": modified, "size": size, "title": title, "snippet": snippet, "tags": tags, "open_tasks": open_tasks }));
+        let mut note = json!({ "path": path, "version": v, "modified": modified, "size": size, "title": title, "snippet": snippet, "tags": tags, "open_tasks": open_tasks });
+        if with_tasks {
+            note["tasks"] = Value::Array(task_lines(&text));
+        }
+        notes.push(note);
     }
-    Ok(Json(json!({ "version": version(db, &instance, &vault)?, "notes": notes })))
+    let mut out = json!({ "version": version(db, &instance, &vault)?, "notes": notes });
+    if with_tasks {
+        out["todo_tags"] = json!(todo_tags(db, who.instance.as_deref()));
+    }
+    Ok(Json(out))
 }
 
 /// The request's ?key=value pairs, decoded.
@@ -564,6 +603,19 @@ pub(crate) mod tests {
         // The phone ticks a task: a change like a computer's.
         let base = standup["version"].as_i64().unwrap();
         assert_eq!(raw(&addr, "PUT", &file("Standup.md", base), &phone, b"ticked").0, 200);
+
+        // The web app's Todos: each note's task lines (outside code), at their line in the file, and
+        // the todo tags Rivet Notes syncs, else its own default.
+        raw(&addr, "PUT", &file("Plans.md", 0), &auth, b"---\ntitle: Plans\n---\n- [ ] Send the invoice #task due:2026-12-01 priority:high\n\x60\x60\x60\n- [ ] not a task #task\n\x60\x60\x60\n  - [/] Draft the post #todo\r\n- [x] Book a room\n- not a task\n");
+        let (_, _, list) = call(&addr, "GET", "/api/v1/notes/Work/notes?tasks=1", &[("Authorization", &phone)], None);
+        let plans = list["notes"].as_array().unwrap().iter().find(|n| n["path"] == "Plans.md").unwrap().clone();
+        assert_eq!(plans["tasks"], json!([{ "line": 3, "text": "- [ ] Send the invoice #task due:2026-12-01 priority:high" }, { "line": 7, "text": "  - [/] Draft the post #todo" }, { "line": 8, "text": "- [x] Book a room" }]));
+        assert_eq!(list["todo_tags"], json!(["task"]));
+        let (_, _, plain) = call(&addr, "GET", "/api/v1/notes/Work/notes", &[("Authorization", &phone)], None);
+        assert!(plain["notes"][0].get("tasks").is_none() && plain.get("todo_tags").is_none(), "only when asked");
+        let clock = format!("{:013}.0000.pc", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
+        assert_eq!(call(&addr, "POST", "/api/v1/settings/rivet-notes/changes", &[("Authorization", &auth)], Some(json!({ "since": 0, "changes": [{ "key": "todo_tags", "value": "#Todo, task", "clock": clock }] }))).0, 200);
+        assert_eq!(call(&addr, "GET", "/api/v1/notes/Work/notes?tasks=1", &[("Authorization", &phone)], None).2["todo_tags"], json!(["todo", "task"]));
 
         // Another person on the server sees none of it.
         let db = rusqlite::Connection::open(crate::store::db_path(&data)).unwrap();

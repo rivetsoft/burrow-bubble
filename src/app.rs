@@ -21,6 +21,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("prefs.js", "text/javascript; charset=utf-8", include_bytes!("app/prefs.js")),
     ("start.js", "text/javascript; charset=utf-8", include_bytes!("app/start.js")),
     ("riveting.js", "text/javascript; charset=utf-8", include_bytes!("app/riveting.js")),
+    ("todos.js", "text/javascript; charset=utf-8", include_bytes!("app/todos.js")),
     ("qr.js", "text/javascript; charset=utf-8", include_bytes!("app/qr.js")),
     ("app.css", "text/css; charset=utf-8", include_bytes!("app/app.css")),
     ("sw.js", "text/javascript; charset=utf-8", include_bytes!("app/sw.js")),

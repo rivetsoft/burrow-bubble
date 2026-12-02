@@ -114,6 +114,16 @@ Bookmarks' own file, `instances/ID/bookmarks/bookmarks`.
   on the server, and Rivet Notes on a computer joins it once a vault of the same name there has
   Sync with Rivet Cloud on. It keeps the last lists and notes it saw, and a save made with no
   connection waits until the server answers.
+- **Todos in the web app's Notes**: Todos, at the top of the list of notes, gathers the vault's
+  super todos as Rivet Notes' Todos page does: tasks tagged `#task` (or the todo tags Rivet Notes
+  syncs), with their due date and priority written in the line
+  (`- [ ] Send the invoice #task #work due:2026-12-01 priority:high`). A list groups them by when
+  they're due, their priority or their note, filtered to open, in progress, done or all, by when
+  they're due and by tag; a board shows To do, In progress and Done, and dragging a card to
+  another column (or Left and Right on it) changes its progress. Ticking one writes the line back
+  as Rivet Notes does and saves the note on the version it was read at, so a change made at the
+  same time on another device is merged with it, and a line changed elsewhere is shown again
+  instead of overwritten.
 
 Each vault is a plain folder in your instance, `instances/ID/notes/VAULT/`, so a backup is a copy
 of files. Each file has a version, its SHA-256 and its size in the database. A device sends a
@@ -466,7 +476,7 @@ that its own script can't read.
 | `GET /api/v1/notes` | Your vaults on the server, each with how many notes and its version, and the vaults shared with you (`shared`) |
 | `POST /api/v1/notes` | `{"name"}`, from a computer: adds a vault, or answers 200 if it's there |
 | `GET /api/v1/notes/VAULT/changes` | `?since=VERSION`: every file changed since, with its version, hash, size and whether it's deleted |
-| `GET /api/v1/notes/VAULT/notes` | For the phone: the notes with their titles, first lines, tags and open tasks; `?q=` keeps those with every word |
+| `GET /api/v1/notes/VAULT/notes` | For the phone: the notes with their titles, first lines, tags and open tasks; `?q=` keeps those with every word; `?tasks=1` adds each note's task lines (`tasks`, each with its line in the file) and the todo tags (`todo_tags`) |
 | `GET /api/v1/notes/VAULT/file` | `?path=`: a file's bytes, with its version in `X-Rivet-Version`. A note comes as plain text, anything else as a download |
 | `PUT /api/v1/notes/VAULT/file` | `?path=&base=`: writes a file made (base 0) or changed on the version `base`. A note changed since is merged (`merged: true`, read it again); otherwise 409 with the server's version |
 | `DELETE /api/v1/notes/VAULT/file` | `?path=&base=`: deletes a file into the trash; 409 when it changed since |
