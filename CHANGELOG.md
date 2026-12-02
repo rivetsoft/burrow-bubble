@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Rivet memories in Notes.** Once your Rivets run on the server, Notes has a vault called Rivet
+  memories with a note for each Rivet's and each room's memory. A Rivet reads what you change on
+  its next turn, and a line it adds while you edit another is merged with your change. Change it
+  from a paired computer, in the web app or in Rivet Notes; a phone reads it.
 - **Riveting in the browser.** In a wide window, Rivets is laid out like Riveting: a row of icons
   for the views, your Rivets and rooms, and your archived Rivets on the left, the chat in the middle, and the open
   Rivet's details on the right, saved as you change them. Chats show reasoning, messages between
