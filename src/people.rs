@@ -9,7 +9,7 @@
 //! and is then deleted.
 
 use crate::auth::{Cloud, Error, Joined, Kind, Scope, Session, clean_name, hash};
-use crate::http::{App, Shared, lock_cloud, now, session};
+use crate::http::{App, Client, Shared, lock_cloud, now, session};
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::{Json, Path, Request, State};
@@ -275,8 +275,8 @@ impl Cloud {
 
     /// The invite a code or link's secret is for, still open. A wrong one counts toward the
     /// lockout that pairing codes have.
-    fn open_invite(&mut self, given: &str, now: i64) -> Result<Invite, Error> {
-        self.invite_misses.check(now)?;
+    fn open_invite(&mut self, given: &str, client: &str, now: i64) -> Result<Invite, Error> {
+        self.invite_misses.check(client, now)?;
         let given = given.trim();
         let key = if given.len() == 64 { hash(given) } else { hash(&letters(given)) };
         let found: Option<Invite> = self
@@ -286,15 +286,16 @@ impl Cloud {
             })
             .optional()?;
         found.ok_or_else(|| {
-            self.invite_misses.miss(now);
-            self.audit(now, None, None, "tried a wrong invite code", "");
+            let locked = self.invite_misses.miss(client, now);
+            self.audit(now, None, None, "tried a wrong invite code", client);
+            self.audit_lockout(locked, "invites", client, now);
             Error::Forbidden("That invite doesn't work. It may have been used, cancelled or expired: ask for a new one.".into())
         })
     }
 
     /// What an invite is for, before it's used: who made it, and for a share what it shares.
-    pub fn look_invite(&mut self, given: &str, now: i64) -> Result<Value, Error> {
-        let invite = self.open_invite(given, now)?;
+    pub fn look_invite(&mut self, given: &str, client: &str, now: i64) -> Result<Value, Error> {
+        let invite = self.open_invite(given, client, now)?;
         Ok(match &invite.share {
             Some(share) => json!({ "by": invite.by_name, "role": "guest", "share": share }),
             None => json!({ "by": invite.by_name, "role": "teammate" }),
@@ -303,8 +304,8 @@ impl Cloud {
 
     /// Uses an invite: makes the person and this device, a computer, so they can pair their other
     /// devices from it. A teammate gets their own instance; a guest gets none, only the share.
-    pub fn join(&mut self, given: &str, person_name: &str, device_name: &str, now: i64) -> Result<Joined, Error> {
-        let Invite { id: invite, by: by_person, by_name, limits, share } = self.open_invite(given, now)?;
+    pub fn join(&mut self, given: &str, person_name: &str, device_name: &str, client: &str, now: i64) -> Result<Joined, Error> {
+        let Invite { id: invite, by: by_person, by_name, limits, share } = self.open_invite(given, client, now)?;
         let grant = match &share {
             Some(share) => Some(self.shareable(&by_person, share).map_err(|e| match e {
                 Error::NotFound | Error::Forbidden(_) => Error::Forbidden(format!("What {by_name} shared is gone. Ask them for a new invite.")),
@@ -334,7 +335,7 @@ impl Cloud {
             tx.execute("INSERT INTO shares (id, by_person, instance, kind, thing, person, access, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![share_id, by_person, instance, kind, thing, person, access, now])?;
         }
         tx.commit()?;
-        self.invite_misses = Default::default();
+        self.invite_misses.clear(client);
         self.audit(now, Some(&person), Some(&device), if grant.is_some() { "joined as a guest" } else { "joined as a teammate" }, &format!("invited by {by_name}"));
         Ok(Joined { session: self.session(&token, now)?, token })
     }
@@ -544,12 +545,12 @@ async fn cancel(State(cloud): State<Shared>, headers: HeaderMap, Path(id): Path<
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn look(State(cloud): State<Shared>, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
-    Ok(Json(lock_cloud(&cloud).look_invite(&text(&body, "code"), now())?))
+async fn look(State(cloud): State<Shared>, Client(from): Client, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
+    Ok(Json(lock_cloud(&cloud).look_invite(&text(&body, "code"), &from, now())?))
 }
 
-async fn join(State(cloud): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
-    let j = lock_cloud(&cloud).join(&text(&body, "code"), &text(&body, "name"), &text(&body, "device"), now())?;
+async fn join(State(cloud): State<Shared>, headers: HeaderMap, Client(from): Client, Json(body): Json<Value>) -> Result<Response, Error> {
+    let j = lock_cloud(&cloud).join(&text(&body, "code"), &text(&body, "name"), &text(&body, "device"), &from, now())?;
     Ok(crate::http::joined(&headers, &body, j))
 }
 
@@ -819,7 +820,7 @@ mod tests {
             let s = Session { person: by, person_name: "Aaron".into(), role: "owner".into(), instance: None, device: String::new(), device_name: String::new(), scope: Scope::Full };
             cloud.invite(&s, "Lee", 0, &Limits::default(), now()).unwrap()
         };
-        let lee = cloud.join(&code, "Lee", "Laptop", now()).unwrap().session;
+        let lee = cloud.join(&code, "Lee", "Laptop", "203.0.113.5", now()).unwrap().session;
         cloud.leave(&lee, now()).unwrap();
         assert!(cloud.session("anything", now()).is_err());
         cloud.sweep(now() + FROZEN_FOR - 10).unwrap();

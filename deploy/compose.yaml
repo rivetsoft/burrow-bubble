@@ -11,6 +11,9 @@ services:
     restart: unless-stopped
     environment:
       - SERVICE_URL_RIVET_CLOUD_8080
+      # Coolify's proxy stands in front, so a client's address is read from X-Forwarded-For.
+      # Wrong pairing codes lock out that address, not everyone.
+      - RIVET_CLOUD_TRUSTED_PROXIES=${RIVET_CLOUD_TRUSTED_PROXIES:-1}
     volumes:
       - rivet-cloud-data:/data
     # A ceiling, so the server can never take a host's memory or processors from what else runs
