@@ -1267,6 +1267,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_rivets_tasks_block_puts_cards_on_the_board() {
+        let (addr, code, data) = start_in("riveting-board");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        fake_claude(&data, "On it.\n```tasks\nworking: Plan three days in Lisbon\ntodo Nova: Pick the May dates\n```");
+        let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Travel", "model": "claude" }))).2;
+        let conv = nova["conv"].as_str().unwrap().to_string();
+        let mut events = follow(&addr, &auth, None);
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/messages"), &a, Some(json!({ "text": "Plan Lisbon." }))).0, 202);
+        until(&mut events, |e| e["type"] == "idle" && e["conv"] == conv.as_str());
+        let (_, _, lines) = call(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/lines?from=1"), &a, None);
+        assert_eq!(lines["lines"][0]["line"]["text"], "On it.", "the block is hidden from the chat");
+        let (_, _, board) = call(&addr, "GET", "/api/v1/riveting/board", &a, None);
+        assert_eq!(board["tasks"], json!([{ "title": "Plan three days in Lisbon", "rivet": "Nova", "state": "working", "column": "Working", "conv": conv }, { "title": "Pick the May dates", "rivet": "Nova", "state": "todo", "column": "To do", "conv": conv }]), "{board}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
     fn a_computer_changes_rivets_rooms_memories_and_reactions() {
         let (addr, code, data) = start_in("riveting-edit");
         let auth = owner(&addr, &code);
