@@ -2,11 +2,9 @@
 
 ## Unreleased
 
-- **A stranger can't lock you out of pairing.** Wrong pairing, setup and invite codes now lock out
-  only the address they came from, for 15 minutes after five. A hundred wrong codes from anywhere
-  in 15 minutes still stop them for everyone, as a backstop, and each lockout is in the audit log.
-  Behind a proxy, set `RIVET_CLOUD_TRUSTED_PROXIES` to the number of proxies so the client's address
-  is read from X-Forwarded-For; the Coolify compose file sets 1.
+- **Site icons in Bookmarks.** Each bookmark shows its site's icon, or its first letter when
+  there's none. The server fetches and keeps the icons, so your browser never asks another site
+  for one.
 - **Rivet memories in Notes.** Once your Rivets run on the server, Notes has a vault called Rivet
   memories with a note for each Rivet's and each room's memory. A Rivet reads what you change on
   its next turn, and a line it adds while you edit another is merged with your change. Change it

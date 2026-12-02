@@ -11,6 +11,7 @@ mod auth;
 mod bookmarks;
 mod dav;
 mod engines;
+mod favicons;
 mod http;
 mod mcp;
 mod merge;

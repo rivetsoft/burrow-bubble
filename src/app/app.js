@@ -10,6 +10,12 @@
 
 const ICONS = {
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+  star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/>',
+  // Rivet's own marks for the AI providers, as rivet-look draws them: a spark for Claude, a
+  // prompt in a window for Codex, a broken ring for Grok.
+  pclaude: '<path d="M12 3.5v5.5M12 15v5.5M3.5 12H9M15 12h5.5M6 6l3.9 3.9M14.1 14.1L18 18M18 6l-3.9 3.9M9.9 14.1L6 18"/>',
+  pcodex: '<rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><path d="M8 9.5l3 2.5-3 2.5M13.5 15h3"/>',
+  pgrok: '<path d="M17.8 7.2A7.5 7.5 0 1 0 19.4 13"/><path d="M5.5 18.5l13-13"/>',
   board: '<rect x="3.5" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="16.5" y="4" width="4" height="7" rx="1.5"/>',
   server: '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
@@ -117,6 +123,7 @@ const S = {
   waiting: recall(WAITING) || [], // bookmark edits not yet taken by the server
   markQuery: "",
   markEdit: null, // the bookmark being added or changed: { id, name, url, note, group }
+  favs: {}, // a link's id -> whether its icon loaded, once it has
   notes: recall(NOTES) || { vaults: null, lists: {}, texts: {} },
   notesWaiting: recall(NOTES_WAITING) || [], // saves not yet taken: { vault, path, base, text }
   vault: null, // the vault open in the Notes tab
@@ -1129,7 +1136,7 @@ function markList() {
     h += '<section class="group"><div class="hd c' + (gi % 4) + '"><span class="t">' + esc((g.icon ? g.icon + " " : "") + (g.name || "Bookmarks")) + '</span><span class="sub">' + links.length + '</span></div><div class="boxed">';
     for (const l of links) {
       const title = l.title || l.url;
-      const inner = '<span class="tile c' + (gi % 4) + '">' + esc(([...title.trim()][0] || "?").toUpperCase()) + '</span><span class="grow"><span class="ttl ell block">' + esc(title) + '</span><span class="sub ell block">' + esc([l.host, l.note].filter(Boolean).join(" · ")) + "</span></span>";
+      const inner = markTile(l, title, gi) + '<span class="grow"><span class="ttl ell block">' + esc(title) + '</span><span class="sub ell block">' + esc([l.host, l.note].filter(Boolean).join(" · ")) + "</span></span>";
       const open = /^(https?|ftp):\/\//i.test(l.url) ? '<a class="go" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + inner + "</a>" : '<span class="go">' + inner + "</span>";
       h += '<div class="item mark">' + open + '<button class="btn ghost icon" data-act="mark-edit" data-id="' + esc(l.id) + '" aria-label="Change ' + esc(title) + '">' + I("edit") + "</button></div>";
     }
@@ -1138,6 +1145,15 @@ function markList() {
   if (!shown && q) return '<div class="empty"><div class="ttl">No bookmarks match</div><p class="muted">Try other words, or clear the search.</p></div>';
   if (!shown) return '<div class="empty"><div class="big-ic">' + I("mark") + '</div><div class="ttl">No bookmarks yet</div><p class="muted">Turn on Sync bookmarks in Rivet Bookmarks\' Preferences, or add one here.</p><button class="btn accent" data-act="mark-new">' + I("plus") + "Add a Bookmark</button></div>";
   return '<div class="groups">' + h + '</div><p class="muted foot">Your start page with these bookmarks is at ' + esc(location.host) + '/start.</p><div class="gap"></div>';
+}
+
+// A link's tile: its site's icon, fetched and kept by the server so this browser never asks the site
+// itself, over its first letter, which shows while the icon loads and when there's none.
+function markTile(l, title, gi) {
+  const letter = esc(([...title.trim()][0] || "?").toUpperCase());
+  const fav = S.favs[l.id];
+  const img = l.id && /^https?:\/\//i.test(l.url) && fav !== false ? '<img class="fav" src="/api/v1/bookmarks/icons/' + encodeURIComponent(l.id) + '" alt="" loading="lazy" data-id="' + esc(l.id) + '">' : "";
+  return '<span class="tile c' + (gi % 4) + (fav ? " has-fav" : "") + '">' + letter + img + "</span>";
 }
 
 function openMark(id, given) {
@@ -1270,7 +1286,7 @@ function composer(key, side, working, r) {
   const button = working && !draft.trim()
     ? '<button class="btn tall icon danger" data-act="stop" aria-label="Stop">' + I("stop") + "</button>"
     : '<button class="btn tall icon accent" data-act="send" aria-label="Send"' + (draft.trim() && !S.sending ? "" : " disabled") + ">" + I("send") + "</button>";
-  return '<div class="composer"><textarea class="input" id="say" rows="1" placeholder="' + (r ? "Message " + esc(r.name) : "Message the room") + '" aria-label="Message">' + esc(draft) + "</textarea>" + button + "</div>";
+  return '<div class="composer"><textarea class="input" id="say" rows="1" placeholder="' + (r ? "Message " + esc(r.name) : "Message the room") + '" aria-label="Message">' + esc(draft) + "</textarea>" + button + mpBar(r) + "</div>";
 }
 
 // Tells the server which conversation is on screen, so it sends no notification for it.
@@ -1407,6 +1423,7 @@ app.addEventListener("click", async (e) => {
   if (!el || el.disabled) return;
   const act = el.dataset.act;
   if (act.startsWith("rv-")) return rvClick(act, el);
+  if (act.startsWith("mp-")) return mpClick(act, el);
   if (act === "open") return openConv(el.dataset.conv);
   if (act === "back") return history.back();
   if (act === "tab") {
@@ -1485,6 +1502,21 @@ app.addEventListener("click", async (e) => {
     return draw();
   }
 });
+
+// A bookmark's icon that loads covers its letter; one the server hasn't got is left out, and not
+// asked for again until the app opens again.
+for (const type of ["load", "error"])
+  app.addEventListener(
+    type,
+    (e) => {
+      const img = e.target;
+      if (!img.classList || !img.classList.contains("fav")) return;
+      S.favs[img.dataset.id] = type === "load";
+      if (type === "load") img.parentElement.classList.add("has-fav");
+      else img.remove();
+    },
+    true,
+  );
 
 app.addEventListener("submit", (e) => {
   if (e.target.id === "note-form") {

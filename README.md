@@ -101,6 +101,15 @@ device removes it too. A device's clock more than a minute ahead of the server's
 server's, so a wrong clock can't keep winning. The server writes your bookmarks out in Rivet
 Bookmarks' own file, `instances/ID/bookmarks/bookmarks`.
 
+Each bookmark in the web app shows its site's icon, or its first letter when there's none. The
+server fetches the icons itself, as Rivet Bookmarks does on a computer (the link's own icon address
+if it has one, else the icons the site's page names, else its `/favicon.ico`), and the web app
+loads them from the server, so your browser never asks another site for one. Rivet Bookmarks keeps
+its icons on each computer and doesn't sync them, which is why the server finds its own. It fetches
+from public addresses only: a bookmark on your own network gets its letter. Each request is http or
+https, takes at most 8 seconds and 512 KiB (1 MiB for the page), and only a picture is kept. Icons
+are kept in the data folder's `icons/` for 30 days; a site with none is asked again after a day.
+
 ## Notes
 
 - **Rivet Notes** on a computer: on the Vaults page of Preferences, pair the computer with a code
@@ -137,7 +146,9 @@ nothing is written and the device keeps both copies: the server's stays as the n
 device's goes beside it as `Note (conflict, Laptop, 2026-12-01).md`, which then syncs like any note. A delete leaves a
 marker, and the file goes to `trash/` in the data folder for 30 days. An edit always wins over a
 delete. Everything starting with a dot (`.rivet`, `.git`, `.obsidian`) stays on the device.
-Merging two changes to different parts of one note comes in the next version.
+So two devices that change different lines of one note both keep their changes: the server saves
+the merged note, and the device that sent its change reads it back, as every other device does on
+its next sync.
 
 ## Settings
 
@@ -489,6 +500,7 @@ that its own script can't read.
 | `/dav/` | CalDAV and CardDAV: `Authorization: Bearer` with a device's token, or Basic with your name and an app password. The page's cookie isn't taken |
 | `/.well-known/caldav`, `/.well-known/carddav` | Lead to `/dav/` |
 | `GET /api/v1/bookmarks` | Your groups and bookmarks with their ids, the version and the newest clock |
+| `GET /api/v1/bookmarks/icons/ID` | A bookmark's site icon, fetched and kept by the server; 404 when it has none |
 | `POST /api/v1/bookmarks/changes` | `{"since", "changes": [{"record", "field", "value", "clock"}]}`: takes a device's changed fields and answers with every field changed since that version, and the new version |
 | `GET /api/v1/start-links` | Your start page links: name, when made and last used, never the link |
 | `POST /api/v1/start-links` | `{"name"}`, from a computer: makes a read-only start page link; the reply has its `path`, once |
