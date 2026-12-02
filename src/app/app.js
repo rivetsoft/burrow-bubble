@@ -40,6 +40,8 @@ const S = {
   events: null,
   installer: null,
   sending: false,
+  reg: null, // the service worker's registration, once it's registered
+  push: null, // this phone's notifications: { key, state: on, off, blocked or unsupported }
 };
 
 // --- Talking to the server ---------------------------------------------------------------
@@ -74,7 +76,7 @@ function setOnline(on) {
 }
 
 async function boot() {
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
+  if ("serviceWorker" in navigator && !S.reg) S.reg = navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => null);
   try {
     S.me = await api("GET", "/api/v1/me");
   } catch (e) {
@@ -83,6 +85,12 @@ async function boot() {
     return drawUnreachable();
   }
   await refresh();
+  // A notification opened the app: show its conversation.
+  const linked = location.hash.startsWith("#conv=") ? decodeURIComponent(location.hash.slice(6)) : "";
+  if (linked) {
+    history.replaceState(null, "", location.pathname + location.search);
+    openConv(linked);
+  }
 }
 
 // Everything again: after starting, after the connection comes back, or when the server says
@@ -91,6 +99,8 @@ async function refresh() {
   try {
     const ov = await api("GET", "/api/v1/riveting");
     S.ov = ov;
+    S.asks = {};
+    for (const a of ov.asks || []) S.asks[a.rivet] = { sentence: a.sentence, kind: a.type === "ask" ? "token" : "missing" };
     for (const key of Object.keys(S.convs)) if (key !== S.conv) delete S.convs[key];
     if (S.conv) await loadConv(S.conv);
     if (S.tab === "board") await loadBoard();
@@ -153,11 +163,14 @@ function onEvent(ev) {
       break;
     }
     case "ask":
+      if (!S.asks[ev.rivet]) toast(nameOf(ev.rivet) + " needs you.");
       S.asks[ev.rivet] = { sentence: ev.sentence, kind: "token" };
-      toast(nameOf(ev.rivet) + " needs you.");
       break;
     case "missing":
       S.asks[ev.rivet] = { sentence: ev.sentence, kind: "missing" };
+      break;
+    case "answered":
+      delete S.asks[ev.rivet];
       break;
     case "refused":
       toast(ev.name + " asked to run something on the server, and Rivet Cloud refused.");
@@ -414,6 +427,7 @@ function serverPage() {
   return (
     '<div class="hd"><span class="t">This phone</span></div><div class="boxed">' +
     '<div class="setrow"><span class="face">' + I("phone") + '</span><div class="grow"><div class="ttl ell">' + esc(d.name || "This phone") + '</div><div class="sub ell">' + esc(location.host) + (S.me && S.me.person ? " · " + esc(S.me.person.name || "") : "") + "</div></div>" + (d.scope === "phone" ? '<span class="chip accent">Phone</span>' : '<span class="chip">Computer</span>') + "</div>" +
+    pushRow() +
     (S.installer ? '<div class="setrow"><div class="grow"><div class="ttl">Add to home screen</div><div class="sub">Opens full screen, with its own icon.</div></div><button class="btn accent" data-act="install">Install</button></div>' : "") +
     "</div>" +
     '<div class="hd c2"><span class="t">Look</span></div><div class="boxed">' +
@@ -487,6 +501,67 @@ function composer(key, side, working, r) {
   return '<div class="composer"><textarea class="input" id="say" rows="1" placeholder="' + (r ? "Message " + esc(r.name) : "Message the room") + '" aria-label="Message">' + esc(draft) + "</textarea>" + button + "</div>";
 }
 
+// Tells the server which conversation is on screen, so it sends no notification for it.
+function looking() {
+  if (!S.me || !S.online) return;
+  const conv = document.visibilityState === "visible" ? S.conv : null;
+  fetch("/api/v1/push/looking", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ conv }) }).catch(() => {});
+}
+
+async function loadPush() {
+  const reg = await S.reg;
+  if (!reg || !("PushManager" in window) || !("Notification" in window)) {
+    S.push = { state: "unsupported" };
+    return;
+  }
+  const p = await api("GET", "/api/v1/push");
+  const sub = await reg.pushManager.getSubscription();
+  S.push = { key: p.key, state: Notification.permission === "denied" ? "blocked" : p.on && sub ? "on" : "off" };
+}
+
+function b64bytes(s) {
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+async function setPush(on) {
+  const reg = await S.reg;
+  S.push.busy = true;
+  draw();
+  try {
+    const old = await reg.pushManager.getSubscription();
+    if (on) {
+      if ((await Notification.requestPermission()) !== "granted") {
+        S.push.state = "blocked";
+      } else {
+        if (old) await old.unsubscribe();
+        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64bytes(S.push.key) });
+        await api("PUT", "/api/v1/push", sub.toJSON());
+        S.push.state = "on";
+      }
+    } else {
+      if (old) await old.unsubscribe();
+      await api("DELETE", "/api/v1/push");
+      S.push.state = "off";
+    }
+  } catch (e) {
+    toast(e instanceof Failed ? e.message : "Notifications couldn't be turned " + (on ? "on" : "off") + " on this phone.");
+  }
+  S.push.busy = false;
+  draw();
+}
+
+function pushRow() {
+  const p = S.push;
+  const row = (sub, button) => '<div class="setrow"><div class="grow"><div class="ttl">Notifications</div><div class="sub">' + sub + "</div></div>" + (button || "") + "</div>";
+  if (!p) return row('<span class="spin"></span>');
+  if (p.state === "unsupported") return row("Add this app to your home screen to turn on notifications.");
+  if (p.state === "blocked") return row("Notifications are blocked for this app. Allow them in your phone's settings.");
+  const attrs = (p.busy || !S.online ? " disabled" : "") + (p.busy ? ' aria-busy="true"' : "");
+  if (p.state === "on") return row("When a Rivet answers or needs you.", '<button class="btn" data-act="push-off"' + attrs + ">Turn Off</button>");
+  return row("When a Rivet answers or needs you.", '<button class="btn accent" data-act="push-on"' + attrs + ">Turn On</button>");
+}
+
 function grow(t) {
   t.style.height = "auto";
   t.style.height = Math.min(t.scrollHeight + t.offsetHeight - t.clientHeight, 140) + "px";
@@ -497,6 +572,7 @@ function grow(t) {
 async function openConv(key) {
   if (S.conv !== key) history.pushState({ conv: key }, "");
   S.conv = key;
+  looking();
   draw();
   try {
     await loadConv(key);
@@ -540,6 +616,7 @@ app.addEventListener("click", async (e) => {
     S.tab = el.dataset.tab;
     draw();
     if (S.tab === "board") await loadBoard().then(draw, (err) => toast(err.message));
+    if (S.tab === "server") await loadPush().then(draw, () => {});
     return;
   }
   if (act === "send") return send();
@@ -566,6 +643,7 @@ app.addEventListener("click", async (e) => {
     S.installer = null;
     return draw();
   }
+  if (act === "push-on" || act === "push-off") return setPush(act === "push-on");
   if (act === "forget") {
     if (!confirm("Forget this phone? It's signed out, and pairing it again needs a new code.")) return;
     try {
@@ -601,12 +679,16 @@ window.addEventListener("beforeinstallprompt", (e) => {
   if (S.tab === "server") draw();
 });
 window.addEventListener("online", () => S.me && refresh());
+document.addEventListener("visibilitychange", looking);
+setInterval(() => document.visibilityState === "visible" && S.conv && looking(), 60000);
+if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => e.data && e.data.open && S.me && openConv(e.data.open));
 window.addEventListener("offline", () => setOnline(false));
 // Back on the phone, or the back button, leaves a chat for the one before it or the list.
 window.addEventListener("popstate", (e) => {
   const key = (e.state && e.state.conv) || null;
   if (key === S.conv) return;
   S.conv = key;
+  looking();
   draw();
   if (key) loadConv(key).then(draw, (err) => toast(err.message));
 });

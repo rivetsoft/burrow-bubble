@@ -27,7 +27,7 @@ use rivet_team::store;
 use rivet_team::talk::Job;
 use rivet_team::team::{self, Notice, Team};
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use tokio::sync::{broadcast, oneshot};
@@ -112,13 +112,14 @@ pub struct Rivetings {
     data: PathBuf,
     open: Mutex<HashMap<String, Arc<Instance>>>,
     pub engines: Arc<Engines>,
+    pub push: Arc<crate::push::Push>,
     /// Set when the server stops, so event streams end instead of holding it open.
     stopping: tokio::sync::watch::Sender<bool>,
 }
 
 impl Rivetings {
-    pub fn new(data: PathBuf) -> Rivetings {
-        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false) }
+    pub fn new(data: PathBuf, push: Arc<crate::push::Push>) -> Rivetings {
+        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false) }
     }
 
     /// Ends every event stream, for the server to stop.
@@ -132,7 +133,9 @@ impl Rivetings {
         if let Some(i) = open.get(&id) {
             return Ok(i.clone());
         }
-        let i = Arc::new(Instance::open(&crate::store::instance_dir(&self.data, &id), &s.person_name, self.engines.clone())?);
+        let (push, person) = (self.push.clone(), s.person.clone());
+        let alert: Alert = Box::new(move |title, body, conv, tag, urgent| push.notify(crate::push::Note { person: person.clone(), title, body, conv, tag, urgent }));
+        let i = Arc::new(Instance::open(&crate::store::instance_dir(&self.data, &id), &s.person_name, self.engines.clone(), alert)?);
         open.insert(id, i.clone());
         Ok(i)
     }
@@ -164,6 +167,10 @@ impl Jobs {
     }
 }
 
+/// Sends a notification to the person's devices: the Rivet's name, a short line, the
+/// conversation, a tag that replaces an older one, and whether it's urgent.
+type Alert = Box<dyn Fn(String, String, String, String, bool) + Send>;
+
 /// What the instance's thread owns.
 pub struct Place {
     desk: Desk,
@@ -174,10 +181,14 @@ pub struct Place {
     shown: HashMap<String, Vec<Line>>,
     /// The chats and rooms with a turn running, by key.
     busy: BTreeSet<String>,
+    /// Each Rivet's open request to the person (an `ask` or `missing` event), by its id, sent
+    /// again to every device that connects until it's answered.
+    asks: BTreeMap<String, Value>,
+    alert: Alert,
 }
 
 impl Instance {
-    fn open(dir: &Path, person: &str, engines: Arc<Engines>) -> Result<Instance, Error> {
+    fn open(dir: &Path, person: &str, engines: Arc<Engines>, alert: Alert) -> Result<Instance, Error> {
         let data = dir.join("riveting");
         let signins = dir.join("signins");
         for d in [&data, &signins] {
@@ -196,7 +207,7 @@ impl Instance {
         });
         let team = Team::new(Memories::at(data.join("memory")), Some(wake));
         let jobs = Jobs { providers: Providers::default(), data: data.clone(), signins: signins.clone(), engines };
-        let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new() };
+        let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert };
         place.shown = place.convs().into_iter().map(|c| (c.key(), place.desk.lines(&c).to_vec())).collect();
         std::thread::Builder::new().name("riveting".into()).spawn(move || place.run(rx, jobs)).map_err(|e| Error::Internal(format!("starting Riveting: {e}")))?;
         Ok(Instance { tx, events, signins })
@@ -313,6 +324,7 @@ impl Place {
         self.desk = desk;
         self.shown = self.convs().into_iter().map(|c| (c.key(), self.desk.lines(&c).to_vec())).collect();
         self.busy.clear();
+        self.asks.clear();
         self.events.send(json!({ "type": "reload" }));
     }
 
@@ -360,17 +372,57 @@ impl Place {
                         let other = if self.desk.rivet(&s.from).is_some_and(|r| r.name == line.speaker) { &s.to } else { &s.from };
                         to = self.desk.rivet(other).map(|r| r.name.clone());
                     }
-                    json!({ "type": "ended", "conv": conv.key(), "index": i, "line": line_json(line), "to": to })
+                    let event = json!({ "type": "ended", "conv": conv.key(), "index": i, "line": line_json(line), "to": to });
+                    // A Rivet's finished reply in a chat or a room: the person hears that it answered, not what.
+                    let answered = line.state == LineState::Said && self.desk.by_name(&line.speaker).is_some();
+                    let room = match &conv {
+                        Conv::Room(id) => self.desk.room(id).map(|r| r.name.clone()),
+                        _ => None,
+                    };
+                    if answered && !matches!(conv, Conv::Side(_)) {
+                        let body = room.map(|r| format!("Answered in {r}.")).unwrap_or_else(|| "Answered you.".into());
+                        (self.alert)(line.speaker.clone(), body, conv.key(), conv.key(), false);
+                    }
+                    if let Conv::Chat(id) = &conv
+                        && answered
+                    {
+                        self.asked(id, None);
+                    }
+                    event
                 }
                 Notice::Token(rivet, ask) => {
                     // The engine isn't signed in: here that's a sign-in under Engines, or an API key in the form.
                     let sentence = if ask.id == "login" { format!("{} isn't signed in on this server. Sign in under Engines, or give it an API key.", ask.engine) } else { ask.sentence };
-                    json!({ "type": "ask", "rivet": rivet, "id": ask.id, "engine": ask.engine, "sentence": sentence })
+                    let event = json!({ "type": "ask", "rivet": rivet, "id": ask.id, "engine": ask.engine, "sentence": sentence });
+                    self.asked(&rivet, Some(event.clone()));
+                    event
                 }
-                Notice::Missing(rivet, _) => json!({ "type": "missing", "rivet": rivet, "sentence": "No engine is installed on this server yet. Install Claude, Codex or Grok under Engines." }),
+                Notice::Missing(rivet, _) => {
+                    let event = json!({ "type": "missing", "rivet": rivet, "sentence": "No engine is installed on this server yet. Install Claude, Codex or Grok under Engines." });
+                    self.asked(&rivet, Some(event.clone()));
+                    event
+                }
                 Notice::Refused(name, detail) => json!({ "type": "refused", "name": name, "detail": detail }),
             };
             self.events.send(event);
+        }
+    }
+
+    /// Keeps a Rivet's request to the person and tells their devices (`Some`), or closes it
+    /// (`None`) and tells the clients it's answered.
+    fn asked(&mut self, rivet: &str, event: Option<Value>) {
+        match event {
+            Some(event) => {
+                let name = self.desk.rivet(rivet).map(|r| r.name.clone()).unwrap_or_else(|| rivet.to_string());
+                let first = event["sentence"].as_str().unwrap_or_default().split_inclusive(". ").next().unwrap_or_default().trim().to_string();
+                (self.alert)(name, format!("Needs you: {first}"), Conv::Chat(rivet.to_string()).key(), format!("ask-{rivet}"), true);
+                self.asks.insert(rivet.to_string(), event);
+            }
+            None => {
+                if self.asks.remove(rivet).is_some() {
+                    self.events.send(json!({ "type": "answered", "rivet": rivet }));
+                }
+            }
         }
     }
 
@@ -388,7 +440,7 @@ impl Place {
             })
             .collect();
         let rooms: Vec<Value> = self.desk.rooms.iter().map(|r| json!({ "id": r.id, "name": r.name, "members": r.members, "lead": r.lead, "conv": Conv::Room(r.id.clone()).key(), "lines": r.lines.len(), "last": last(&r.lines) })).collect();
-        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "rivets": rivets, "rooms": rooms, "busy": self.busy })
+        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "rivets": rivets, "rooms": rooms, "busy": self.busy, "asks": self.asks.values().collect::<Vec<_>>() })
     }
 
     fn board(&self) -> Value {
@@ -577,6 +629,7 @@ async fn delete_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): U
         for dir in ["engines", "rivets"] {
             let _ = std::fs::remove_dir_all(p.data.join(dir).join(&id));
         }
+        p.asked(&id, None);
         p.changed("rivets");
         Ok(Value::Null)
     })
@@ -746,6 +799,7 @@ async fn token(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<
         } else {
             p.team.give(&id, Token::new(value))
         }
+        p.asked(&id, None);
         Ok(Value::Null)
     })
     .await?;
@@ -862,17 +916,22 @@ async fn events(State(app): State<App>, headers: HeaderMap, RawQuery(q): RawQuer
     let (_, i) = instance(&app, &headers).await?;
     let token = crate::http::token_of(&headers).ok_or(Error::Unauthorized)?;
     let last = headers.get("last-event-id").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).or(query(&q, "last"));
-    let (missed, rx) = i.events.follow(last);
+    // Requests still waiting on the person come first, to every device as it connects, with no
+    // id: they aren't part of the history a reconnecting device catches up on.
+    let asks = i.call(|p, _| Ok(json!(p.asks.values().collect::<Vec<_>>()))).await?;
+    let mut missed: VecDeque<Bytes> = asks.as_array().into_iter().flatten().map(|a| Bytes::from(format!("data: {a}\n\n"))).collect();
+    let (old, rx) = i.events.follow(last);
+    let frame = |id: u64, data: &str| Bytes::from(format!("id: {id}\ndata: {data}\n\n"));
+    missed.extend(old.iter().map(|(id, data)| frame(*id, data)));
     let mut beat = tokio::time::interval(HEARTBEAT);
     beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let frame = |id: u64, data: &str| Bytes::from(format!("id: {id}\ndata: {data}\n\n"));
     let state = (missed, rx, beat, app.cloud.clone(), token, app.rivetings.stopping.subscribe());
     let stream = futures_util::stream::unfold(state, move |(mut missed, mut rx, mut beat, cloud, token, mut stopping)| async move {
         if *stopping.borrow_and_update() {
             return None;
         }
-        if let Some((id, data)) = missed.pop_front() {
-            return Some((Ok::<_, std::convert::Infallible>(frame(id, &data)), (missed, rx, beat, cloud, token, stopping)));
+        if let Some(chunk) = missed.pop_front() {
+            return Some((Ok::<_, std::convert::Infallible>(chunk), (missed, rx, beat, cloud, token, stopping)));
         }
         let chunk = tokio::select! {
             _ = stopping.changed() => return None,
@@ -909,7 +968,7 @@ pub(crate) mod tests {
 
     /// Writes a program from another process, so no test thread's child inherits it open for
     /// writing ("text file busy").
-    fn program(path: &Path, script: &str) {
+    pub(crate) fn program(path: &Path, script: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut sh = std::process::Command::new("sh").args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"]).arg(path).stdin(std::process::Stdio::piped()).spawn().unwrap();
         sh.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
@@ -963,6 +1022,34 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_waiting_request_reaches_every_device_that_connects_until_its_answered() {
+        let (addr, code, data) = start_in("riveting-asks");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        // A claude that isn't signed in: the Rivet asks the person.
+        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
+        program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexec python3 '{}' claude auth \"$@\"\n", py.display()));
+        let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Travel", "model": "claude" }))).2;
+        let id = nova["id"].as_str().unwrap().to_string();
+        let mut live = follow(&addr, &auth, None);
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/{}/messages", nova["conv"].as_str().unwrap()), &a, Some(json!({ "text": "Hi" }))).0, 202);
+        let seen = until(&mut live, |e| e["type"] == "ask");
+        assert_eq!(seen.last().unwrap().1["rivet"], id.as_str());
+
+        // A device that connects later hears it first, with no id of its own, and the overview lists it.
+        let mut late = follow(&addr, &auth, None);
+        let (first_id, first) = until(&mut late, |_| true).remove(0);
+        assert_eq!((first_id, first["type"].as_str(), first["rivet"].as_str()), (0, Some("ask"), Some(id.as_str())));
+        assert_eq!(call(&addr, "GET", "/api/v1/riveting", &a, None).2["asks"][0]["rivet"], id.as_str());
+
+        // Answering it (here, closing the form) tells every device, and it's no longer sent.
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/rivets/{id}/token"), &a, Some(json!({ "token": "" }))).0, 204);
+        until(&mut live, |e| e["type"] == "answered" && e["rivet"] == id.as_str());
+        assert_eq!(call(&addr, "GET", "/api/v1/riveting", &a, None).2["asks"], json!([]));
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

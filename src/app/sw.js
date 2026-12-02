@@ -1,6 +1,7 @@
 "use strict";
 // Keeps the app's own files, so it opens without a connection. The person's data is never
 // kept here and nothing is sent later: everything under /api/ goes to the server or fails.
+// It also shows the server's notifications, and opens the conversation one is about.
 const VERSION = "__VERSION__";
 const SHELL = ["./", "look.js", "app.js", "app.css", "manifest.webmanifest", "icon.svg", "icon-192.png", "apple-touch-icon.png"];
 
@@ -27,5 +28,28 @@ self.addEventListener("fetch", (e) => {
         return res;
       })
       .catch(() => caches.match(e.request.mode === "navigate" ? "./" : e.request, { ignoreSearch: true }).then((hit) => hit || caches.match(e.request)).then((hit) => hit || Response.error()))
+  );
+});
+
+self.addEventListener("push", (e) => {
+  let n = {};
+  try {
+    n = e.data ? e.data.json() : {};
+  } catch (err) {}
+  e.waitUntil(self.registration.showNotification(n.title || "Rivet Cloud", { body: n.body || "", tag: n.tag || undefined, icon: "icon-192.png", data: { conv: n.conv || "" } }));
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const conv = (e.notification.data && e.notification.data.conv) || "";
+  e.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      const open = list.find((c) => new URL(c.url).pathname.startsWith("/app/"));
+      if (open) {
+        if (conv) open.postMessage({ open: conv });
+        return open.focus();
+      }
+      return self.clients.openWindow(conv ? "./#conv=" + encodeURIComponent(conv) : "./");
+    })
   );
 });

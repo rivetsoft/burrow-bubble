@@ -36,7 +36,7 @@ Here now:
   See [Rivets on the server](#rivets-on-the-server).
 - **The Rivet app for phones.** See [On your phone](#on-your-phone).
 
-Not yet, each in its own later version: push notifications, Rivet computers on the server,
+Not yet, each in its own later version: Rivet computers on the server,
 calendars and contacts, bookmarks, Notes and settings sync, teammates and sharing.
 
 ## On your phone
@@ -53,8 +53,22 @@ Retro, light, dark or your phone's setting, and can forget this phone.
 
 When the server can't be reached, the app still opens and shows what it last loaded, with sending
 off. It never keeps a message to send later, and it keeps none of your chats on the phone: only the
-app's own files are kept, so it opens without a connection. Push notifications come in a later
-version. iPhone needs the server on HTTPS for Add to Home Screen to work fully.
+app's own files are kept, so it opens without a connection.
+
+**Notifications.** Turn them on in the Server tab. Your phone then shows one when a Rivet answers
+you or needs you, even with the app closed, except for the chat you have open. A notification names
+the Rivet and says what happened ("Answered you.", "Needs you: …"), never what it wrote. Tapping it
+opens that chat. The server's page shows which devices get notifications, turns any of them off,
+and can turn them on for the browser you're using.
+
+They use the Web Push standard. The server makes its own key the first time (`push-key` in the data
+folder), so there's no account to set up anywhere. Each notification is encrypted for the one phone
+it's for, and goes through that phone's browser's push service (Apple's, Google's or Mozilla's),
+which can see that a notification was sent, but not what it says. Forgetting a device stops its
+notifications.
+
+On iPhone, notifications work only for the app added to the home screen, and only when the server
+is on HTTPS.
 
 ## Running it in Coolify
 
@@ -180,8 +194,8 @@ its own script can't read.
 | `GET /api/v1/devices` | Your devices |
 | `DELETE /api/v1/devices/ID` | Forgets a device; a phone may forget only itself |
 | `PATCH /api/v1/devices/ID` | From a computer: renames a device (`name`), or makes a computer a phone (`kind: "phone"`), which narrows its token at once. A phone can't become a computer; pair it again instead. Your last computer can't become a phone |
-| `GET /api/v1/events` | Server-Sent Events: every change to your Rivets as it happens, each with an id. Send `Last-Event-ID` (or `?last=ID`) to get what you missed; `reload` means read everything again |
-| `GET /api/v1/riveting` | Your Rivets and rooms with each one's last line (and each Rivet's face), the engines, and the newest event's id. `me` is the name on your own lines |
+| `GET /api/v1/events` | Server-Sent Events: every change to your Rivets as it happens, each with an id. Send `Last-Event-ID` (or `?last=ID`) to get what you missed; `reload` means read everything again. Each request still waiting on you (`ask`, `missing`) comes first, with no id; `answered` closes one |
+| `GET /api/v1/riveting` | Your Rivets and rooms with each one's last line (and each Rivet's face), the engines, and the newest event's id. `me` is the name on your own lines; `asks` holds each request still waiting on you |
 | `POST /api/v1/riveting/rivets` | `{"name", "title", "soul", "model"}`, from a computer: adds a Rivet. `model` is `claude`, `codex`, `grok`, `claude:MODEL` or empty for the first installed |
 | `POST /api/v1/riveting/rooms` | `{"name", "members", "lead"}` by Rivet name, from a computer: makes a room |
 | `GET /api/v1/riveting/chats/CONV/lines` | A conversation's lines, `?from=N&limit=N`. `CONV` is `chat:ID`, `room:ID` or `side:ID` |
@@ -194,6 +208,11 @@ its own script can't read.
 | `POST /api/v1/riveting/engines/NAME/sign-in` | From a computer: starts that engine's sign-in; `sign-in` events carry its link and code |
 | `POST /api/v1/riveting/engines/NAME/sign-in/code` | `{"code"}`: the code the sign-in page showed |
 | `DELETE /api/v1/riveting/engines/NAME/sign-in` | Signs you out of that engine |
+| `GET /api/v1/push` | This device's notifications: `on`, and the server's public `key` to subscribe with |
+| `PUT /api/v1/push` | A browser's push subscription (`endpoint`, `keys.p256dh`, `keys.auth`): this device's notifications go there |
+| `DELETE /api/v1/push` | Turns this device's notifications off |
+| `DELETE /api/v1/devices/ID/push` | Turns a device's notifications off; a phone may turn off only its own |
+| `POST /api/v1/push/looking` | `{"conv"}`: the conversation on this device's screen, so none of its notifications arrive there; `null` when none is |
 | `GET /app/` | The Rivet app for phones, with its manifest, icons and service worker |
 | `GET /app/faces/RRGGBB.svg` | A Rivet's face in its color |
 

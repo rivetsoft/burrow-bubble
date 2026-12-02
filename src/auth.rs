@@ -307,7 +307,7 @@ impl Cloud {
 
     /// The person's devices, newest first.
     pub fn devices(&self, by: &Session) -> Result<Value, Error> {
-        let mut stmt = self.db.prepare("SELECT id, name, kind, scope, created, last_seen FROM devices WHERE person = ?1 ORDER BY created DESC, id")?;
+        let mut stmt = self.db.prepare("SELECT id, name, kind, scope, created, last_seen, EXISTS (SELECT 1 FROM push WHERE push.device = devices.id) FROM devices WHERE person = ?1 ORDER BY created DESC, id")?;
         let rows = stmt.query_map([&by.person], |r| {
             let id: String = r.get(0)?;
             Ok(json!({
@@ -318,9 +318,53 @@ impl Cloud {
                 "created": r.get::<_, i64>(4)?,
                 "last_seen": r.get::<_, i64>(5)?,
                 "this_device": id == by.device,
+                "push": r.get::<_, bool>(6)?,
             }))
         })?;
         Ok(Value::Array(rows.collect::<Result<_, _>>()?))
+    }
+
+    /// Sends this device's notifications to its browser's push subscription, replacing any it had.
+    pub fn subscribe(&mut self, by: &Session, sub: &crate::push::Subscription, now: i64) -> Result<(), Error> {
+        self.db.execute(
+            "INSERT INTO push (device, endpoint, p256dh, auth, origin, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (device) DO UPDATE SET endpoint = excluded.endpoint, p256dh = excluded.p256dh, auth = excluded.auth, origin = excluded.origin, created = excluded.created",
+            params![by.device, sub.endpoint, sub.p256dh, sub.auth, sub.origin, now],
+        )?;
+        self.audit(now, Some(&by.person), Some(&by.device), "turned on notifications", &by.device);
+        Ok(())
+    }
+
+    /// Stops a device's notifications. A phone may stop only its own.
+    pub fn unsubscribe(&mut self, by: &Session, device: &str, now: i64) -> Result<(), Error> {
+        if by.scope != Scope::Full && device != by.device {
+            return Err(Error::Forbidden("A phone can turn off only its own notifications.".into()));
+        }
+        let mine: bool = self.db.query_row("SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?1 AND person = ?2)", params![device, by.person], |r| r.get(0))?;
+        if !mine {
+            return Err(Error::NotFound);
+        }
+        self.db.execute("DELETE FROM push WHERE device = ?1", [device])?;
+        self.audit(now, Some(&by.person), Some(&by.device), "turned off notifications", device);
+        Ok(())
+    }
+
+    /// Whether this device gets notifications.
+    pub fn subscribed(&self, by: &Session) -> Result<bool, Error> {
+        Ok(self.db.query_row("SELECT EXISTS (SELECT 1 FROM push WHERE device = ?1)", [&by.device], |r| r.get(0))?)
+    }
+
+    /// Every subscription of a person's devices, with the device each belongs to.
+    pub fn subscriptions(&self, person: &str) -> Result<Vec<(String, crate::push::Subscription)>, Error> {
+        let mut stmt = self.db.prepare("SELECT push.device, endpoint, p256dh, auth, origin FROM push JOIN devices ON devices.id = push.device WHERE devices.person = ?1")?;
+        let rows = stmt.query_map([person], |r| Ok((r.get(0)?, crate::push::Subscription { endpoint: r.get(1)?, p256dh: r.get(2)?, auth: r.get(3)?, origin: r.get(4)? })))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Drops a subscription the push service says is gone.
+    pub fn drop_subscription(&self, device: &str, endpoint: &str) -> Result<(), Error> {
+        self.db.execute("DELETE FROM push WHERE device = ?1 AND endpoint = ?2", [device, endpoint])?;
+        Ok(())
     }
 
     /// Forgets a device: its token stops working at once. A phone may forget only itself, and
