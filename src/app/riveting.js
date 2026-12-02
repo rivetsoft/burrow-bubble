@@ -5,11 +5,8 @@
 // rooms and memories needs a computer's pairing, as it does on the server.
 
 const DETAILS = "rivet-cloud-details";
-const MODELS = [
-  ["claude", "Claude", ["opus", "sonnet", "haiku"]],
-  ["codex", "Codex", ["gpt-5.5", "gpt-5.5-codex", "o4-mini"]],
-  ["grok", "Grok", ["grok-4.7", "grok-4.7-fast"]],
-];
+// The providers and their models, as the server lists them.
+const MODELS = () => ((S.ov && S.ov.engines) || []).map((e) => [e.id, e.name, e.models || []]);
 const REPLIES = [["", "Like the other Rivets"], ["stream", "As they're written"], ["wait", "When finished"]];
 const FACE_COLORS = ["#e9dee5", "#e07aab", "#fff270", "#3ecf9a", "#40a3ca"];
 const REACTIONS = [["👍", "Thumbs up"], ["❤", "Heart"], ["😂", "Laugh"], ["🎉", "Party"], ["👀", "Eyes"], ["🙏", "Thanks"], ["✅", "Done"], ["🤔", "Thinking"]];
@@ -311,15 +308,17 @@ function rvDetails(r) {
   let models = '<option value="">' + "Default provider</option>";
   const engines = (S.ov && S.ov.engines) || [];
   const known = [""];
-  for (const [id, label, list] of MODELS) {
+  for (const [id, label, list] of MODELS()) {
     const e = engines.find((x) => x.id === id);
-    if (engines.length && !e) continue;
     const note = e && !e.installed ? " (not installed)" : e && !e.signed_in ? " (not signed in)" : "";
-    models += '<optgroup label="' + label + note + '"><option value="' + id + '">' + label + ", its default model</option>" + list.map((m) => '<option value="' + id + ":" + m + '">' + label + " " + m + "</option>").join("") + "</optgroup>";
-    known.push(id, ...list.map((m) => id + ":" + m));
+    models += '<optgroup label="' + label + note + '"><option value="' + id + '">' + label + ", its default model</option>" + list.map((m) => '<option value="' + id + ":" + m.id + '">' + esc(m.name) + "</option>").join("") + "</optgroup>";
+    known.push(id, ...list.map((m) => id + ":" + m.id));
   }
-  if (!known.includes(r.model || "")) models += '<option value="' + esc(r.model) + '">' + esc(r.model) + "</option>";
-  models = models.replace('value="' + esc(r.model || "") + '"', 'value="' + esc(r.model || "") + '" selected');
+  // The model picker under the message field sets the reasoning level; this list leaves it out.
+  const f = mpParse(r.model);
+  const base = f.effort ? mpSetting(f.p, f.model, "") : r.model || "";
+  if (!known.includes(base)) models += '<option value="' + esc(base) + '">' + esc(base) + "</option>";
+  models = models.replace('value="' + esc(base) + '"', 'value="' + esc(base) + '" selected');
   const replies = REPLIES.map(([v, label]) => '<option value="' + v + '"' + ((r.replies || "") === v ? " selected" : "") + ">" + label + "</option>").join("");
   const swatches = FACE_COLORS.map((c) => '<button class="rv-swatch" data-act="rv-color" data-color="' + c + '" aria-label="Color ' + c + '" aria-pressed="' + (c === color.toLowerCase()) + '"' + ro + "></button>").join("");
   return (
@@ -390,7 +389,7 @@ function addRivet() {
   const name = input({ required: true, maxlength: 40, placeholder: "Nova" });
   const title = input({ maxlength: 60, placeholder: "Travel" });
   const soul = h("textarea", { class: "input", rows: 4, placeholder: "How this Rivet thinks and talks" });
-  const model = h("select", { class: "input" }, [h("option", { value: "", text: "Default provider" })].concat(MODELS.map(([id, label]) => h("option", { value: id, text: label }))));
+  const model = h("select", { class: "input" }, [h("option", { value: "", text: "Default provider" })].concat(MODELS().map(([id, label]) => h("option", { value: id, text: label }))));
   const swatches = h("div", { class: "rv-swatches", role: "group", "aria-label": "Color" });
   const paint = () => swatches.replaceChildren(...FACE_COLORS.map((c) => h("button", { type: "button", class: "rv-swatch", "data-color": c, "aria-label": "Color " + c, "aria-pressed": String(c === color), onclick: () => ((color = c), paint()) })));
   paint();
