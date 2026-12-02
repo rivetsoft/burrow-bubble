@@ -11,6 +11,15 @@
 //! A vault shared with someone is reached through the share, at /api/v1/shared-notes/<share>/,
 //! with the same calls; the files stay in the sharer's instance, and a share to read refuses
 //! every change.
+//!
+//! Rivet memories is a vault of its own kind: the instance's Riveting memory folder
+//! (instances/<id>/riveting/memory/), a file per Rivet and per room, there once Riveting has run.
+//! Its Rivets write those files themselves, so each read first takes in what changed on disk as
+//! new versions. A change from a device is made on the instance's Riveting thread, where Rivets
+//! keep what they remember, so neither can overwrite the other between reading and writing; it
+//! merges with a Rivet's change like any note. Only a computer changes it, only the files of
+//! Rivets and rooms that exist, and never past a memory's size. It can't be shared, and AI
+//! agents don't see it.
 
 use crate::auth::{Error, Scope};
 use crate::http::{App, lock_cloud, now, session};
@@ -22,6 +31,7 @@ use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use ring::digest::{SHA256, digest};
+use rivet_team::memory::{FILE_MAX, Memories, Whose};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -39,6 +49,8 @@ const MAX_MERGED: usize = 1024 * 1024;
 const PAST_KEPT: i64 = 20;
 /// A code fence, which isn't a note's first line of text.
 const FENCE: &str = "\x60\x60\x60";
+/// The vault that is the instance's Riveting memory folder.
+pub const MEMORIES: &str = "Rivet memories";
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -67,7 +79,76 @@ fn hex(b: &[u8]) -> String {
 }
 
 pub(crate) fn vault_dir(data: &std::path::Path, instance: &str, vault: &str) -> PathBuf {
+    if vault == MEMORIES {
+        return store::instance_dir(data, instance).join("riveting").join("memory");
+    }
     store::instance_dir(data, instance).join("notes").join(vault)
+}
+
+/// Whether the instance has Rivet memories: Riveting has run in it.
+fn has_memories(data: &std::path::Path, instance: &str) -> bool {
+    store::instance_dir(data, instance).join("riveting").is_dir()
+}
+
+/// The Rivet's or room's memory a file in Rivet memories is: rivets/ID.md or rooms/ID.md.
+fn memory_of(path: &str) -> Option<Whose> {
+    let (kind, file) = path.split_once('/')?;
+    let id = file.strip_suffix(".md")?;
+    let whose = match kind {
+        "rivets" => Whose::Rivet(id.to_string()),
+        "rooms" => Whose::Room(id.to_string()),
+        _ => return None,
+    };
+    (!id.is_empty() && Memories::relative(&whose).to_str() == Some(path)).then_some(whose)
+}
+
+/// Takes in what changed in the memory folder since it was last read: a file a Rivet wrote gets a
+/// new version (kept to merge from), and one deleted is marked so.
+fn take_in_memories(cloud: &crate::auth::Cloud, instance: &str) -> Result<(), Error> {
+    if !has_memories(&cloud.data, instance) {
+        return Err(Error::NotFound);
+    }
+    let db = cloud.db();
+    let dir = vault_dir(&cloud.data, instance, MEMORIES);
+    let mut seen = Vec::new();
+    for kind in ["rivets", "rooms"] {
+        for e in std::fs::read_dir(dir.join(kind)).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let path = format!("{kind}/{name}");
+            if memory_of(&path).is_none() {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
+            let hash = hex(digest(&SHA256, &bytes).as_ref());
+            seen.push(path.clone());
+            if matches!(row(db, instance, MEMORIES, &path)?, Some((_, h, false)) if h == hash) {
+                continue;
+            }
+            let next = version(db, instance, MEMORIES)? + 1;
+            db.execute(
+                "INSERT INTO note_files (instance, vault, path, version, hash, size, modified, device, deleted) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'Riveting', 0)
+                 ON CONFLICT (instance, vault, path) DO UPDATE SET version = excluded.version, hash = excluded.hash, size = excluded.size, modified = excluded.modified, device = excluded.device, deleted = 0",
+                params![instance, MEMORIES, path, next, hash, bytes.len() as i64, now()],
+            )?;
+            db.execute("INSERT OR REPLACE INTO note_past (instance, vault, path, version, body) VALUES (?1, ?2, ?3, ?4, ?5)", params![instance, MEMORIES, path, next, bytes])?;
+            db.execute("DELETE FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3 AND version NOT IN (SELECT version FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3 ORDER BY version DESC LIMIT ?4)", params![instance, MEMORIES, path, PAST_KEPT])?;
+        }
+    }
+    let mut stmt = db.prepare("SELECT path FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0")?;
+    let gone: Vec<String> = stmt.query_map(params![instance, MEMORIES], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?.into_iter().filter(|p| !seen.contains(p)).collect();
+    for path in gone {
+        let next = version(db, instance, MEMORIES)? + 1;
+        db.execute("UPDATE note_files SET version = ?4, deleted = 1, modified = ?5, device = 'Riveting' WHERE instance = ?1 AND vault = ?2 AND path = ?3", params![instance, MEMORIES, path, next, now()])?;
+    }
+    Ok(())
+}
+
+/// Checks that the vault a request is for is there, taking in Rivet memories' changes first.
+fn open_vault(cloud: &crate::auth::Cloud, instance: &str, vault: &str) -> Result<(), Error> {
+    if vault == MEMORIES {
+        return take_in_memories(cloud, instance);
+    }
+    has_vault(cloud.db(), instance, vault)
 }
 
 fn instance_of(app: &App, headers: &HeaderMap) -> Result<(String, crate::auth::Session), Error> {
@@ -134,7 +215,12 @@ async fn vaults(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value
                 (SELECT COALESCE(MAX(version), 0) FROM note_files f WHERE f.instance = v.instance AND f.vault = v.name)
          FROM note_vaults v WHERE v.instance = ?1 ORDER BY v.name COLLATE NOCASE",
     )?;
-    let list: Vec<Value> = stmt.query_map([&instance], |r| Ok(json!({ "name": r.get::<_, String>(0)?, "notes": r.get::<_, i64>(1)?, "version": r.get::<_, i64>(2)? })))?.collect::<Result<_, _>>()?;
+    let mut list: Vec<Value> = stmt.query_map([&instance], |r| Ok(json!({ "name": r.get::<_, String>(0)?, "notes": r.get::<_, i64>(1)?, "version": r.get::<_, i64>(2)? })))?.collect::<Result<_, _>>()?;
+    drop(stmt);
+    if !instance.is_empty() && take_in_memories(&cloud, &instance).is_ok() {
+        let notes: i64 = db.query_row("SELECT COUNT(*) FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0", params![instance, MEMORIES], |r| r.get(0))?;
+        list.push(json!({ "name": MEMORIES, "notes": notes, "version": version(db, &instance, MEMORIES)?, "memories": true, "read_only": who.scope != Scope::Full }));
+    }
     let mut stmt = db.prepare(
         "SELECT s.id, s.thing, s.access, p.name, (SELECT COUNT(*) FROM note_files f WHERE f.instance = s.instance AND f.vault = s.thing AND f.deleted = 0 AND f.path LIKE '%.md'),
                 (SELECT COALESCE(MAX(version), 0) FROM note_files f WHERE f.instance = s.instance AND f.vault = s.thing)
@@ -155,6 +241,11 @@ async fn make_vault(State(app): State<App>, headers: HeaderMap, Json(body): Json
         return Err(Error::BadRequest("A vault's name is a folder's name: not empty, with no slash, and not starting with a dot.".into()));
     }
     let cloud = lock_cloud(&app.cloud);
+    // A computer turning on sync for a folder named Rivet memories joins the Riveting memory folder.
+    if name == MEMORIES {
+        take_in_memories(&cloud, &instance).map_err(|_| Error::BadRequest("Rivet memories is the name kept for your Rivets' memories on the server. Choose another name.".into()))?;
+        return Ok((StatusCode::OK, Json(json!({ "name": name, "version": version(cloud.db(), &instance, MEMORIES)? }))).into_response());
+    }
     let made = cloud.db().execute("INSERT OR IGNORE INTO note_vaults (instance, name, created) VALUES (?1, ?2, ?3)", params![instance, name, now()])?;
     store::make_private_dir(&vault_dir(&cloud.data, &instance, &name)).map_err(Error::Internal)?;
     let v = version(cloud.db(), &instance, &name)?;
@@ -164,16 +255,18 @@ async fn make_vault(State(app): State<App>, headers: HeaderMap, Json(body): Json
 /// Every file changed since a version: what a device takes on each pass. From 0, deleted files
 /// are left out.
 async fn changes(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, uri: Uri) -> Result<Json<Value>, Error> {
-    let Target { instance, vault, edit, .. } = target(&app, &headers, &at)?;
+    let Target { instance, vault, edit, who } = target(&app, &headers, &at)?;
     let q = query(&uri);
     let since: i64 = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
     let cloud = lock_cloud(&app.cloud);
+    open_vault(&cloud, &instance, &vault)?;
     let db = cloud.db();
-    has_vault(db, &instance, &vault)?;
+    // Only a computer changes Rivet memories; a phone reads them.
+    let read_only = edit.is_some() || (vault == MEMORIES && who.scope != Scope::Full);
     let mut stmt = db.prepare("SELECT path, version, hash, size, modified, deleted FROM note_files WHERE instance = ?1 AND vault = ?2 AND version > ?3 AND (?3 > 0 OR deleted = 0) ORDER BY version")?;
     let files: Vec<Value> =
         stmt.query_map(params![instance, vault, since], |r| Ok(json!({ "path": r.get::<_, String>(0)?, "version": r.get::<_, i64>(1)?, "hash": r.get::<_, String>(2)?, "size": r.get::<_, i64>(3)?, "modified": r.get::<_, i64>(4)?, "deleted": r.get::<_, i64>(5)? != 0 })))?.collect::<Result<_, _>>()?;
-    Ok(Json(json!({ "version": version(db, &instance, &vault)?, "files": files, "read_only": edit.is_some() })))
+    Ok(Json(json!({ "version": version(db, &instance, &vault)?, "files": files, "read_only": read_only })))
 }
 
 /// A note's title, its first lines and its tags, for the phone's list: the frontmatter's title,
@@ -233,8 +326,8 @@ async fn list(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap
     let q = query(&uri);
     let words: Vec<String> = q.get("q").map(|s| s.to_lowercase().split_whitespace().map(String::from).collect()).unwrap_or_default();
     let cloud = lock_cloud(&app.cloud);
+    open_vault(&cloud, &instance, &vault)?;
     let db = cloud.db();
-    has_vault(db, &instance, &vault)?;
     let dir = vault_dir(&cloud.data, &instance, &vault);
     let mut stmt = db.prepare("SELECT path, version, modified, size FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0 AND path LIKE '%.md' ORDER BY modified DESC, path LIMIT ?3")?;
     let rows: Vec<(String, i64, i64, i64)> = stmt.query_map(params![instance, vault, MAX_LISTED as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_, _>>()?;
@@ -271,7 +364,7 @@ async fn read(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap
     let q = query(&uri);
     let path = path_of(&q)?;
     let cloud = lock_cloud(&app.cloud);
-    has_vault(cloud.db(), &instance, &vault)?;
+    open_vault(&cloud, &instance, &vault)?;
     let Some((v, hash, false)) = row(cloud.db(), &instance, &vault, &path)? else { return Err(Error::NotFound) };
     let bytes = std::fs::read(vault_dir(&cloud.data, &instance, &vault).join(&path)).map_err(|_| Error::NotFound)?;
     let md = path.ends_with(".md");
@@ -317,6 +410,9 @@ async fn write(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMa
     let q = query(&uri);
     let path = path_of(&q)?;
     let base = base_of(&q)?;
+    if vault == MEMORIES && !at.contains_key("share") {
+        return change_memory(&app, &headers, path, base, Some(bytes.to_vec())).await;
+    }
     let cloud = lock_cloud(&app.cloud);
     has_vault(cloud.db(), &instance, &vault)?;
     // A vault shared with someone fills the sharer's instance, so its limit is the sharer's.
@@ -324,6 +420,42 @@ async fn write(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMa
     Ok(match put_file(&cloud, &instance, &vault, &path, base, bytes.to_vec(), &who.device)? {
         Put::Saved { version, hash, merged } => Json(json!({ "version": version, "hash": hash, "merged": merged })).into_response(),
         Put::Conflict(v) => conflict(v),
+    })
+}
+
+/// A file in Rivet memories written (`bytes`) or deleted from a computer. It's done on the
+/// instance's Riveting thread with what the Rivets wrote taken in first, so a Rivet keeping a line
+/// at the same moment either comes before it, and is merged, or after it, and reads it. A memory
+/// past its size is refused rather than cut.
+async fn change_memory(app: &App, headers: &HeaderMap, path: String, base: i64, bytes: Option<Vec<u8>>) -> Result<Response, Error> {
+    let whose = memory_of(&path).ok_or_else(|| Error::BadRequest("Rivet memories has a file for each Rivet and each room, and nothing else.".into()))?;
+    if let Some(b) = &bytes {
+        if b.len() > FILE_MAX {
+            return Err(Error::BadRequest(format!("A memory holds up to {} KB. Take some lines out, then save it again.", FILE_MAX / 1024)));
+        }
+        if std::str::from_utf8(b).is_err() {
+            return Err(Error::BadRequest("A memory is plain text.".into()));
+        }
+    }
+    let cloud = app.cloud.clone();
+    let done = crate::riveting::with_memory(app, headers, whose, move |instance, device| {
+        let cloud = lock_cloud(&cloud);
+        take_in_memories(&cloud, instance)?;
+        Ok(match bytes {
+            Some(b) => match put_file(&cloud, instance, MEMORIES, &path, base, b, device)? {
+                Put::Saved { version, hash, merged } => json!({ "version": version, "hash": hash, "merged": merged }),
+                Put::Conflict(v) => json!({ "conflict": v }),
+            },
+            None => match delete_file(&cloud, instance, MEMORIES, &path, base, device)? {
+                Ok(v) => json!({ "version": v }),
+                Err(v) => json!({ "conflict": v }),
+            },
+        })
+    })
+    .await?;
+    Ok(match done["conflict"].as_i64() {
+        Some(v) => conflict(v),
+        None => Json(done).into_response(),
     })
 }
 
@@ -380,6 +512,9 @@ async fn remove(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashM
     let q = query(&uri);
     let path = path_of(&q)?;
     let base = base_of(&q)?;
+    if vault == MEMORIES && !at.contains_key("share") {
+        return change_memory(&app, &headers, path, base, None).await;
+    }
     let cloud = lock_cloud(&app.cloud);
     has_vault(cloud.db(), &instance, &vault)?;
     Ok(match delete_file(&cloud, &instance, &vault, &path, base, &who.device)? {
