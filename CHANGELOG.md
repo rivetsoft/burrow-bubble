@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Site icons in Bookmarks.** Each bookmark shows its site's icon, or its first letter when
+  there's none. The server fetches and keeps the icons, so your browser never asks another site
+  for one.
 - **Riveting in the browser.** In a wide window, Rivets is laid out like Riveting: a row of icons
   for the views, your Rivets and rooms, and your archived Rivets on the left, the chat in the middle, and the open
   Rivet's details on the right, saved as you change them. Chats show reasoning, messages between
