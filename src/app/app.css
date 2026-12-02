@@ -383,6 +383,14 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .item[aria-current="true"] { background: var(--sel); }
 .item[aria-current="true"] .sub { color: var(--fg); }
 [data-look="retro"] .item[aria-current="true"] { box-shadow: inset 4px 0 0 var(--pink); }
+/* Preferences' list of pages: an icon and a name on each row, the open page on the accent's tile. */
+.pnav { display: flex; flex-direction: column; gap: 2px; padding: 0 8px; }
+.pnav .item { min-height: 48px; padding: 0 12px; border: var(--line-w) solid transparent; border-radius: var(--r-sm); }
+.side .pnav .item { min-height: 40px; }
+.pnav .item .ttl { font-weight: 400; color: var(--fg); }
+.pnav .item[aria-current="true"] { border-color: color-mix(in srgb, var(--accent) 65%, transparent); box-shadow: none; }
+.pnav .item[aria-current="true"] .ttl { color: var(--strong); }
+[data-look="retro"] .pnav .item[aria-current="true"] { border-color: var(--outline); }
 .wide .cols { flex-direction: row; align-items: flex-start; gap: 6px; padding: 4px 10px 20px; min-width: min-content; }
 .wide .col { width: 300px; flex: none; }
 .wide .col .list { margin: 0 6px; }
