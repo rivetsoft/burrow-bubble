@@ -339,6 +339,8 @@ async function load() {
     $("pair-code").hidden = $("pair-code-label").hidden = Boolean(secret);
     return show("pair");
   }
+  // A phone's place is the Rivet app; the devices list is for computers.
+  if (me.device.scope === "phone") return location.replace("/app/");
   history.replaceState(null, "", "/");
   $("who").textContent = me.device.name + ", paired for " + me.person.name + ".";
   $("pair-open").hidden = me.device.scope !== "full";

@@ -5,6 +5,7 @@
 //! their tokens; the apps' features (Riveting, sync, calendars) come in later versions, each
 //! as a module beside `auth` with its routes in `http`.
 
+mod app;
 mod auth;
 mod engines;
 mod http;

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The Rivet app for phones.** Open the server's address followed by /app/ on your phone and pair
+  it with a code. It shows your Rivets and rooms, each chat as it happens and the board; you can
+  write to them, stop an answer, and see when a Rivet needs you. Add it to your home screen to open
+  it full screen. It comes in Modern and Retro, light and dark. When the server can't be reached it
+  shows what it last loaded and sending is off. A phone that opens the server's page goes to the app.
 - **Move your Rivets to the server and back.** Riveting's Move My Rivets sends a computer's Rivets,
   chats, rooms, tasks and memories to the server, and Bring Them Back returns them. A move never
   leaves two copies running: the server refuses one when it already has Rivets, and the copy left

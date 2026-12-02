@@ -375,9 +375,20 @@ impl Place {
     }
 
     fn overview(&self) -> Value {
-        let rivets: Vec<Value> = self.desk.rivets.iter().map(|r| json!({ "id": r.id, "name": r.name, "title": r.title, "soul": r.soul, "model": r.model, "archived": r.archived, "conv": Conv::Chat(r.id.clone()).key(), "lines": self.desk.lines(&Conv::Chat(r.id.clone())).len() })).collect();
-        let rooms: Vec<Value> = self.desk.rooms.iter().map(|r| json!({ "id": r.id, "name": r.name, "members": r.members, "lead": r.lead, "conv": Conv::Room(r.id.clone()).key(), "lines": r.lines.len() })).collect();
-        json!({ "person": self.desk.person, "rivets": rivets, "rooms": rooms, "busy": self.busy })
+        // The last line worth showing in a list, as the phone's roster shows it.
+        let last = |lines: &[Line]| lines.iter().rev().find(|l| !l.text.is_empty() || l.state == LineState::Working).map(|l| json!({ "speaker": l.speaker, "text": rivet_team::desk::short(&l.text, 140), "at": l.at, "state": line_json(l)["state"] }));
+        let rivets: Vec<Value> = self
+            .desk
+            .rivets
+            .iter()
+            .map(|r| {
+                let [a, b, c] = r.face.color;
+                let lines = self.desk.lines(&Conv::Chat(r.id.clone()));
+                json!({ "id": r.id, "name": r.name, "title": r.title, "soul": r.soul, "model": r.model, "archived": r.archived, "conv": Conv::Chat(r.id.clone()).key(), "lines": lines.len(), "last": last(lines), "face": { "pose": r.face.pose, "color": format!("#{a:02x}{b:02x}{c:02x}") } })
+            })
+            .collect();
+        let rooms: Vec<Value> = self.desk.rooms.iter().map(|r| json!({ "id": r.id, "name": r.name, "members": r.members, "lead": r.lead, "conv": Conv::Room(r.id.clone()).key(), "lines": r.lines.len(), "last": last(&r.lines) })).collect();
+        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "rivets": rivets, "rooms": rooms, "busy": self.busy })
     }
 
     fn board(&self) -> Value {
@@ -888,7 +899,7 @@ async fn events(State(app): State<App>, headers: HeaderMap, RawQuery(q): RawQuer
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::http::tests::{bearer, call, start_in};
     use serde_json::{Value, json};
     use std::io::{BufRead, BufReader, Write};
@@ -906,7 +917,7 @@ mod tests {
     }
 
     /// The engine crate's stand-in for claude, installed as the server installs engines.
-    fn fake_claude(data: &Path, reply: &str) {
+    pub(crate) fn fake_claude(data: &Path, reply: &str) {
         let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
         program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='{reply}'\nexec python3 '{}' claude ok \"$@\"\n", py.display()));
     }

@@ -43,6 +43,7 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .route("/api/v1/devices", get(devices))
         .route("/api/v1/devices/{id}", delete(forget).patch(change_device))
         .merge(crate::riveting::routes())
+        .merge(crate::app::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
         .with_state(App { cloud, rivetings })
 }

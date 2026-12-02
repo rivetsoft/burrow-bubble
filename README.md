@@ -9,7 +9,7 @@ It sets up the server's owner, pairs your computers and phones with a short code
 token for each device that you can forget at any time. Your Rivets can live on it: the server runs
 their engines, so they keep working with your laptop shut. Riveting moves your Rivets there from
 Preferences, Rivet Cloud, and shows them from the server; `riveting say --server` and the API reach
-them too. The phone comes next.
+them too. On your phone, the Rivet app at `/app/` reads and writes to them.
 
 No Rivet app needs Rivet Cloud, and none connects to one unless you add a server. Rivetsoft
 doesn't run Rivet Cloud for anyone; it's yours to run, free, with nothing held back.
@@ -34,10 +34,27 @@ Here now:
 - **Rivets on the server.** The same Rivets, chats, rooms, hand-offs, board and memory as Riveting
   on your computer, run by the same code, with every change sent to your devices as it happens.
   See [Rivets on the server](#rivets-on-the-server).
+- **The Rivet app for phones.** See [On your phone](#on-your-phone).
 
-Not yet, each in its own later version: the Riveting window as a view of the server's Rivets
-(and moving your Rivets there), the Rivet mobile app, push notifications, Rivet computers on the
-server, calendars and contacts, bookmarks, Notes and settings sync, teammates and sharing.
+Not yet, each in its own later version: push notifications, Rivet computers on the server,
+calendars and contacts, bookmarks, Notes and settings sync, teammates and sharing.
+
+## On your phone
+
+Open your server's address followed by `/app/` on your phone, and pair it with a code from a paired
+computer (Pair a Device, then Phone). Then choose Add to Home Screen in your browser: it opens full
+screen with its own icon. It's an early alpha.
+
+It shows your Rivets and rooms with their last line, each chat as it happens, and the board.
+You can write in a chat or a room and stop a Rivet that's answering. When a Rivet needs you, for
+example because its engine isn't signed in, the chat says so; you answer it in Riveting on a
+computer, because a phone can't sign in engines or give them keys. The Server tab picks Modern or
+Retro, light, dark or your phone's setting, and can forget this phone.
+
+When the server can't be reached, the app still opens and shows what it last loaded, with sending
+off. It never keeps a message to send later, and it keeps none of your chats on the phone: only the
+app's own files are kept, so it opens without a connection. Push notifications come in a later
+version. iPhone needs the server on HTTPS for Add to Home Screen to work fully.
 
 ## Running it in Coolify
 
@@ -164,7 +181,7 @@ its own script can't read.
 | `DELETE /api/v1/devices/ID` | Forgets a device; a phone may forget only itself |
 | `PATCH /api/v1/devices/ID` | From a computer: renames a device (`name`), or makes a computer a phone (`kind: "phone"`), which narrows its token at once. A phone can't become a computer; pair it again instead. Your last computer can't become a phone |
 | `GET /api/v1/events` | Server-Sent Events: every change to your Rivets as it happens, each with an id. Send `Last-Event-ID` (or `?last=ID`) to get what you missed; `reload` means read everything again |
-| `GET /api/v1/riveting` | Your Rivets and rooms, the engines, and the newest event's id |
+| `GET /api/v1/riveting` | Your Rivets and rooms with each one's last line (and each Rivet's face), the engines, and the newest event's id. `me` is the name on your own lines |
 | `POST /api/v1/riveting/rivets` | `{"name", "title", "soul", "model"}`, from a computer: adds a Rivet. `model` is `claude`, `codex`, `grok`, `claude:MODEL` or empty for the first installed |
 | `POST /api/v1/riveting/rooms` | `{"name", "members", "lead"}` by Rivet name, from a computer: makes a room |
 | `GET /api/v1/riveting/chats/CONV/lines` | A conversation's lines, `?from=N&limit=N`. `CONV` is `chat:ID`, `room:ID` or `side:ID` |
@@ -177,6 +194,8 @@ its own script can't read.
 | `POST /api/v1/riveting/engines/NAME/sign-in` | From a computer: starts that engine's sign-in; `sign-in` events carry its link and code |
 | `POST /api/v1/riveting/engines/NAME/sign-in/code` | `{"code"}`: the code the sign-in page showed |
 | `DELETE /api/v1/riveting/engines/NAME/sign-in` | Signs you out of that engine |
+| `GET /app/` | The Rivet app for phones, with its manifest, icons and service worker |
+| `GET /app/faces/RRGGBB.svg` | A Rivet's face in its color |
 
 ## Building on it
 
