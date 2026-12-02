@@ -293,6 +293,11 @@ a { color: var(--link); }
 [data-look="retro"] .tile.c1 { background: var(--blue); }
 [data-look="retro"] .tile.c2 { background: var(--yellow); color: var(--ink); }
 [data-look="retro"] .tile.c3 { background: var(--green); color: var(--ink); }
+.tile { position: relative; overflow: hidden; }
+.tile .fav { position: absolute; inset: 7px; width: 22px; height: 22px; object-fit: contain; opacity: 0; }
+.tile.has-fav { background: #fff; color: transparent; border: var(--line-w) solid var(--line); }
+.tile.has-fav .fav { opacity: 1; }
+[data-look="retro"] .tile.has-fav { border: 1.5px solid var(--outline); }
 .mform { padding: 18px 16px; display: flex; flex-direction: column; gap: 16px; }
 .ends { display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 4px; }
 .mform .err { margin-top: 0; }
