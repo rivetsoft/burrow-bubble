@@ -6,6 +6,10 @@
   Notes does: grouped by when they're due, their priority or their note, with filters for
   progress, dates and tags, or as a board of To do, In progress and Done. Tick one, or drag its
   card to another column, and the note changes on every device.
+- **Your computer's colors, or any Rivet palette.** Preferences, Look can match the look your
+  paired computers sync, which it does by default once one has synced, or use one of the color
+  schemes every Rivet app offers, such as Nord or Gruvbox, or an accent in light or dark. Modern or
+  Retro goes with the palette or the accent.
 - **Add to home screen on every phone.** Preferences, Devices now shows how to add Rivet Cloud to
   your home screen on an iPhone or iPad (Share, then Add to Home Screen), keeps the Install button
   where the browser offers one, and otherwise points to the browser's menu. On a server reached
