@@ -3,10 +3,10 @@
 //!
 //! Each vault is a folder in the instance (instances/<id>/notes/<vault>/), with each file's
 //! version, SHA-256 and size kept in SQLite. A device sends a file with the version it last saw
-//! (its base); if the server's copy changed since, the answer is 409 and the device keeps both
-//! copies, the server's as the note and its own beside it as a conflict copy. A deleted file
-//! leaves a marker and goes to the server's trash for 30 days. Nothing is merged here yet: the
-//! three-way merge is the next slice.
+//! (its base). If the server's copy of a note changed since, the server merges the two from the
+//! version both started from, kept in note_past; when they changed the same lines, the answer
+//! is 409 and the device keeps both copies, the server's as the note and its own beside it as a
+//! conflict copy. A deleted file leaves a marker and goes to the server's trash for 30 days.
 
 use crate::auth::{Error, Scope};
 use crate::http::{App, lock_cloud, now, session};
@@ -29,6 +29,10 @@ const MAX_FILE: usize = 64 * 1024 * 1024;
 const TRASH_DAYS: i64 = 30;
 /// The most notes the phone's list reads for titles and search.
 const MAX_LISTED: usize = 5000;
+/// The largest note the server merges, and keeps past versions of to merge from.
+const MAX_MERGED: usize = 1024 * 1024;
+/// How many past versions of each note are kept to merge from.
+const PAST_KEPT: i64 = 20;
 /// A code fence, which isn't a note's first line of text.
 const FENCE: &str = "\x60\x60\x60";
 
@@ -237,9 +241,27 @@ fn base_of(q: &HashMap<String, String>) -> Result<i64, Error> {
     q.get("base").and_then(|b| b.parse().ok()).ok_or_else(|| Error::BadRequest("Say which version this change was made on (base).".into()))
 }
 
+fn mergeable(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".md")
+}
+
+/// A note changed on the server since `base`, merged with this device's text from that
+/// version, if the server still has it and the two changed different lines.
+fn merged(db: &Connection, instance: &str, vault: &str, path: &str, base: i64, now_file: &std::path::Path, mine: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+    if !mergeable(path) || mine.len() > MAX_MERGED {
+        return Ok(None);
+    }
+    let Some(was) = db.query_row("SELECT body FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3 AND version = ?4", params![instance, vault, path, base], |r| r.get::<_, Vec<u8>>(0)).optional()? else { return Ok(None) };
+    let theirs = std::fs::read(now_file).map_err(|e| Error::Internal(e.to_string()))?;
+    let (Ok(was), Ok(theirs), Ok(mine)) = (String::from_utf8(was), String::from_utf8(theirs), std::str::from_utf8(mine)) else { return Ok(None) };
+    Ok(crate::merge::merge3(&was, &theirs, mine).map(String::into_bytes))
+}
+
 /// Writes a file made or changed on a device. Its base is the version the device last had (0
-/// for a new file): when the server's copy changed since, nothing is written and the answer is
-/// 409. A file deleted on the server can always be written again: an edit wins over a delete.
+/// for a new file). When the server's copy changed since, a note is merged with it if the two
+/// changed different lines (the answer says `merged`, and the device reads the note again);
+/// otherwise nothing is written and the answer is 409. A file deleted on the server can always
+/// be written again: an edit wins over a delete.
 async fn write(State(app): State<App>, headers: HeaderMap, Path(vault): Path<String>, uri: Uri, bytes: Bytes) -> Result<Response, Error> {
     let (instance, who) = instance_of(&app, &headers)?;
     let q = query(&uri);
@@ -248,13 +270,22 @@ async fn write(State(app): State<App>, headers: HeaderMap, Path(vault): Path<Str
     let cloud = lock_cloud(&app.cloud);
     let db = cloud.db();
     has_vault(db, &instance, &vault)?;
-    let hash = hex(digest(&SHA256, &bytes).as_ref());
+    let file = vault_dir(&cloud.data, &instance, &vault).join(&path);
+    let mut bytes = bytes.to_vec();
+    let mut hash = hex(digest(&SHA256, &bytes).as_ref());
+    let mut merge = false;
     match row(db, &instance, &vault, &path)? {
         Some((v, h, false)) if h == hash => return Ok(Json(json!({ "version": v, "hash": h })).into_response()),
-        Some((v, _, false)) if v != base => return Ok(conflict(v)),
+        Some((v, h, false)) if v != base => {
+            let Some(both) = merged(db, &instance, &vault, &path, base, &file, &bytes)? else { return Ok(conflict(v)) };
+            hash = hex(digest(&SHA256, &both).as_ref());
+            (bytes, merge) = (both, true);
+            if hash == h {
+                return Ok(Json(json!({ "version": v, "hash": h, "merged": true })).into_response());
+            }
+        }
         _ => {}
     }
-    let file = vault_dir(&cloud.data, &instance, &vault).join(&path);
     let parent = file.parent().expect("a file in a folder");
     std::fs::create_dir_all(parent).map_err(|e| Error::Internal(e.to_string()))?;
     let tmp = parent.join(format!(".{}.rivet-upload", file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
@@ -265,7 +296,11 @@ async fn write(State(app): State<App>, headers: HeaderMap, Path(vault): Path<Str
          ON CONFLICT (instance, vault, path) DO UPDATE SET version = excluded.version, hash = excluded.hash, size = excluded.size, modified = excluded.modified, device = excluded.device, deleted = 0",
         params![instance, vault, path, next, hash, bytes.len() as i64, now(), who.device],
     )?;
-    Ok(Json(json!({ "version": next, "hash": hash })).into_response())
+    if mergeable(&path) && bytes.len() <= MAX_MERGED {
+        db.execute("INSERT OR REPLACE INTO note_past (instance, vault, path, version, body) VALUES (?1, ?2, ?3, ?4, ?5)", params![instance, vault, path, next, bytes])?;
+        db.execute("DELETE FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3 AND version NOT IN (SELECT version FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3 ORDER BY version DESC LIMIT ?4)", params![instance, vault, path, PAST_KEPT])?;
+    }
+    Ok(Json(json!({ "version": next, "hash": hash, "merged": merge })).into_response())
 }
 
 /// Deletes a file deleted on a device, if it hasn't changed on the server since (else 409: an
@@ -385,6 +420,40 @@ mod tests {
         assert_eq!(raw(&addr, "PUT", "/api/v1/notes/Home/file?path=a.md&base=0", &auth, b"x").0, 404);
         assert_eq!(raw(&addr, "PUT", "/api/v1/notes/Work/file?path=a.md", &auth, b"x").0, 400, "no base");
         assert_eq!(raw(&addr, "PUT", "/api/v1/notes/Work/file?path=a.md&base=0", "Bearer nope", b"x").0, 401);
+    }
+
+    #[test]
+    fn a_note_changed_on_two_devices_is_merged_unless_the_same_lines_changed() {
+        let (addr, code, _) = start_in("notes-merge");
+        let auth = owner(&addr, &code);
+        call(&addr, "POST", "/api/v1/notes", &[("Authorization", &auth)], Some(json!({ "name": "Work" })));
+        let put = |path: &str, base: i64, body: &str| {
+            let (s, _, b) = raw(&addr, "PUT", &file(path, base), &auth, body.as_bytes());
+            (s, json_of(&b))
+        };
+        let get = |path: &str| String::from_utf8(raw(&addr, "GET", &format!("/api/v1/notes/Work/file?path={}", path.replace(' ', "%20")), &auth, b"").2).unwrap();
+        let start = "# Trip\n\n- Book seats\n\n- Pack a charger\n";
+        assert_eq!(put("Trip.md", 0, start).1["version"], 1);
+        assert_eq!(put("Trip.md", 1, "# Trip\n\n- Book seats by the window\n\n- Pack a charger\n").1["merged"], false);
+
+        // Made on version 1 too, changing another line: both changes are kept.
+        let (s, m) = put("Trip.md", 1, "# Trip\n\n- Book seats\n\n- Pack a charger\n- Pack a passport\n");
+        assert_eq!((s, m["version"].as_i64(), m["merged"].as_bool()), (200, Some(3), Some(true)));
+        assert_eq!(get("Trip.md"), "# Trip\n\n- Book seats by the window\n\n- Pack a charger\n- Pack a passport\n");
+
+        // The same line changed two ways: refused, and the note stays as it was.
+        let (s, m) = put("Trip.md", 1, "# Trip\n\n- Book an aisle seat\n\n- Pack a charger\n");
+        assert_eq!((s, m["version"].as_i64()), (409, Some(3)));
+        assert_eq!(get("Trip.md"), "# Trip\n\n- Book seats by the window\n\n- Pack a charger\n- Pack a passport\n");
+        // A change that's already in the note merges to no change.
+        assert_eq!(put("Trip.md", 2, "# Trip\n\n- Book seats by the window\n\n- Pack a charger\n- Pack a passport\n").1["version"], 3);
+        let (_, m) = put("Trip.md", 1, "# Trip\n\n- Book seats by the window\n\n- Pack a charger\n");
+        assert_eq!((m["version"].as_i64(), m["merged"].as_bool()), (Some(3), Some(true)));
+
+        // Only notes merge; another file changed on two devices is refused as before.
+        assert_eq!(put("todo.txt", 0, "a\nb\nc\n").1["version"], 4);
+        assert_eq!(put("todo.txt", 4, "A\nb\nc\n").0, 200);
+        assert_eq!(put("todo.txt", 4, "a\nb\nC\n").0, 409);
     }
 
     #[test]

@@ -103,9 +103,11 @@ Bookmarks' own file, `instances/ID/bookmarks/bookmarks`.
 
 Each vault is a plain folder in your instance, `instances/ID/notes/VAULT/`, so a backup is a copy
 of files. Each file has a version, its SHA-256 and its size in the database. A device sends a
-change with the version it last saw; if the file changed on the server since, nothing is written
-and the device keeps both copies: the server's stays as the note, and the device's goes beside it
-as `Note (conflict, Laptop, 2026-12-01).md`, which then syncs like any note. A delete leaves a
+change with the version it last saw. If a note changed on the server since, the server merges the
+two line by line from the version both started from (it keeps a note's last 20 versions, up to
+1 MB each, in the database for this). When both changed the same lines, or the file isn't a note,
+nothing is written and the device keeps both copies: the server's stays as the note, and the
+device's goes beside it as `Note (conflict, Laptop, 2026-12-01).md`, which then syncs like any note. A delete leaves a
 marker, and the file goes to `trash/` in the data folder for 30 days. An edit always wins over a
 delete. Everything starting with a dot (`.rivet`, `.git`, `.obsidian`) stays on the device.
 Merging two changes to different parts of one note comes in the next version.
@@ -300,7 +302,7 @@ its own script can't read.
 | `GET /api/v1/notes/VAULT/changes` | `?since=VERSION`: every file changed since, with its version, hash, size and whether it's deleted |
 | `GET /api/v1/notes/VAULT/notes` | For the phone: the notes with their titles, first lines, tags and open tasks; `?q=` keeps those with every word |
 | `GET /api/v1/notes/VAULT/file` | `?path=`: a file's bytes, with its version in `X-Rivet-Version`. A note comes as plain text, anything else as a download |
-| `PUT /api/v1/notes/VAULT/file` | `?path=&base=`: writes a file made (base 0) or changed on the version `base`; 409 with the server's version when it changed since |
+| `PUT /api/v1/notes/VAULT/file` | `?path=&base=`: writes a file made (base 0) or changed on the version `base`. A note changed since is merged (`merged: true`, read it again); otherwise 409 with the server's version |
 | `DELETE /api/v1/notes/VAULT/file` | `?path=&base=`: deletes a file into the trash; 409 when it changed since |
 | `GET /start` | The start page, for a paired browser; `/start/LINK` through a start page link |
 | `GET /app/` | The Rivet app for phones, with its manifest, icons and service worker |
