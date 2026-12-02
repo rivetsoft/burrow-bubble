@@ -54,7 +54,7 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn vault_dir(data: &std::path::Path, instance: &str, vault: &str) -> PathBuf {
+pub(crate) fn vault_dir(data: &std::path::Path, instance: &str, vault: &str) -> PathBuf {
     store::instance_dir(data, instance).join("notes").join(vault)
 }
 
@@ -63,7 +63,7 @@ fn instance_of(app: &App, headers: &HeaderMap) -> Result<(String, crate::auth::S
     Ok((who.instance.clone().ok_or(Error::NotFound)?, who))
 }
 
-fn has_vault(db: &Connection, instance: &str, vault: &str) -> Result<(), Error> {
+pub(crate) fn has_vault(db: &Connection, instance: &str, vault: &str) -> Result<(), Error> {
     if !vault_ok(vault) {
         return Err(Error::NotFound);
     }
@@ -75,7 +75,7 @@ fn version(db: &Connection, instance: &str, vault: &str) -> Result<i64, Error> {
 }
 
 /// A file's row: version, hash and whether it's deleted.
-fn row(db: &Connection, instance: &str, vault: &str, path: &str) -> Result<Option<(i64, String, bool)>, Error> {
+pub(crate) fn row(db: &Connection, instance: &str, vault: &str, path: &str) -> Result<Option<(i64, String, bool)>, Error> {
     Ok(db.query_row("SELECT version, hash, deleted FROM note_files WHERE instance = ?1 AND vault = ?2 AND path = ?3", params![instance, vault, path], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0))).optional()?)
 }
 
@@ -130,7 +130,7 @@ async fn changes(State(app): State<App>, headers: HeaderMap, Path(vault): Path<S
 
 /// A note's title, its first lines and its tags, for the phone's list: the frontmatter's title,
 /// else the file's name, as Rivet Notes shows them.
-fn summary(path: &str, text: &str) -> (String, String, Vec<String>) {
+pub(crate) fn summary(path: &str, text: &str) -> (String, String, Vec<String>) {
     let stem = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md").to_string();
     let mut title = String::new();
     let mut tags = Vec::new();
@@ -268,20 +268,36 @@ async fn write(State(app): State<App>, headers: HeaderMap, Path(vault): Path<Str
     let path = path_of(&q)?;
     let base = base_of(&q)?;
     let cloud = lock_cloud(&app.cloud);
+    has_vault(cloud.db(), &instance, &vault)?;
+    Ok(match put_file(&cloud, &instance, &vault, &path, base, bytes.to_vec(), &who.device)? {
+        Put::Saved { version, hash, merged } => Json(json!({ "version": version, "hash": hash, "merged": merged })).into_response(),
+        Put::Conflict(v) => conflict(v),
+    })
+}
+
+/// What a write did: saved (perhaps merged with a change made elsewhere), or refused because
+/// the file changed since `base` on lines this change touches too.
+pub(crate) enum Put {
+    Saved { version: i64, hash: String, merged: bool },
+    Conflict(i64),
+}
+
+/// Writes a file in a vault, as a device's sync or an agent does: the same versions, merge and
+/// past versions either way. `by` is the device or agent that made the change.
+pub(crate) fn put_file(cloud: &crate::auth::Cloud, instance: &str, vault: &str, path: &str, base: i64, bytes: Vec<u8>, by: &str) -> Result<Put, Error> {
     let db = cloud.db();
-    has_vault(db, &instance, &vault)?;
-    let file = vault_dir(&cloud.data, &instance, &vault).join(&path);
-    let mut bytes = bytes.to_vec();
+    let file = vault_dir(&cloud.data, instance, vault).join(path);
+    let mut bytes = bytes;
     let mut hash = hex(digest(&SHA256, &bytes).as_ref());
     let mut merge = false;
-    match row(db, &instance, &vault, &path)? {
-        Some((v, h, false)) if h == hash => return Ok(Json(json!({ "version": v, "hash": h })).into_response()),
+    match row(db, instance, vault, path)? {
+        Some((v, h, false)) if h == hash => return Ok(Put::Saved { version: v, hash: h, merged: false }),
         Some((v, h, false)) if v != base => {
-            let Some(both) = merged(db, &instance, &vault, &path, base, &file, &bytes)? else { return Ok(conflict(v)) };
+            let Some(both) = merged(db, instance, vault, path, base, &file, &bytes)? else { return Ok(Put::Conflict(v)) };
             hash = hex(digest(&SHA256, &both).as_ref());
             (bytes, merge) = (both, true);
             if hash == h {
-                return Ok(Json(json!({ "version": v, "hash": h, "merged": true })).into_response());
+                return Ok(Put::Saved { version: v, hash: h, merged: true });
             }
         }
         _ => {}
@@ -290,17 +306,17 @@ async fn write(State(app): State<App>, headers: HeaderMap, Path(vault): Path<Str
     std::fs::create_dir_all(parent).map_err(|e| Error::Internal(e.to_string()))?;
     let tmp = parent.join(format!(".{}.rivet-upload", file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
     std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| Error::Internal(e.to_string()))?;
-    let next = version(db, &instance, &vault)? + 1;
+    let next = version(db, instance, vault)? + 1;
     db.execute(
         "INSERT INTO note_files (instance, vault, path, version, hash, size, modified, device, deleted) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
          ON CONFLICT (instance, vault, path) DO UPDATE SET version = excluded.version, hash = excluded.hash, size = excluded.size, modified = excluded.modified, device = excluded.device, deleted = 0",
-        params![instance, vault, path, next, hash, bytes.len() as i64, now(), who.device],
+        params![instance, vault, path, next, hash, bytes.len() as i64, now(), by],
     )?;
-    if mergeable(&path) && bytes.len() <= MAX_MERGED {
+    if mergeable(path) && bytes.len() <= MAX_MERGED {
         db.execute("INSERT OR REPLACE INTO note_past (instance, vault, path, version, body) VALUES (?1, ?2, ?3, ?4, ?5)", params![instance, vault, path, next, bytes])?;
         db.execute("DELETE FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3 AND version NOT IN (SELECT version FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3 ORDER BY version DESC LIMIT ?4)", params![instance, vault, path, PAST_KEPT])?;
     }
-    Ok(Json(json!({ "version": next, "hash": hash, "merged": merge })).into_response())
+    Ok(Put::Saved { version: next, hash, merged: merge })
 }
 
 /// Deletes a file deleted on a device, if it hasn't changed on the server since (else 409: an
@@ -311,15 +327,24 @@ async fn remove(State(app): State<App>, headers: HeaderMap, Path(vault): Path<St
     let path = path_of(&q)?;
     let base = base_of(&q)?;
     let cloud = lock_cloud(&app.cloud);
+    has_vault(cloud.db(), &instance, &vault)?;
+    Ok(match delete_file(&cloud, &instance, &vault, &path, base, &who.device)? {
+        Ok(v) => Json(json!({ "version": v })).into_response(),
+        Err(v) => conflict(v),
+    })
+}
+
+/// Deletes a file into the trash, unless it changed since `base` (then the server's version,
+/// as the error). Gives the version of the delete.
+pub(crate) fn delete_file(cloud: &crate::auth::Cloud, instance: &str, vault: &str, path: &str, base: i64, by: &str) -> Result<Result<i64, i64>, Error> {
     let db = cloud.db();
-    has_vault(db, &instance, &vault)?;
-    let v = match row(db, &instance, &vault, &path)? {
+    let v = match row(db, instance, vault, path)? {
         None => return Err(Error::NotFound),
-        Some((v, _, true)) => return Ok(Json(json!({ "version": v })).into_response()),
-        Some((v, _, false)) if v != base => return Ok(conflict(v)),
+        Some((v, _, true)) => return Ok(Ok(v)),
+        Some((v, _, false)) if v != base => return Ok(Err(v)),
         Some((v, _, false)) => v,
     };
-    let file = vault_dir(&cloud.data, &instance, &vault).join(&path);
+    let file = vault_dir(&cloud.data, instance, vault).join(path);
     let trash = cloud.data.join("trash");
     store::make_private_dir(&trash).map_err(Error::Internal)?;
     let at = now();
@@ -330,14 +355,14 @@ async fn remove(State(app): State<App>, headers: HeaderMap, Path(vault): Path<St
         }
     }
     // A note deleted by mistake can be put back from the trash for 30 days, at its place in its vault.
-    let kept = trash.join(format!("{instance}-note-{v}-{at}")).join(&vault).join(&path);
+    let kept = trash.join(format!("{instance}-note-{v}-{at}")).join(vault).join(path);
     std::fs::create_dir_all(kept.parent().expect("a file in a folder")).map_err(|e| Error::Internal(e.to_string()))?;
     if file.exists() {
         std::fs::rename(&file, &kept).map_err(|e| Error::Internal(e.to_string()))?;
     }
-    let next = version(db, &instance, &vault)? + 1;
-    db.execute("UPDATE note_files SET version = ?4, deleted = 1, modified = ?5, device = ?6 WHERE instance = ?1 AND vault = ?2 AND path = ?3", params![instance, vault, path, next, at, who.device])?;
-    Ok(Json(json!({ "version": next })).into_response())
+    let next = version(db, instance, vault)? + 1;
+    db.execute("UPDATE note_files SET version = ?4, deleted = 1, modified = ?5, device = ?6 WHERE instance = ?1 AND vault = ?2 AND path = ?3", params![instance, vault, path, next, at, by])?;
+    Ok(Ok(next))
 }
 
 #[cfg(test)]

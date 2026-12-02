@@ -536,7 +536,7 @@ impl Cloud {
         &self.db
     }
 
-    fn audit(&self, now: i64, person: Option<&str>, device: Option<&str>, action: &str, detail: &str) {
+    pub(crate) fn audit(&self, now: i64, person: Option<&str>, device: Option<&str>, action: &str, detail: &str) {
         let _ = self.db.execute("INSERT INTO audit (at, person, device, action, detail) VALUES (?1, ?2, ?3, ?4, ?5)", params![now, person, device, action, detail]);
     }
 
@@ -547,12 +547,12 @@ impl Cloud {
     }
 
     /// 32 random bytes as hex: a device token or a pairing secret.
-    fn token(&self) -> String {
+    pub(crate) fn token(&self) -> String {
         hex(&self.bytes::<32>())
     }
 
     /// 16 random bytes as hex: an id for a person, instance, device or pairing.
-    fn id(&self) -> String {
+    pub(crate) fn id(&self) -> String {
         hex(&self.bytes::<16>())
     }
 
@@ -586,7 +586,7 @@ fn digits(s: &str) -> String {
     s.chars().filter(char::is_ascii_digit).collect()
 }
 
-fn clean_name(name: &str, what: &str) -> Result<String, Error> {
+pub(crate) fn clean_name(name: &str, what: &str) -> Result<String, Error> {
     let name: String = name.trim().chars().filter(|c| !c.is_control()).collect();
     if name.is_empty() {
         return Err(Error::BadRequest(format!("{what} can't be empty.")));
