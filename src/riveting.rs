@@ -18,10 +18,10 @@ use axum::body::{Body, Bytes};
 use axum::extract::{Json, Path as UrlPath, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post, put};
 use rivet_engine::{Engine, Token};
-use rivet_team::desk::{Conv, Desk, Line, LineState, NewRivet, Rivet, RoomEdit};
-use rivet_team::memory::Memories;
+use rivet_team::desk::{Conv, Desk, Edit, Line, LineState, NewRivet, Replies, Rivet, RoomEdit};
+use rivet_team::memory::{Memories, Memory, Whose};
 use rivet_team::providers::Providers;
 use rivet_team::store;
 use rivet_team::talk::Job;
@@ -228,6 +228,7 @@ fn line_json(l: &Line) -> Value {
         "reactions": l.reactions,
         "files": l.files,
         "aside": l.aside.as_ref().map(|a| json!({ "conv": Conv::Side(a.side.clone()).key(), "from": a.from })),
+        "noted": l.noted.as_ref().map(|n| json!({ "whose": n.whose, "text": n.text, "undone": n.undone })),
     })
 }
 
@@ -294,6 +295,13 @@ impl Place {
         if finished {
             self.save();
         }
+    }
+
+    /// Saves after a change to the Rivets or the rooms, and tells the clients what they are now.
+    fn changed(&mut self, what: &str) {
+        self.save();
+        let v = self.overview();
+        self.events.send(json!({ "type": what, what: v[what] }));
     }
 
     /// Reads the files again, after Move My Rivets brought them or Bring Them Back set them aside.
@@ -439,6 +447,10 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/riveting", get(overview))
         .route("/api/v1/riveting/rivets", post(add_rivet))
         .route("/api/v1/riveting/rooms", post(add_room))
+        .route("/api/v1/riveting/rivets/{id}", patch(edit_rivet).delete(delete_rivet))
+        .route("/api/v1/riveting/rooms/{id}", patch(edit_room).delete(delete_room))
+        .route("/api/v1/riveting/memory/{whose}", put(put_memory))
+        .route("/api/v1/riveting/chats/{conv}/lines/{index}/reactions", post(react))
         .route("/api/v1/riveting/board", get(board))
         .route("/api/v1/riveting/export", get(export))
         .route("/api/v1/riveting/import", post(import).layer(axum::extract::DefaultBodyLimit::max(MOVE_LIMIT)))
@@ -497,6 +509,142 @@ async fn add_room(State(app): State<App>, headers: HeaderMap, Json(body): Json<V
         })
         .await?;
     Ok((StatusCode::CREATED, Json(v)).into_response())
+}
+
+/// Rivet Settings from a computer: any of name, title, soul, model, replies and face, and archived to
+/// archive or restore it. A Rivet whose model changes, or that is archived, stops its engine.
+async fn edit_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "change a Rivet")?;
+    i.call(move |p, _| {
+        let r = p.desk.rivet(&id).cloned().ok_or(Error::NotFound)?;
+        let get = |k: &str, old: &str| body.get(k).and_then(Value::as_str).unwrap_or(old).to_string();
+        let edit = Edit { name: get("name", &r.name), title: get("title", &r.title), soul: get("soul", &r.soul), model: get("model", &r.model), replies: body.get("replies").and_then(Value::as_str).map(Replies::parse).unwrap_or(r.replies) };
+        if edit.model != r.model {
+            p.team.close(&mut p.desk, &id);
+        }
+        p.desk.edit(&id, edit).map_err(Error::BadRequest)?;
+        if let Some(face) = body.get("face")
+            && let Some(r) = p.desk.rivets.iter_mut().find(|r| r.id == id)
+        {
+            if let Some(pose) = face["pose"].as_str().filter(|p| rivet_team::desk::POSES.contains(p)) {
+                r.face.pose = pose.to_string();
+            }
+            if let Some(hex) = face["color"].as_str().and_then(|c| c.strip_prefix('#')).filter(|c| c.len() == 6)
+                && let Ok(n) = u32::from_str_radix(hex, 16)
+            {
+                r.face.color = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+            }
+        }
+        match body.get("archived").and_then(Value::as_bool) {
+            Some(true) if !r.archived => {
+                p.team.close(&mut p.desk, &id);
+                p.desk.archive(&id);
+            }
+            Some(false) if r.archived => {
+                p.desk.restore(&id);
+            }
+            _ => {}
+        }
+        p.changed("rivets");
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes a Rivet: its chat, its side conversations, its cards, its memory and its folders.
+async fn delete_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "delete a Rivet")?;
+    i.call(move |p, _| {
+        p.desk.rivet(&id).ok_or(Error::NotFound)?;
+        p.team.close(&mut p.desk, &id);
+        p.desk.delete(&id);
+        let _ = Memories::at(p.data.join("memory")).delete(&Whose::Rivet(id.clone()));
+        for dir in ["engines", "rivets"] {
+            let _ = std::fs::remove_dir_all(p.data.join(dir).join(&id));
+        }
+        p.changed("rivets");
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Room Settings from a computer: the name, the members (Rivet ids) and the lead.
+async fn edit_room(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "change a room")?;
+    let members: Vec<String> = body.get("members").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let lead = body.get("lead").and_then(Value::as_str).filter(|l| !l.is_empty()).map(str::to_string);
+    let name = text(&body, "name");
+    i.call(move |p, _| {
+        p.desk.room(&id).ok_or(Error::NotFound)?;
+        p.desk.edit_room(&id, RoomEdit { name, members, lead }).map_err(Error::BadRequest)?;
+        p.changed("rooms");
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes a room and its memory. The Rivets in it stay.
+async fn delete_room(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "delete a room")?;
+    i.call(move |p, _| {
+        p.desk.room(&id).ok_or(Error::NotFound)?;
+        p.team.stop(&mut p.desk, Some(&Conv::Room(id.clone())));
+        p.desk.delete_room(&id);
+        let _ = Memories::at(p.data.join("memory")).delete(&Whose::Room(id.clone()));
+        p.changed("rooms");
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A Rivet's or a room's memory as edited on a computer, in its file's own text.
+async fn put_memory(State(app): State<App>, headers: HeaderMap, UrlPath(whose): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "change a memory")?;
+    let whose = Whose::parse(&whose).ok_or(Error::NotFound)?;
+    let memory = Memory::parse(&text(&body, "text"));
+    i.call(move |p, _| {
+        let name = match &whose {
+            Whose::Rivet(id) => p.desk.rivet(id).map(|r| r.name.clone()),
+            Whose::Room(id) => p.desk.room(id).map(|r| r.name.clone()),
+        }
+        .ok_or(Error::NotFound)?;
+        Memories::at(p.data.join("memory")).write(&whose, &rivet_team::memory::title(&whose, &name), &memory).map_err(Error::Internal)?;
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Adds the reaction to a line, or takes it off when it's there.
+async fn react(State(app): State<App>, headers: HeaderMap, UrlPath((conv, index)): UrlPath<(String, usize)>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let conv = conv_of(&conv)?;
+    let emoji = text(&body, "emoji");
+    if emoji.is_empty() || emoji.chars().count() > 16 {
+        return Err(Error::BadRequest("Choose a reaction.".into()));
+    }
+    i.call(move |p, _| {
+        let line = p.desk.lines_mut(&conv).and_then(|l| l.get_mut(index)).ok_or(Error::NotFound)?;
+        match line.reactions.iter().position(|e| *e == emoji) {
+            Some(k) => {
+                line.reactions.remove(k);
+            }
+            None => line.reactions.push(emoji),
+        }
+        p.publish();
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn board(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
@@ -900,6 +1048,56 @@ mod tests {
         assert_eq!(overview["rivets"], json!([]));
         let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().path();
         assert!(std::fs::read_dir(&instance).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("riveting.moved-")), "set aside, not deleted");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_computer_changes_rivets_rooms_memories_and_reactions() {
+        let (addr, code, data) = start_in("riveting-edit");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        fake_claude(&data, "Hello from the server");
+        let rivet = |name: &str| call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": name, "title": "Helper", "model": "claude" }))).2["id"].as_str().unwrap().to_string();
+        let (nova, kai) = (rivet("Nova"), rivet("Kai"));
+        let overview = || call(&addr, "GET", "/api/v1/riveting", &a, None).2;
+        let mut events = follow(&addr, &auth, None);
+
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{nova}"), &a, Some(json!({ "name": "Nova Ray", "title": "Travel" }))).0, 204);
+        let told = until(&mut events, |e| e["type"] == "rivets");
+        assert_eq!(told.last().unwrap().1["rivets"][0]["name"], "Nova Ray");
+        assert_eq!(overview()["rivets"][0]["title"], "Travel");
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{nova}"), &a, Some(json!({ "archived": true }))).0, 204);
+        assert_eq!(overview()["rivets"][0]["archived"], true);
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{nova}"), &a, Some(json!({ "archived": false }))).0, 204);
+        assert_eq!(overview()["rivets"][0]["archived"], false);
+        assert_eq!(call(&addr, "PATCH", "/api/v1/riveting/rivets/nobody", &a, Some(json!({ "name": "X" }))).0, 404);
+
+        let room = call(&addr, "POST", "/api/v1/riveting/rooms", &a, Some(json!({ "name": "Trip", "members": [nova, kai], "lead": nova }))).2["id"].as_str().unwrap().to_string();
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/rooms/{room}"), &a, Some(json!({ "name": "Lisbon trip", "members": [nova, kai], "lead": kai }))).0, 204);
+        assert_eq!(overview()["rooms"][0]["name"], "Lisbon trip");
+        assert_eq!(overview()["rooms"][0]["lead"], kai.as_str());
+
+        let memory = format!("memory/rivets/{nova}.md");
+        assert_eq!(call(&addr, "PUT", &format!("/api/v1/riveting/memory/rivet:{nova}"), &a, Some(json!({ "text": "# Nova Ray\n\n- Aaron likes trains.\n" }))).0, 204);
+        let (_, _, back) = call(&addr, "GET", "/api/v1/riveting/export", &a, None);
+        let file = back["files"].as_array().unwrap().iter().find(|f| f["path"] == memory.as_str()).expect("the memory file");
+        assert!(String::from_utf8(crate::engines::unbase64(file["base64"].as_str().unwrap()).unwrap()).unwrap().contains("Aaron likes trains."));
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/memory/rivet:nobody", &a, Some(json!({ "text": "x" }))).0, 404);
+
+        let conv = format!("chat:{nova}");
+        call(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/messages"), &a, Some(json!({ "text": "Hi" })));
+        until(&mut events, |e| e["type"] == "idle" && e["conv"] == conv.as_str());
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/lines/0/reactions"), &a, Some(json!({ "emoji": "👍" }))).0, 204);
+        let seen = until(&mut events, |e| e["type"] == "line" && e["index"] == 0 && e["line"]["reactions"] == json!(["👍"]));
+        assert!(!seen.is_empty());
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/lines/99/reactions"), &a, Some(json!({ "emoji": "👍" }))).0, 404);
+
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/riveting/rooms/{room}"), &a, None).0, 204);
+        assert_eq!(overview()["rooms"], json!([]));
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/riveting/rivets/{nova}"), &a, None).0, 204);
+        assert_eq!(overview()["rivets"].as_array().map(Vec::len), Some(1));
+        let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().path();
+        assert!(!instance.join("riveting").join(&memory).exists(), "its memory goes with it");
         let _ = std::fs::remove_dir_all(&data);
     }
 }

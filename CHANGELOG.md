@@ -6,6 +6,8 @@
   chats, rooms, tasks and memories to the server, and Bring Them Back returns them. A move never
   leaves two copies running: the server refuses one when it already has Rivets, and the copy left
   behind is kept aside, never deleted.
+- **Change your Rivets from a computer.** Rename, archive, restore and delete Rivets, change and
+  delete rooms, edit memories and react to lines; every device sees the change.
 - **The server's page has Rivet's Modern and Retro looks,** following your system's light or dark,
   with a switch at the top to pick one. Setup asks for the code first, then your name. Pairing a
   device shows a QR code the phone's camera can open, with a countdown to when the code stops
