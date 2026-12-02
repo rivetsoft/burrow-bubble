@@ -12,7 +12,7 @@
 use crate::auth::Error;
 use crate::riveting::Events;
 use rivet_engine::Protocol;
-use rivet_team::providers::{id, label};
+use rivet_team::providers::{catalog, id, label};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
@@ -115,6 +115,7 @@ impl Engines {
             "installing": lock(&self.installing).contains(id(p)),
             "signed_in": signed_in(signins, p),
             "signing_in": signing,
+            "models": catalog(p).iter().map(|m| json!({ "id": m.id, "name": m.name, "older": m.older, "reasoning": m.reasoning })).collect::<Vec<_>>(),
         })
     }
 

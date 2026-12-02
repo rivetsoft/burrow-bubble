@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-- **Todos in Notes.** Todos, at the top of your notes, lists the vault's super todos as Rivet
-  Notes does: grouped by when they're due, their priority or their note, with filters for
-  progress, dates and tags, or as a board of To do, In progress and Done. Tick one, or drag its
-  card to another column, and the note changes on every device.
 - **Site icons in Bookmarks.** Each bookmark shows its site's icon, or its first letter when
   there's none. The server fetches and keeps the icons, so your browser never asks another site
   for one.
