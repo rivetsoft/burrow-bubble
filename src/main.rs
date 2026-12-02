@@ -15,6 +15,7 @@ mod http;
 mod mcp;
 mod merge;
 mod notes;
+mod people;
 mod push;
 mod riveting;
 mod settings;
@@ -92,6 +93,17 @@ fn serve(data: PathBuf, listen: &str) -> Result<(), String> {
         let listener = tokio::net::TcpListener::bind(listen).await.map_err(|e| format!("Couldn't listen on {listen}: {e}"))?;
         eprintln!("Rivet Cloud {VERSION} is listening on {listen}, with its data in {}.", data.display());
         shared.lock().unwrap_or_else(|e| e.into_inner()).announce_setup();
+        // What removed people left is deleted after 30 days, and old audit lines after 90.
+        let sweeping = shared.clone();
+        tokio::spawn(async move {
+            let mut hourly = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
+            loop {
+                hourly.tick().await;
+                if let Err(e) = sweeping.lock().unwrap_or_else(|e| e.into_inner()).sweep(http::now()) {
+                    eprintln!("Rivet Cloud: tidying up: {e:?}");
+                }
+            }
+        });
         axum::serve(listener, http::router(shared, rivetings.clone()))
             .with_graceful_shutdown(async move {
                 stopped().await;

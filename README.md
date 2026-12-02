@@ -40,8 +40,10 @@ Here now:
 - **Notes vaults.** See [Notes](#notes).
 - **Settings sync.** See [Settings](#settings).
 - **AI agents (MCP).** See [AI agents](#ai-agents).
+- **Teammates.** See [Teammates](#teammates).
 
-Not yet, each in its own later version: Rivet computers on the server, teammates and sharing. Calendars and contacts don't have free/busy or invitations
+Not yet, each in its own later version: Rivet computers on the server, and sharing single things
+(a room, a vault, a calendar) with guests. Calendars and contacts don't have free/busy or invitations
 between people yet.
 
 ## Calendars and contacts
@@ -126,6 +128,32 @@ on the server, then sends the ones the server doesn't have.
 The server keeps each app's synced settings as a plain `key=value` file,
 `instances/ID/settings/APP`, the same lines as the app's own settings file. Phones don't take
 part.
+
+## Teammates
+
+A household or a small team can share one server, each with a Rivet Cloud of their own: Rivets,
+chats, notes, calendars, bookmarks, settings and devices, kept apart. On the server's page the
+owner, or an admin, chooses Invite a Teammate, sets limits and sends the link (or reads out its
+eight-letter code, entered at `/join`). The invite works once, for 1 to 7 days, and the device the
+teammate joins on becomes their first computer.
+
+- **What the owner sees.** Everyone's name, role, devices, when they were last seen and how much
+  they keep, never what's in it. The machine's owner can still read every instance's files on
+  disk, as with any server you host.
+- **Limits.** Storage (writes stop when it's full; reading and deleting don't), devices, Rivets
+  that aren't archived, and which providers they may sign in to. Each is a number or no limit.
+- **Providers.** A teammate's Rivets answer only on the teammate's own sign-ins. The owner and
+  admins install providers for the whole server.
+- **Roles.** An admin can do what the owner does, except remove the owner or hand the server on.
+  The owner can make an admin the owner.
+- **Removing and leaving.** Removing someone signs their devices out at once. What they kept stays
+  for 30 days, to export for them as a .tar.gz or delete sooner, then it's deleted. A teammate can
+  export their things and leave the same way.
+- **Activity.** Who did what in the last 90 days (devices, invites, people, access), never what
+  anyone wrote. A teammate sees their own.
+
+Restoring an export on another Rivet Cloud isn't built yet; the file holds the plain folders the
+desktop apps read.
 
 ## AI agents
 
@@ -303,6 +331,19 @@ its own script can't read.
 | `POST /api/v1/pair` | `{"code", "device"}`, with the code or the link's secret: answers with the new device's token |
 | `GET /api/v1/me` | Who this device is, and whose |
 | `GET /api/v1/devices` | Your devices |
+| `GET /api/v1/people` | Everyone on the server with their role, devices, size and limits, and the invites still open, for the owner and admins; anyone else gets only themselves. `owner` is the owner's name |
+| `POST /api/v1/invites` | `{"name", "hours", "limits"}`, owner or admin, from a computer: an invite's `code` and `path` (`/join#SECRET`), shown once. `limits` is `{"storage" (bytes), "devices", "rivets", "providers"}`, each `null` for no limit |
+| `DELETE /api/v1/invites/ID` | Cancels an invite |
+| `POST /api/v1/join/look` | `{"code"}`, the code or the link's secret: who made the invite |
+| `POST /api/v1/join` | `{"code", "name", "device"}`: makes the teammate, their instance and this device, a computer; answers with its token |
+| `PATCH /api/v1/people/ID` | Owner or admin: `{"role": "admin" or "teammate"}` and `{"limits"}`. No one changes their own limits |
+| `POST /api/v1/people/ID/owner` | The owner: makes an admin the owner, and becomes an admin |
+| `DELETE /api/v1/people/ID` | Owner or admin: removes someone. Their devices stop at once; what they kept is deleted after 30 days |
+| `GET /api/v1/people/ID/export` | Owner or admin: what someone removed kept, as a .tar.gz |
+| `DELETE /api/v1/people/ID/instance` | Owner or admin: deletes what someone removed kept, now |
+| `GET /api/v1/me/export` | From a computer: your own things, as a .tar.gz |
+| `POST /api/v1/me/leave` | Leaves the server (not the owner). `{"now": true}` deletes what you kept at once |
+| `GET /api/v1/audit` | The activity log, newest first: everyone's for the owner and admins, your own otherwise |
 | `DELETE /api/v1/devices/ID` | Forgets a device; a phone may forget only itself |
 | `PATCH /api/v1/devices/ID` | From a computer: renames a device (`name`), or makes a computer a phone (`kind: "phone"`), which narrows its token at once. A phone can't become a computer; pair it again instead. Your last computer can't become a phone |
 | `GET /api/v1/events` | Server-Sent Events: every change to your Rivets as it happens, each with an id. Send `Last-Event-ID` (or `?last=ID`) to get what you missed; `reload` means read everything again. Each request still waiting on you (`ask`, `missing`) comes first, with no id; `answered` closes one |

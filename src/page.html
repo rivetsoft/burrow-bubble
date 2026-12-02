@@ -170,6 +170,11 @@
   #pairing.expired .qr, #pairing.expired .link { display: none; }
   #pairing.expired .timer { color: var(--bad); font-weight: 600; }
   #dav, #providers { margin-top: 32px; }
+  #people-box, #activity { margin-top: 32px; }
+  .limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 14px; }
+  .limits .provs { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 22px; }
+  .limits .provs > span { width: 100%; font-size: 13px; color: var(--weak); margin: 14px 0 0; }
+  @media (max-width: 420px) { .limits { grid-template-columns: 1fr; } }
   .signin p { margin: 6px 0 0; font-size: 14px; overflow-wrap: anywhere; }
   .signin b { font: 700 16px/1.3 var(--mono); letter-spacing: .06em; color: var(--strong); }
   .creds { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; margin: 18px 0 0; align-items: baseline; }
@@ -201,6 +206,7 @@
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></symbol>
+  <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></symbol>
 </svg>
 <header class="top">
@@ -250,6 +256,21 @@
     <p class="error" role="alert"></p>
   </form>
 
+  <form class="card" id="join" hidden>
+    <span class="tag yellow">Invite</span>
+    <h2 id="join-title">Join this Rivet Cloud</h2>
+    <p class="note" id="join-hint">Enter the invite code you were given.</p>
+    <label for="join-code" id="join-code-label">Invite code</label>
+    <input id="join-code" class="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH" maxlength="12">
+    <label for="join-name">Your name</label>
+    <input id="join-name" autocomplete="name" required>
+    <label for="join-device">This device's name</label>
+    <input id="join-device" required>
+    <p class="hint">You get your own Rivets, notes, calendars and bookmarks here, kept apart from everyone else's.</p>
+    <button class="btn accent big wide" id="join-go">Join</button>
+    <p class="error" role="alert"></p>
+  </form>
+
   <section id="paired" hidden>
     <div class="head">
       <div><h2>Devices</h2><p class="note">Everything paired with this server. Forget one and it's signed out at once.</p></div>
@@ -275,6 +296,34 @@
       <p class="timer" id="pairing-timer" role="status"></p>
       <p class="link" id="pairing-link"></p>
       <div class="acts-end"><button type="button" class="btn" id="pairing-done">Done</button></div>
+    </div>
+    <div id="people-box">
+      <div class="head">
+        <div><h2>People</h2><p class="note" id="people-note"></p></div>
+        <span class="acts"><button type="button" class="btn" id="inv-open"><svg class="i"><use href="#i-plus"/></svg>Invite a Teammate</button></span>
+      </div>
+      <ul id="people"></ul>
+      <form class="card" id="inv-make" hidden>
+        <h3>Invite a teammate</h3>
+        <p class="note" style="margin:0">They get their own Rivets, notes, calendars and bookmarks on this server, kept apart from yours. Their Rivets answer on their own provider sign-ins, never yours.</p>
+        <label for="inv-name">Who it's for</label>
+        <input id="inv-name" placeholder="Sam">
+        <label for="inv-days">Days the invite works, 1 to 7</label>
+        <input id="inv-days" type="number" min="1" max="7" value="1" required>
+        <div class="limits" id="inv-limits"></div>
+        <p class="error" role="alert"></p>
+        <div class="acts-end"><button type="button" class="btn ghost" id="inv-cancel">Cancel</button><button class="btn accent" id="inv-go">Make Invite</button></div>
+      </form>
+      <div class="card" id="inv-made" hidden>
+        <span class="tag yellow">Teammate</span>
+        <h3 id="inv-made-title"></h3>
+        <p class="note" style="margin:0">Send them the link, or have them open this server's address followed by /join and enter the code. It works once.</p>
+        <div id="inv-qr"></div>
+        <p class="code" id="inv-code"></p>
+        <p class="timer" id="inv-timer" role="status"></p>
+        <p class="link" id="inv-link"></p>
+        <div class="acts-end"><button type="button" class="btn" id="inv-done">Done</button></div>
+      </div>
     </div>
     <div id="providers" hidden>
       <div class="head">
@@ -357,6 +406,11 @@
         <div class="acts-end"><button type="button" class="btn" id="ag-done">Done</button></div>
       </div>
     </div>
+    <div id="activity">
+      <div class="head"><div><h2>Activity</h2><p class="note" id="activity-note"></p></div></div>
+      <ul id="audit"></ul>
+      <div class="acts-end" id="audit-more-row" hidden><button type="button" class="btn ghost" id="audit-more">Show All</button></div>
+    </div>
     <p class="error" role="alert"></p>
   </section>
 
@@ -416,7 +470,7 @@ async function notifications(d, on) {
 }
 
 function show(id) {
-  for (const s of ["setup", "pair", "paired", "approve"]) $(s).hidden = s !== id;
+  for (const s of ["setup", "pair", "paired", "approve", "join"]) $(s).hidden = s !== id;
   $("main").classList.toggle("wide", id === "paired");
 }
 
@@ -460,6 +514,7 @@ function setupStep(n) {
 async function load() {
   const health = await api("GET", "/health");
   if (!health.set_up) return show("setup");
+  if (location.pathname === "/join") return joinPage();
   let me;
   try {
     me = await api("GET", "/api/v1/me");
@@ -476,6 +531,7 @@ async function load() {
   $("who").textContent = me.device.name + ", paired for " + me.person.name + ".";
   $("pair-open").hidden = me.device.scope !== "full";
   $("welcome").hidden = !welcome;
+  if (welcome === "joined") $("welcome").textContent = "You're in. Pair your phone and other computers next, the same way.";
   const { devices } = await api("GET", "/api/v1/devices");
   shown = new Set(devices.map((d) => d.id));
   const list = $("devices");
@@ -595,10 +651,12 @@ async function load() {
     li.append(icon(d.kind === "phone" ? "phone" : "computer"), text, acts, edit);
     list.append(li);
   }
+  await people(me);
   await providers(me);
   await passwords(me);
   await startLinks(me);
   await agents(me);
+  await activity(me);
   show("paired");
 }
 
@@ -633,7 +691,7 @@ async function providers(me) {
 }
 
 function drawProviders(me, list) {
-  const owner = me.person.role === "owner";
+  const owner = me.person.role === "owner" || me.person.role === "admin";
   const ul = $("provider-list");
   ul.replaceChildren();
   for (const p of list) {
@@ -655,7 +713,7 @@ function drawProviders(me, list) {
     sub.className = "sub";
     const version = p.version ? "Version " + p.version + " · " : "";
     sub.textContent = p.installing ? "Installing…"
-      : !p.installed ? (owner ? "Not installed. Install it to use it here." : "Not installed. The server's owner installs it.")
+      : !p.installed ? (owner ? "Not installed. Install it to use it here." : "Not installed. The server's owner or an admin installs it.")
       : busy ? version + "signing in…"
       : version + (p.signed_in ? "your Rivets can use it" : "not signed in");
     text.append(name, sub);
@@ -860,6 +918,361 @@ $("approve").onsubmit = (ev) => {
   answer(true);
 };
 $("ap-no").onclick = () => answer(false);
+
+// People: everyone with an instance on this server, the invites still open, and each one's limits. The owner and admins see everyone's size and limits, never what's in an instance; anyone else sees only themselves.
+const PROVIDER_NAMES = { claude: "Claude", codex: "Codex", grok: "Grok" };
+const GB = 1e9;
+let auditAll = false;
+
+function size(bytes) {
+  if (bytes >= GB) {
+    const gb = bytes / GB;
+    return (Math.abs(gb - Math.round(gb)) < 0.05 ? Math.round(gb) : gb.toFixed(1)) + " GB";
+  }
+  return bytes < 1e6 ? "less than 1 MB" : Math.round(bytes / 1e6) + " MB";
+}
+
+function limitsBox(box, limits) {
+  box.replaceChildren();
+  const field = (key, label, value) => {
+    const wrap = document.createElement("span");
+    const l = document.createElement("label");
+    l.textContent = label;
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = key === "storage" ? "0.1" : "1";
+    input.step = key === "storage" ? "0.1" : "1";
+    input.placeholder = "No limit";
+    input.dataset.key = key;
+    input.value = value == null ? "" : key === "storage" ? +(value / GB).toFixed(1) : value;
+    l.append(input);
+    wrap.append(l);
+    box.append(wrap);
+  };
+  field("storage", "Storage, GB", limits.storage);
+  field("devices", "Devices", limits.devices);
+  field("rivets", "Rivets", limits.rivets);
+  const provs = document.createElement("div");
+  provs.className = "provs";
+  const said = document.createElement("span");
+  said.textContent = "Providers they can sign in to";
+  provs.append(said);
+  for (const id of Object.keys(PROVIDER_NAMES)) {
+    const l = document.createElement("label");
+    l.className = "check";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = id;
+    input.checked = !limits.providers || limits.providers.includes(id);
+    l.append(input, PROVIDER_NAMES[id]);
+    provs.append(l);
+  }
+  box.append(provs);
+}
+
+function readLimits(box) {
+  const num = (key) => {
+    const v = box.querySelector("[data-key=" + key + "]").value.trim();
+    if (!v) return null;
+    return key === "storage" ? Math.round(parseFloat(v) * GB) : parseInt(v, 10);
+  };
+  const ticked = [...box.querySelectorAll(".provs input:checked")].map((i) => i.value);
+  return { storage: num("storage"), devices: num("devices"), rivets: num("rivets"), providers: ticked.length === 3 ? null : ticked };
+}
+
+function limitWords(p) {
+  const l = p.limits;
+  const bits = [size(p.usage) + (l.storage ? " of " + size(l.storage) : "")];
+  bits.push(p.devices + (l.devices ? " of " + l.devices : "") + (p.devices === 1 && !l.devices ? " device" : " devices"));
+  if (l.rivets) bits.push("up to " + l.rivets + " Rivets");
+  if (l.providers) bits.push(l.providers.length ? l.providers.map((id) => PROVIDER_NAMES[id]).join(" and ") + " only" : "no providers");
+  return bits.join(" · ");
+}
+
+async function people(me) {
+  const manages = me.device.scope === "full" && (me.person.role === "owner" || me.person.role === "admin");
+  const got = await api("GET", "/api/v1/people");
+  $("people-note").textContent = manages
+    ? "Everyone with their own Rivet Cloud on this server. You see how much each one keeps, never what's in it."
+    : "Your own Rivet Cloud, on " + got.owner + "'s server. " + got.owner + " sets its limits.";
+  $("inv-open").hidden = !manages;
+  if (!$("inv-limits").childElementCount) limitsBox($("inv-limits"), got.defaults);
+  const list = $("people");
+  list.replaceChildren();
+  for (const p of got.people) list.append(personRow(me, p, manages));
+  for (const v of got.invites) list.append(inviteRow(v));
+}
+
+// A button that asks once, then does it: the row says what will happen in the meantime.
+function sure(li, name, sub, b, label, ask, then, go) {
+  b.onclick = async () => {
+    if (b.dataset.sure !== "yes") {
+      b.dataset.sure = "yes";
+      b.textContent = label;
+      b.className = "btn danger";
+      li.classList.add("sure");
+      name.textContent = ask;
+      sub.textContent = then;
+      return;
+    }
+    try { await go(); } catch (e) { fail($("paired"), e); }
+  };
+}
+
+function personRow(me, p, manages) {
+  const li = document.createElement("li");
+  const text = document.createElement("span");
+  text.className = "text";
+  const name = document.createElement("span");
+  name.className = "ttl";
+  name.textContent = p.name;
+  const chip = document.createElement("span");
+  chip.className = p.role === "owner" ? "chip ok" : "chip";
+  chip.textContent = p.this_person ? "You" : { owner: "Owner", admin: "Admin", teammate: "Teammate" }[p.role];
+  if (p.this_person || p.role !== "teammate") name.append(chip);
+  const sub = document.createElement("span");
+  sub.className = "sub";
+  const days = p.delete_at ? Math.max(1, Math.ceil((p.delete_at - serverNow()) / 86400)) : 0;
+  sub.textContent = p.left
+    ? "Gone · what they kept here is deleted in " + days + (days === 1 ? " day" : " days")
+    : limitWords(p) + (p.last_seen ? " · seen " + ago(p.last_seen) : "");
+  text.append(name, sub);
+  const acts = document.createElement("span");
+  acts.className = "acts";
+  const again = () => load().catch((e) => fail($("paired"), e));
+  const button = (label, cls) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = cls;
+    b.textContent = label;
+    acts.append(b);
+    return b;
+  };
+  const keep = () => {
+    const k = button("Keep It", "btn ghost");
+    k.hidden = true;
+    k.onclick = again;
+    return k;
+  };
+  if (p.left && manages) {
+    const a = document.createElement("a");
+    a.className = "btn";
+    a.href = "/api/v1/people/" + p.id + "/export";
+    a.textContent = "Export";
+    acts.append(a);
+    const k = keep();
+    const del = button("Delete Now", "btn ghost");
+    sure(li, name, sub, del, "Delete Everything", "Delete everything " + p.name + " kept here?", "Their Rivets, chats, notes, calendars and bookmarks on this server are deleted for good. Export them first if they want a copy.", async () => {
+      await api("DELETE", "/api/v1/people/" + p.id + "/instance");
+      again();
+    });
+    del.addEventListener("click", () => { k.hidden = false; });
+  } else if (p.this_person && p.role !== "owner" && me.device.scope === "full") {
+    const a = document.createElement("a");
+    a.className = "btn ghost";
+    a.href = "/api/v1/me/export";
+    a.textContent = "Export My Things";
+    acts.append(a);
+    const k = keep();
+    const go = button("Leave This Server", "btn");
+    sure(li, name, sub, go, "Leave", "Leave " + "this server?", "Every device of yours is signed out at once. What you keep here is deleted in 30 days, so export it first.", async () => {
+      await api("POST", "/api/v1/me/leave", {});
+      location.replace("/pair");
+    });
+    go.addEventListener("click", () => { k.hidden = false; });
+  } else if (manages && !p.this_person && p.role !== "owner") {
+    const k = keep();
+    const limits = button("Limits…", "btn ghost");
+    const role = button(p.role === "admin" ? "Make Teammate" : "Make Admin", "btn ghost");
+    role.onclick = async () => {
+      try {
+        await api("PATCH", "/api/v1/people/" + p.id, { role: p.role === "admin" ? "teammate" : "admin" });
+        again();
+      } catch (e) { fail($("paired"), e); }
+    };
+    if (me.person.role === "owner" && p.role === "admin") {
+      const own = button("Make Owner", "btn ghost");
+      sure(li, name, sub, own, "Make " + p.name + " the Owner", "Make " + p.name + " the owner?", "They can then do everything you can, and you become an admin. Only they can hand it back.", async () => {
+        await api("POST", "/api/v1/people/" + p.id + "/owner");
+        again();
+      });
+      own.addEventListener("click", () => { k.hidden = false; limits.hidden = role.hidden = rm.hidden = true; });
+    }
+    const rm = button("Remove", "btn");
+    sure(li, name, sub, rm, "Remove " + p.name, "Remove " + p.name + "?", "Their devices are signed out at once. What they keep here stays for 30 days, for you to export for them, then it's deleted.", async () => {
+      await api("DELETE", "/api/v1/people/" + p.id);
+      again();
+    });
+    rm.addEventListener("click", () => { k.hidden = false; limits.hidden = role.hidden = true; });
+    const edit = document.createElement("form");
+    edit.className = "edit";
+    edit.hidden = true;
+    const box = document.createElement("div");
+    box.className = "limits";
+    limitsBox(box, p.limits);
+    const row = document.createElement("span");
+    row.className = "row";
+    row.innerHTML = '<button class="btn accent">Save</button><button type="button" class="btn ghost">Cancel</button>';
+    const err = document.createElement("p");
+    err.className = "error";
+    err.setAttribute("role", "alert");
+    edit.append(box, row, err);
+    row.querySelector(".ghost").onclick = again;
+    limits.onclick = () => {
+      edit.hidden = false;
+      li.classList.add("editing");
+      limits.hidden = role.hidden = rm.hidden = true;
+    };
+    edit.onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        await api("PATCH", "/api/v1/people/" + p.id, { limits: readLimits(box) });
+        again();
+      } catch (e) { fail(edit, e); }
+    };
+    li.append(icon("person"), text, acts, edit);
+    return li;
+  }
+  li.append(icon("person"), text, acts);
+  return li;
+}
+
+function inviteRow(v) {
+  const li = document.createElement("li");
+  const text = document.createElement("span");
+  text.className = "text";
+  const name = document.createElement("span");
+  name.className = "ttl";
+  name.textContent = v.name ? "Invite for " + v.name : "Invite";
+  const sub = document.createElement("span");
+  sub.className = "sub";
+  const hours = Math.max(1, Math.round((v.expires - serverNow()) / 3600));
+  sub.textContent = "Made by " + v.by + " · works for " + (hours < 48 ? hours + (hours === 1 ? " more hour" : " more hours") : Math.round(hours / 24) + " more days");
+  text.append(name, sub);
+  const acts = document.createElement("span");
+  acts.className = "acts";
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "btn ghost";
+  b.textContent = "Cancel Invite";
+  b.onclick = async () => {
+    try {
+      await api("DELETE", "/api/v1/invites/" + v.id);
+      load();
+    } catch (e) { fail($("paired"), e); }
+  };
+  acts.append(b);
+  li.append(icon("link"), text, acts);
+  return li;
+}
+
+let invTimer = 0;
+$("inv-open").onclick = () => {
+  clearInterval(invTimer);
+  $("inv-made").hidden = true;
+  $("inv-make").hidden = false;
+  $("inv-name").value = "";
+  fail($("inv-make"), { message: "" });
+  $("inv-name").focus();
+};
+$("inv-cancel").onclick = () => { $("inv-make").hidden = true; };
+$("inv-done").onclick = () => {
+  clearInterval(invTimer);
+  $("inv-made").hidden = true;
+};
+$("inv-make").onsubmit = async (ev) => {
+  ev.preventDefault();
+  $("inv-go").setAttribute("aria-busy", "true");
+  try {
+    const days = Math.min(7, Math.max(1, parseInt($("inv-days").value, 10) || 1));
+    const v = await api("POST", "/api/v1/invites", { name: $("inv-name").value, hours: days * 24, limits: readLimits($("inv-limits")) });
+    const link = location.origin + v.path;
+    $("inv-make").hidden = true;
+    $("inv-made-title").textContent = v.name ? "Invite for " + v.name : "Invite a teammate";
+    $("inv-code").textContent = v.code;
+    $("inv-link").textContent = link;
+    $("inv-qr").innerHTML = qrSvg(link);
+    $("inv-made").hidden = false;
+    const tick = () => {
+      const left = v.expires - serverNow();
+      const hours = Math.round(left / 3600);
+      $("inv-timer").textContent = left <= 0 ? "This invite has expired." : "Works once, for " + (hours < 48 ? Math.max(1, hours) + " hours" : Math.round(hours / 24) + " days");
+    };
+    clearInterval(invTimer);
+    invTimer = setInterval(tick, 60000);
+    tick();
+    await load();
+  } catch (e) { fail($("inv-make"), e); } finally { $("inv-go").removeAttribute("aria-busy"); }
+};
+
+// Activity: who did what on the server, never what anyone wrote.
+async function activity(me) {
+  const manages = me.device.scope === "full" && (me.person.role === "owner" || me.person.role === "admin");
+  $("activity-note").textContent = manages
+    ? "Who did what on this server in the last 90 days: devices, invites, people and access, never what anyone wrote."
+    : "What you and your devices did on this server in the last 90 days.";
+  const { audit } = await api("GET", "/api/v1/audit");
+  const list = $("audit");
+  list.replaceChildren();
+  const shownLines = auditAll ? audit : audit.slice(0, 8);
+  for (const a of shownLines) {
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    text.className = "text";
+    const what = document.createElement("span");
+    what.className = "ttl";
+    // Ids mean nothing to a person, so a line about one says only what happened.
+    const detail = /^[0-9a-f]{32}$/.test(a.detail) ? "" : a.detail;
+    what.textContent = (a.person || "Someone") + " " + a.action + (detail ? ": " + detail : "");
+    const sub = document.createElement("span");
+    sub.className = "sub";
+    sub.textContent = (a.device ? a.device + " · " : "") + ago(a.at);
+    text.append(what, sub);
+    li.append(text);
+    list.append(li);
+  }
+  list.hidden = audit.length === 0;
+  $("audit-more-row").hidden = auditAll || audit.length <= 8;
+}
+$("audit-more").onclick = () => {
+  auditAll = true;
+  load();
+};
+
+// Joining with an invite: the link carries its secret after #, or the person types the code.
+async function joinPage() {
+  $("join-code").hidden = $("join-code-label").hidden = Boolean(secret);
+  let hint = secret ? "" : "Enter the invite code you were given.";
+  if (secret) {
+    try {
+      const v = await api("POST", "/api/v1/join/look", { code: secret });
+      $("join-title").textContent = v.by + " invited you to their Rivet Cloud";
+      hint = "You'll join as a teammate. Give your name and this device's.";
+    } catch (e) {
+      secret = "";
+      $("join-code").hidden = $("join-code-label").hidden = false;
+      hint = e.message + " Or enter a code you were given.";
+    }
+  }
+  try {
+    const me = await api("GET", "/api/v1/me");
+    hint += " This browser is paired for " + me.person.name + " now; joining pairs it for you instead.";
+  } catch (e) {}
+  $("join-hint").textContent = hint.trim();
+  show("join");
+}
+
+$("join").onsubmit = async (ev) => {
+  ev.preventDefault();
+  $("join-go").setAttribute("aria-busy", "true");
+  try {
+    await api("POST", "/api/v1/join", { code: secret || $("join-code").value, name: $("join-name").value, device: $("join-device").value });
+    secret = "";
+    history.replaceState(null, "", "/");
+    welcome = "joined";
+    await load();
+  } catch (e) { fail($("join"), e); } finally { $("join-go").removeAttribute("aria-busy"); }
+};
 
 // Calendars and contacts: where other apps sign in, and their app passwords. Rivet Calendar on a paired computer needs none.
 async function passwords(me) {

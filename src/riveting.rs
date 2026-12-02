@@ -127,6 +127,11 @@ impl Rivetings {
         self.stopping.send_replace(true);
     }
 
+    /// Closes an instance whose person was removed or left: its engines stop.
+    pub fn close(&self, id: &str) {
+        lock(&self.open).remove(id);
+    }
+
     pub fn instance(&self, s: &Session) -> Result<Arc<Instance>, Error> {
         let id = s.instance.clone().ok_or_else(|| Error::Forbidden("This person has no Rivets on this server.".into()))?;
         let mut open = lock(&self.open);
@@ -531,20 +536,30 @@ pub fn routes() -> Router<App> {
 }
 
 async fn overview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
-    let (_, i) = instance(&app, &headers).await?;
+    let (s, i) = instance(&app, &headers).await?;
     let mut v = i.call(|p, _| Ok(p.overview())).await?;
     // Read before or with the overview, so following from it misses nothing that changed after.
     v["event"] = json!(i.events.last());
-    v["engines"] = app.rivetings.engines.status(&i.signins);
+    let limits = lock_cloud(&app.cloud).limits_of(&s.person)?;
+    v["engines"] = allowed(app.rivetings.engines.status(&i.signins), &limits);
     Ok(Json(v))
 }
 
 async fn add_rivet(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
     let (s, i) = instance(&app, &headers).await?;
     full(&s, "add a Rivet")?;
+    let (most, owner) = {
+        let c = lock_cloud(&app.cloud);
+        (c.limits_of(&s.person)?.rivets, c.owner_name()?)
+    };
     let new = NewRivet { name: text(&body, "name"), title: text(&body, "title"), soul: text(&body, "soul"), model: text(&body, "model") };
     let v = i
         .call(move |p, _| {
+            if let Some(most) = most
+                && p.desk.visible().count() >= most
+            {
+                return Err(Error::Conflict(format!("You can have {most} Rivets on this server. Archive one first, or ask {owner} for more.")));
+            }
             let id = p.desk.add(new).map_err(Error::BadRequest)?;
             p.save();
             let v = p.overview();
@@ -824,6 +839,10 @@ async fn export(State(app): State<App>, headers: HeaderMap, RawQuery(q): RawQuer
 async fn import(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
     let (s, i) = instance(&app, &headers).await?;
     full(&s, "move Rivets here")?;
+    let (most, owner) = {
+        let c = lock_cloud(&app.cloud);
+        (c.limits_of(&s.person)?.rivets, c.owner_name()?)
+    };
     let mut files = Vec::new();
     for f in body.get("files").and_then(Value::as_array).ok_or_else(|| Error::BadRequest("Send the files to move.".into()))? {
         let path = f["path"].as_str().unwrap_or_default().to_string();
@@ -846,6 +865,17 @@ async fn import(State(app): State<App>, headers: HeaderMap, Json(body): Json<Val
                 std::fs::write(&to, bytes).map_err(|e| Error::Internal(format!("moving Rivets here: {e}")))?;
             }
             p.reload();
+            // More Rivets than the person may have: the move is undone, leaving nothing here.
+            let moved = p.desk.visible().count();
+            if let Some(most) = most
+                && moved > most
+            {
+                for (path, _) in &files {
+                    let _ = std::fs::remove_file(p.data.join(path));
+                }
+                p.reload();
+                return Err(Error::Conflict(format!("This computer has {moved} Rivets, and you can have {most} on this server. Archive some first, or ask {owner} for more.")));
+            }
             let lines: usize = p.convs().iter().map(|c| p.desk.lines(c).len()).sum();
             Ok(json!({ "rivets": p.desk.rivets.len(), "rooms": p.desk.rooms.len(), "lines": lines, "files": files.len() }))
         })
@@ -872,16 +902,22 @@ async fn set_aside(State(app): State<App>, headers: HeaderMap) -> Result<StatusC
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The providers a person's limits let them use.
+fn allowed(status: Value, limits: &crate::people::Limits) -> Value {
+    Value::Array(status.as_array().into_iter().flatten().filter(|p| limits.allows(p["id"].as_str().unwrap_or_default())).cloned().collect())
+}
+
 async fn engine_list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
-    let (_, i) = instance(&app, &headers).await?;
-    Ok(Json(json!({ "engines": app.rivetings.engines.status(&i.signins) })))
+    let (s, i) = instance(&app, &headers).await?;
+    let limits = lock_cloud(&app.cloud).limits_of(&s.person)?;
+    Ok(Json(json!({ "engines": allowed(app.rivetings.engines.status(&i.signins), &limits) })))
 }
 
 async fn install(State(app): State<App>, headers: HeaderMap, UrlPath(engine): UrlPath<String>) -> Result<StatusCode, Error> {
     let (s, _) = instance(&app, &headers).await?;
     full(&s, "install providers")?;
-    if s.role != "owner" {
-        return Err(Error::Forbidden("Only the server's owner can install providers.".into()));
+    if s.role != "owner" && s.role != "admin" {
+        return Err(Error::Forbidden("Only the server's owner or an admin can install providers.".into()));
     }
     app.rivetings.engines.install(engine_of(&engine)?)?;
     Ok(StatusCode::ACCEPTED)
@@ -890,6 +926,9 @@ async fn install(State(app): State<App>, headers: HeaderMap, UrlPath(engine): Ur
 async fn sign_in(State(app): State<App>, headers: HeaderMap, UrlPath(engine): UrlPath<String>) -> Result<StatusCode, Error> {
     let (s, i) = instance(&app, &headers).await?;
     full(&s, "sign in to a provider")?;
+    if !lock_cloud(&app.cloud).limits_of(&s.person)?.allows(&engine) {
+        return Err(Error::Forbidden(format!("{} isn't one of the providers you can use on this server.", engine_of(&engine).map(rivet_team::providers::label).unwrap_or_default())));
+    }
     app.rivetings.engines.sign_in(&i.signins, engine_of(&engine)?, i.events.clone())?;
     Ok(StatusCode::ACCEPTED)
 }

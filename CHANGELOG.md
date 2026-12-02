@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Teammates.** Invite someone with a link, a QR code or an eight-letter code, and they get a
+  Rivet Cloud of their own on your server: their own Rivets, notes, calendars and bookmarks, kept
+  apart from yours, with their own provider sign-ins. The server's page lists everyone with how
+  much they keep (never what's in it) and the invites still open. Set each teammate's storage,
+  devices, Rivets and providers, make one an admin, or hand the server to an admin. Removing
+  someone signs out their devices at once and keeps what they had for 30 days, for you to export
+  for them or delete. A teammate can export their things and leave. An Activity list shows who
+  did what on the server, never what anyone wrote.
 - **Providers on the server's page.** A paired computer's browser lists Claude, Codex and Grok
   under Providers, with whether each is installed and signed in. The owner installs and updates
   them there, and you sign in with the link and code the server passes on, or sign out.

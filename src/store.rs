@@ -196,6 +196,26 @@ pub const MIGRATIONS: &[&str] = &[
         challenge TEXT NOT NULL,
         expires INTEGER NOT NULL
     );",
+    // 10: teammates. Each person's limits (JSON, none for the owner), when someone removed or
+    // gone was frozen and when what they left is deleted, the invites still open, and the
+    // server's own settings (the limits the next invite starts from).
+    "ALTER TABLE people ADD COLUMN limits TEXT;
+    ALTER TABLE people ADD COLUMN left_at INTEGER;
+    ALTER TABLE people ADD COLUMN delete_at INTEGER;
+    CREATE TABLE invites (
+        id TEXT PRIMARY KEY,
+        by_person TEXT NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+        name TEXT NOT NULL DEFAULT '',
+        secret TEXT NOT NULL UNIQUE,
+        code TEXT NOT NULL UNIQUE,
+        limits TEXT NOT NULL,
+        created INTEGER NOT NULL,
+        expires INTEGER NOT NULL
+    );
+    CREATE TABLE server (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {
