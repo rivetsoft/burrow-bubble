@@ -344,6 +344,51 @@ impl Cloud {
         Ok(())
     }
 
+    /// Gives one of the person's devices a new name. Only a computer may.
+    pub fn rename(&mut self, by: &Session, device: &str, name: &str, now: i64) -> Result<(), Error> {
+        if by.scope != Scope::Full {
+            return Err(Error::Forbidden("A phone can't rename devices. Rename them from a computer.".into()));
+        }
+        let name = clean_name(name, "The device's name")?;
+        let old: Option<String> = self.db.query_row("SELECT name FROM devices WHERE id = ?1 AND person = ?2", params![device, by.person], |r| r.get(0)).optional()?;
+        let Some(old) = old else {
+            return Err(Error::NotFound);
+        };
+        self.db.execute("UPDATE devices SET name = ?1 WHERE id = ?2 AND person = ?3", params![name, device, by.person])?;
+        self.audit(now, Some(&by.person), Some(&by.device), "renamed a device", &format!("{device}: {old} to {name}"));
+        Ok(())
+    }
+
+    /// Changes what kind of device one of the person's devices is. Only a computer may, and only
+    /// toward less access: a computer can become a phone, whose token then has a phone's scope,
+    /// but a phone can't become a computer in place, since that would widen what its token can do.
+    pub fn set_kind(&mut self, by: &Session, device: &str, kind: Kind, now: i64) -> Result<(), Error> {
+        if by.scope != Scope::Full {
+            return Err(Error::Forbidden("A phone can't change devices. Change them from a computer.".into()));
+        }
+        let tx = self.db.transaction()?;
+        let current: Option<String> = tx.query_row("SELECT kind FROM devices WHERE id = ?1 AND person = ?2", params![device, by.person], |r| r.get(0)).optional()?;
+        let Some(current) = current.and_then(|k| Kind::parse(&k)) else {
+            return Err(Error::NotFound);
+        };
+        if current == kind {
+            return Ok(());
+        }
+        if kind == Kind::Computer {
+            return Err(Error::Forbidden("A phone can't become a computer, since that would give it more access. Pair it again as a computer, then forget the phone.".into()));
+        }
+        let computers: i64 = tx.query_row("SELECT count(*) FROM devices WHERE person = ?1 AND scope = 'full'", [&by.person], |r| r.get(0))?;
+        if computers <= 1 {
+            return Err(Error::Forbidden("This is your last computer, and only a computer can pair new devices. Pair another computer first, then make this one a phone.".into()));
+        }
+        tx.execute("UPDATE devices SET kind = ?1, scope = ?2 WHERE id = ?3 AND person = ?4", params![kind.as_str(), kind.scope().as_str(), device, by.person])?;
+        // A phone can't make pairings, so any the device made as a computer stop working too.
+        tx.execute("DELETE FROM pairings WHERE device = ?1", [device])?;
+        tx.commit()?;
+        self.audit(now, Some(&by.person), Some(&by.device), "made a device a phone", device);
+        Ok(())
+    }
+
     fn audit(&self, now: i64, person: Option<&str>, device: Option<&str>, action: &str, detail: &str) {
         let _ = self.db.execute("INSERT INTO audit (at, person, device, action, detail) VALUES (?1, ?2, ?3, ?4, ?5)", params![now, person, device, action, detail]);
     }
@@ -534,6 +579,64 @@ mod tests {
         c.forget(&laptop, &me.device, 1005).unwrap();
         assert!(matches!(c.forget(&laptop, &laptop.device, 1006), Err(Error::Forbidden(_))), "the laptop is the last one now");
         c.forget(&phone, &phone.device, 1007).unwrap();
+    }
+
+    #[test]
+    fn a_computer_renames_any_device_and_a_phone_none() {
+        let (mut c, _s) = cloud("rename");
+        let me = owner(&mut c).session;
+        let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
+        let phone = c.pair(&p.code, "Pixel", 1001).unwrap().session;
+        c.rename(&me, &phone.device, "  Pixel 9 ", 1002).unwrap();
+        c.rename(&me, &me.device, "Tower", 1003).unwrap();
+        let names: Vec<String> = c.devices(&me).unwrap().as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(names, ["Pixel 9", "Tower"]);
+        assert!(matches!(c.rename(&me, &phone.device, " ", 1005), Err(Error::BadRequest(_))));
+        assert!(matches!(c.rename(&me, &phone.device, &"x".repeat(NAME_MAX + 1), 1005), Err(Error::BadRequest(_))));
+        assert!(matches!(c.rename(&me, "unknown", "Nope", 1005), Err(Error::NotFound)));
+        assert!(matches!(c.rename(&phone, &phone.device, "Mine", 1006), Err(Error::Forbidden(_))));
+        let logged: i64 = c.db.query_row("SELECT count(*) FROM audit WHERE action = 'renamed a device'", [], |r| r.get(0)).unwrap();
+        assert_eq!(logged, 2);
+    }
+
+    #[test]
+    fn a_computer_can_become_a_phone_and_its_token_narrows_at_once() {
+        let (mut c, _s) = cloud("narrow");
+        let me = owner(&mut c);
+        let p = c.start_pairing(&me.session, Kind::Computer, 1000).unwrap();
+        let laptop = c.pair(&p.code, "Pixel by mistake", 1001).unwrap();
+        let pending = c.start_pairing(&laptop.session, Kind::Computer, 1002).unwrap();
+        c.set_kind(&me.session, &laptop.session.device, Kind::Phone, 1003).unwrap();
+        let now_phone = c.session(&laptop.token, 1004).unwrap();
+        assert_eq!(now_phone.scope, Scope::Phone);
+        assert!(matches!(c.start_pairing(&now_phone, Kind::Computer, 1005), Err(Error::Forbidden(_))));
+        assert!(c.pair(&pending.code, "Sneaky", 1006).is_err(), "pairings it made as a computer are cancelled");
+        let logged: i64 = c.db.query_row("SELECT count(*) FROM audit WHERE action = 'made a device a phone'", [], |r| r.get(0)).unwrap();
+        assert_eq!(logged, 1);
+    }
+
+    #[test]
+    fn a_phone_cant_become_a_computer_in_place() {
+        let (mut c, _s) = cloud("widen");
+        let me = owner(&mut c).session;
+        let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
+        let phone = c.pair(&p.code, "Pixel", 1001).unwrap();
+        assert!(matches!(c.set_kind(&me, &phone.session.device, Kind::Computer, 1002), Err(Error::Forbidden(_))));
+        assert!(matches!(c.set_kind(&phone.session, &phone.session.device, Kind::Computer, 1002), Err(Error::Forbidden(_))));
+        assert_eq!(c.session(&phone.token, 1003).unwrap().scope, Scope::Phone);
+        c.set_kind(&me, &phone.session.device, Kind::Phone, 1004).unwrap();
+    }
+
+    #[test]
+    fn the_last_computer_cant_become_a_phone() {
+        let (mut c, _s) = cloud("last-to-phone");
+        let me = owner(&mut c);
+        assert!(matches!(c.set_kind(&me.session, &me.session.device, Kind::Phone, 1000), Err(Error::Forbidden(_))));
+        assert_eq!(c.session(&me.token, 1001).unwrap().scope, Scope::Full);
+        let p = c.start_pairing(&me.session, Kind::Computer, 1002).unwrap();
+        let laptop = c.pair(&p.code, "Laptop", 1003).unwrap().session;
+        c.set_kind(&laptop, &me.session.device, Kind::Phone, 1004).unwrap();
+        assert!(matches!(c.set_kind(&laptop, &laptop.device, Kind::Phone, 1005), Err(Error::Forbidden(_))), "the laptop is the last one now");
     }
 
     #[test]

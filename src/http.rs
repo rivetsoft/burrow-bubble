@@ -41,7 +41,7 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .route("/api/v1/pairings", post(start_pairing))
         .route("/api/v1/me", get(me))
         .route("/api/v1/devices", get(devices))
-        .route("/api/v1/devices/{id}", delete(forget))
+        .route("/api/v1/devices/{id}", delete(forget).patch(change_device))
         .merge(crate::riveting::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
         .with_state(App { cloud, rivetings })
@@ -154,6 +154,25 @@ async fn forget(State(cloud): State<Shared>, headers: HeaderMap, Path(id): Path<
     Ok(res)
 }
 
+/// Renames a device ("name") or makes a computer a phone ("kind"), and answers with the list.
+async fn change_device(State(cloud): State<Shared>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
+    let by = session(&cloud, &headers)?;
+    let mut cloud = lock_cloud(&cloud);
+    let name = body.get("name").and_then(Value::as_str);
+    let kind = body.get("kind").and_then(Value::as_str);
+    if name.is_none() && kind.is_none() {
+        return Err(Error::BadRequest("Send a new name or kind for the device.".into()));
+    }
+    if let Some(kind) = kind {
+        let kind = Kind::parse(kind).ok_or_else(|| Error::BadRequest("Choose computer or phone.".into()))?;
+        cloud.set_kind(&by, &id, kind, now())?;
+    }
+    if let Some(name) = name {
+        cloud.rename(&by, &id, name, now())?;
+    }
+    Ok(Json(json!({ "devices": cloud.devices(&by)? })))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -264,6 +283,23 @@ pub(crate) mod tests {
         assert_eq!(call(&addr, "DELETE", &format!("/api/v1/devices/{phone_device}"), &[("Authorization", &owner_auth)], None).0, 204);
         assert_eq!(call(&addr, "GET", "/api/v1/me", &[("Authorization", &phone_auth)], None).0, 401);
         assert_eq!(call(&addr, "DELETE", "/api/v1/devices/unknown", &[("Authorization", &owner_auth)], None).0, 404);
+
+        // The browser was paired as a computer by mistake: the owner renames it and makes it a
+        // phone, after which it can't pair devices; it can't be made a computer again.
+        let browser_device = browser["device"]["id"].as_str().unwrap();
+        let path = format!("/api/v1/devices/{browser_device}");
+        let (status, _, list) = call(&addr, "PATCH", &path, &[("Authorization", &owner_auth)], Some(json!({ "name": "Pixel 9" })));
+        assert_eq!(status, 200);
+        assert!(list["devices"].as_array().unwrap().iter().any(|d| d["name"] == "Pixel 9"));
+        let (status, _, list) = call(&addr, "PATCH", &path, &[("Authorization", &owner_auth)], Some(json!({ "kind": "phone" })));
+        assert_eq!(status, 200);
+        assert!(list["devices"].as_array().unwrap().iter().any(|d| d["id"] == browser_device && d["scope"] == "phone"));
+        assert_eq!(call(&addr, "POST", "/api/v1/pairings", &[("Cookie", &cookie)], Some(json!({ "kind": "phone" }))).0, 403);
+        assert_eq!(call(&addr, "PATCH", &path, &[("Authorization", &owner_auth)], Some(json!({ "kind": "computer" }))).0, 403);
+        assert_eq!(call(&addr, "PATCH", &path, &[("Cookie", &cookie)], Some(json!({ "name": "Mine" }))).0, 403);
+        assert_eq!(call(&addr, "PATCH", &path, &[("Authorization", &owner_auth)], Some(json!({}))).0, 400);
+        let owner_path = format!("/api/v1/devices/{owner_device}");
+        assert_eq!(call(&addr, "PATCH", &owner_path, &[("Authorization", &owner_auth)], Some(json!({ "kind": "phone" }))).0, 403, "the last computer");
     }
 
     #[test]

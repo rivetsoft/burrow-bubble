@@ -134,6 +134,13 @@
   li .sub { display: block; font-size: 13px; color: var(--weak); }
   li .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   li.sure { background: var(--tint); }
+  li.editing { flex-wrap: wrap; }
+  .edit { width: 100%; padding: 0 0 4px 34px; }
+  .edit label { margin: 4px 0 0; }
+  .edit .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+  .edit .row input { flex: 1; min-width: 180px; }
+  .edit .kind-note { margin: 14px 0 0; font-size: 13px; color: var(--weak); }
+  .edit .error { margin-top: 10px; }
   li.sure .ttl { font-weight: 600; }
   .chip { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; margin-left: 6px; border-radius: 10px; font-size: 12px; font-weight: 500; background: var(--tint); color: var(--link); vertical-align: 1px; }
   .chip.ok { background: rgba(38, 162, 105, .18); color: #1c7d50; }
@@ -164,8 +171,9 @@
   @media (max-width: 420px) {
     .top .name { font-size: 16px; }
     .kinds { grid-template-columns: 1fr; }
-    li.sure { flex-wrap: wrap; }
-    li.sure .acts { width: 100%; padding-left: 34px; justify-content: flex-start; }
+    li { flex-wrap: wrap; row-gap: 8px; }
+    li .acts { width: 100%; padding-left: 34px; justify-content: flex-start; }
+    .edit .row input { min-width: 100%; }
   }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -373,6 +381,7 @@ async function load() {
         forget.textContent = "Forget Device";
         forget.className = "btn danger";
         keep.hidden = false;
+        rename.hidden = true;
         li.classList.add("sure");
         name.textContent = d.this_device ? "Forget this device?" : "Forget " + d.name + "?";
         sub.textContent = d.this_device ? "This device will need a new code to connect again." : d.name + " will need a new code to connect again.";
@@ -383,8 +392,58 @@ async function load() {
         load();
       } catch (e) { fail($("paired"), e); }
     };
-    acts.append(keep, forget);
-    li.append(icon(d.kind === "phone" ? "phone" : "computer"), text, acts);
+    // Rename… opens the name and, below it, the device's kind: a computer can be made a phone, a phone only paired again.
+    const rename = document.createElement("button");
+    rename.className = "btn ghost";
+    rename.textContent = "Rename…";
+    rename.hidden = me.device.scope !== "full";
+    const edit = document.createElement("form");
+    edit.className = "edit";
+    edit.hidden = true;
+    edit.innerHTML = '<label>Name<span class="row"><input required><button class="btn accent">Save</button><button type="button" class="btn ghost">Cancel</button></span></label><p class="kind-note"></p><span class="row"><button type="button" class="btn"></button></span><p class="error" role="alert"></p>';
+    const field = edit.querySelector("input");
+    const [save, cancel, change] = edit.querySelectorAll("button");
+    const note = edit.querySelector(".kind-note");
+    field.value = d.name;
+    cancel.onclick = keep.onclick;
+    rename.onclick = () => {
+      edit.hidden = false;
+      li.classList.add("editing");
+      rename.hidden = forget.hidden = true;
+      field.focus();
+      field.select();
+    };
+    edit.onsubmit = async (ev) => {
+      ev.preventDefault();
+      save.setAttribute("aria-busy", "true");
+      try {
+        await api("PATCH", "/api/v1/devices/" + d.id, { name: field.value });
+        load();
+      } catch (e) { fail(edit, e); save.removeAttribute("aria-busy"); }
+    };
+    if (d.kind === "phone") {
+      note.textContent = "A phone can't become a computer here. Pair it again as a computer, then forget this phone.";
+      change.textContent = "Pair as a Computer";
+      change.onclick = () => document.querySelector("[data-kind=computer]").click();
+    } else {
+      note.textContent = "Is this a phone? Make it one, and it can no longer pair or forget devices.";
+      change.textContent = "Make It a Phone";
+      change.onclick = async () => {
+        if (change.dataset.sure !== "yes") {
+          change.dataset.sure = "yes";
+          change.className = "btn accent";
+          change.textContent = "Make It a Phone Now";
+          note.textContent = (d.this_device ? "Make this device a phone? It" : "Make " + d.name + " a phone? It") + " stops being able to pair or forget devices at once. Only pairing it again can undo this.";
+          return;
+        }
+        try {
+          await api("PATCH", "/api/v1/devices/" + d.id, { kind: "phone" });
+          load();
+        } catch (e) { fail(edit, e); }
+      };
+    }
+    acts.append(keep, rename, forget);
+    li.append(icon(d.kind === "phone" ? "phone" : "computer"), text, acts, edit);
     list.append(li);
   }
   show("paired");

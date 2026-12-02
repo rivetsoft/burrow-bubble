@@ -8,6 +8,10 @@
   behind is kept aside, never deleted.
 - **Change your Rivets from a computer.** Rename, archive, restore and delete Rivets, change and
   delete rooms, edit memories and react to lines; every device sees the change.
+- **Rename a device, or make a computer a phone.** Rename… in the device list changes a device's
+  name. A device paired as a computer by mistake can be made a phone there, and it loses the right
+  to pair and forget devices at once. A phone can't become a computer in place: pair it again as a
+  computer instead. Your last computer can't become a phone.
 - **The server's page has Rivet's Modern and Retro looks,** following your system's light or dark,
   with a switch at the top to pick one. Setup asks for the code first, then your name. Pairing a
   device shows a QR code the phone's camera can open, with a countdown to when the code stops
