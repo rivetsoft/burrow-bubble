@@ -1,7 +1,7 @@
 name: Rivet Cloud image
 
 # Builds Rivet Cloud's image on GitHub's runners, for amd64 and arm64, so a server never has to
-# compile it. From main, and only while the repository variable RIVET_CLOUD_PUBLISH is 1, it is
+# compile it. From main (a push or a manual run), and only while the repository variable RIVET_CLOUD_PUBLISH is 1, it is
 # pushed to ghcr.io/rivetsoft/rivet-cloud as :edge and :sha-<short commit>; never :latest. Without
 # the variable, and on pull requests, the image is built and started once to check it, then dropped.
 
@@ -30,7 +30,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/rivetsoft/rivet-cloud
-  PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.RIVET_CLOUD_PUBLISH == '1' }}
+  PUBLISH: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.RIVET_CLOUD_PUBLISH == '1' }}
 
 jobs:
   build:
@@ -101,7 +101,7 @@ jobs:
   publish:
     name: Publish :edge
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.RIVET_CLOUD_PUBLISH == '1'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.RIVET_CLOUD_PUBLISH == '1'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
