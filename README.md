@@ -7,8 +7,9 @@ held back from release, and built from source.
 
 It sets up the server's owner, pairs your computers and phones with a short code, and keeps a
 token for each device that you can forget at any time. Your Rivets can live on it: the server runs
-their engines, so they keep working with your laptop shut. For now you reach them through the API,
-with curl or `riveting say --server`; the Riveting window and the phone come next.
+their engines, so they keep working with your laptop shut. Riveting moves your Rivets there from
+Preferences, Rivet Cloud, and shows them from the server; `riveting say --server` and the API reach
+them too. The phone comes next.
 
 No Rivet app needs Rivet Cloud, and none connects to one unless you add a server. Rivetsoft
 doesn't run Rivet Cloud for anyone; it's yours to run, free, with nothing held back.

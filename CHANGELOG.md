@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Move your Rivets to the server and back.** Riveting's Move My Rivets sends a computer's Rivets,
+  chats, rooms, tasks and memories to the server, and Bring Them Back returns them. A move never
+  leaves two copies running: the server refuses one when it already has Rivets, and the copy left
+  behind is kept aside, never deleted.
+- **Change your Rivets from a computer.** Rename, archive, restore and delete Rivets, change and
+  delete rooms, edit memories and react to lines; every device sees the change.
 - **Rename a device, or make a computer a phone.** Rename… in the device list changes a device's
   name. A device paired as a computer by mistake can be made a phone there, and it loses the right
   to pair and forget devices at once. A phone can't become a computer in place: pair it again as a
