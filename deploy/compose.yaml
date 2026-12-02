@@ -13,12 +13,15 @@ services:
       - SERVICE_URL_RIVET_CLOUD_8080
     volumes:
       - rivet-cloud-data:/data
-    # A ceiling, so the server can never take a host's memory or processors from what else runs there.
+    # A ceiling, so the server can never take a host's memory or processors from what else runs
+    # there. The Rivets' engines run inside it, each claude, codex or grok taking a few hundred
+    # MB while it's open, so 2G fits a few Rivets at once. Set RIVET_CLOUD_MEMORY and
+    # RIVET_CLOUD_CPUS (in Coolify, under Environment Variables) to change it.
     deploy:
       resources:
         limits:
-          memory: 512M
-          cpus: "1"
+          memory: ${RIVET_CLOUD_MEMORY:-2G}
+          cpus: "${RIVET_CLOUD_CPUS:-2}"
     healthcheck:
       test: ["CMD", "rivet-cloud", "health"]
       interval: 30s

@@ -1,0 +1,742 @@
+//! Riveting on the server: each person's Rivets, run by `rivet-team` the way the window runs
+//! them, behind `/api/v1/riveting` and the event stream at `/api/v1/events`.
+//!
+//! Each instance has one thread that owns its Rivets, conversations and team. A request reaches
+//! it as a command and waits for the answer; the engines' threads wake it when they say
+//! something. Every change goes out as an event with an id, and the last [`KEPT`] are kept, so a
+//! client that reconnects with `Last-Event-ID` gets what it missed.
+//!
+//! The files are the desktop's (`rivets.conf`, `chats/`, `rooms/`, `memory/`, each Rivet's engine
+//! folders) in `instances/<id>/riveting/`, and the person's engine sign-ins are in
+//! `instances/<id>/signins/`, made by [`crate::engines`].
+
+use crate::auth::{Error, Scope, Session};
+use crate::engines::{self, Engines};
+use crate::http::{App, lock_cloud, now, session};
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::extract::{Json, Path as UrlPath, RawQuery, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use rivet_engine::{Engine, Token};
+use rivet_team::desk::{Conv, Desk, Line, LineState, NewRivet, Rivet, RoomEdit};
+use rivet_team::memory::Memories;
+use rivet_team::providers::Providers;
+use rivet_team::store;
+use rivet_team::talk::Job;
+use rivet_team::team::{self, Notice, Team};
+use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, mpsc};
+use tokio::sync::{broadcast, oneshot};
+
+/// Events kept for a client that reconnects.
+const KEPT: usize = 1000;
+
+/// How often the stream sends a comment, so proxies keep it open, and checks the device is still paired.
+const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(25);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// An event as it goes out: its id and its JSON.
+type Sent = (u64, Arc<str>);
+
+/// One instance's events: the last [`KEPT`], and everyone following them.
+pub struct Events {
+    log: Mutex<(u64, VecDeque<Sent>)>,
+    tx: broadcast::Sender<Sent>,
+}
+
+impl Events {
+    fn new() -> Events {
+        Events { log: Mutex::new((0, VecDeque::new())), tx: broadcast::channel(512).0 }
+    }
+
+    pub fn send(&self, event: Value) {
+        let mut log = lock(&self.log);
+        log.0 += 1;
+        let item = (log.0, Arc::<str>::from(event.to_string()));
+        log.1.push_back(item.clone());
+        if log.1.len() > KEPT {
+            log.1.pop_front();
+        }
+        let _ = self.tx.send(item);
+    }
+
+    /// The id of the newest event, for a client to follow from after it reads.
+    fn last(&self) -> u64 {
+        lock(&self.log).0
+    }
+
+    /// What came after `last`, and what comes next, taken together so nothing falls between. A
+    /// client further behind than what's kept, or from before the server restarted, is told to
+    /// read everything again.
+    fn follow(&self, last: Option<u64>) -> (VecDeque<Sent>, broadcast::Receiver<Sent>) {
+        let log = lock(&self.log);
+        let rx = self.tx.subscribe();
+        let Some(last) = last else { return (VecDeque::new(), rx) };
+        if last > log.0 || log.1.front().is_some_and(|(id, _)| *id > last + 1) {
+            return (VecDeque::from([(log.0, Arc::from(json!({ "type": "reload" }).to_string()))]), rx);
+        }
+        (log.1.iter().filter(|(id, _)| *id > last).cloned().collect(), rx)
+    }
+}
+
+type Call = Box<dyn for<'a> FnOnce(&mut Place, team::Pick<'a>) -> Result<Value, Error> + Send>;
+
+enum Cmd {
+    Call(Call, oneshot::Sender<Result<Value, Error>>),
+    Wake,
+}
+
+/// One person's Riveting, running.
+pub struct Instance {
+    tx: mpsc::Sender<Cmd>,
+    pub events: Arc<Events>,
+    pub signins: PathBuf,
+}
+
+/// Every instance's Riveting, opened when its person first asks, and the engines they share.
+pub struct Rivetings {
+    data: PathBuf,
+    open: Mutex<HashMap<String, Arc<Instance>>>,
+    pub engines: Arc<Engines>,
+    /// Set when the server stops, so event streams end instead of holding it open.
+    stopping: tokio::sync::watch::Sender<bool>,
+}
+
+impl Rivetings {
+    pub fn new(data: PathBuf) -> Rivetings {
+        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false) }
+    }
+
+    /// Ends every event stream, for the server to stop.
+    pub fn stop(&self) {
+        self.stopping.send_replace(true);
+    }
+
+    pub fn instance(&self, s: &Session) -> Result<Arc<Instance>, Error> {
+        let id = s.instance.clone().ok_or_else(|| Error::Forbidden("This person has no Rivets on this server.".into()))?;
+        let mut open = lock(&self.open);
+        if let Some(i) = open.get(&id) {
+            return Ok(i.clone());
+        }
+        let i = Arc::new(Instance::open(&crate::store::instance_dir(&self.data, &id), &s.person_name, self.engines.clone())?);
+        open.insert(id, i.clone());
+        Ok(i)
+    }
+}
+
+/// How a Rivet's turn runs on the server: as on the desktop, with the engine the server
+/// installed and the person's sign-in from `signins`. Rivets have no computer here yet.
+struct Jobs {
+    providers: Providers,
+    data: PathBuf,
+    signins: PathBuf,
+    engines: Arc<Engines>,
+}
+
+impl Jobs {
+    fn job(&self, r: &Rivet) -> Result<Job, String> {
+        let mut job = team::job_for(r, &self.providers, true, None, &self.data)?;
+        job.tools = None;
+        let engine = job.engine.take().or_else(|| self.engines.first_installed().map(Engine::new));
+        job.engine = engine.map(|e| {
+            let p = e.protocol();
+            let e = match self.engines.program(p) {
+                Some(program) => e.program(program),
+                None => e,
+            };
+            e.sign_in_from(engines::sign_in_folder(&self.signins, p))
+        });
+        Ok(job)
+    }
+}
+
+/// What the instance's thread owns.
+pub struct Place {
+    desk: Desk,
+    team: Team,
+    data: PathBuf,
+    events: Arc<Events>,
+    /// Each conversation's lines as the clients last heard them, by key.
+    shown: HashMap<String, Vec<Line>>,
+    /// The chats and rooms with a turn running, by key.
+    busy: BTreeSet<String>,
+}
+
+impl Instance {
+    fn open(dir: &Path, person: &str, engines: Arc<Engines>) -> Result<Instance, Error> {
+        let data = dir.join("riveting");
+        let signins = dir.join("signins");
+        for d in [&data, &signins] {
+            crate::store::make_private_dir(d).map_err(Error::Internal)?;
+        }
+        let mut desk = Desk::empty();
+        store::read_data(&mut desk, store::Old::default(), &data);
+        desk.person = person.to_string();
+        desk.files = data.join("files");
+        let events = Arc::new(Events::new());
+        engines.listen(&events);
+        let (tx, rx) = mpsc::channel();
+        let waker = tx.clone();
+        let wake: rivet_team::Wake = Arc::new(move || {
+            let _ = waker.send(Cmd::Wake);
+        });
+        let team = Team::new(Memories::at(data.join("memory")), Some(wake));
+        let jobs = Jobs { providers: Providers::default(), data: data.clone(), signins: signins.clone(), engines };
+        let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new() };
+        place.shown = place.convs().into_iter().map(|c| (c.key(), place.desk.lines(&c).to_vec())).collect();
+        std::thread::Builder::new().name("riveting".into()).spawn(move || place.run(rx, jobs)).map_err(|e| Error::Internal(format!("starting Riveting: {e}")))?;
+        Ok(Instance { tx, events, signins })
+    }
+
+    /// Runs `f` on the instance's thread and waits for its answer.
+    async fn call(&self, f: impl for<'a> FnOnce(&mut Place, team::Pick<'a>) -> Result<Value, Error> + Send + 'static) -> Result<Value, Error> {
+        let (back, answer) = oneshot::channel();
+        self.tx.send(Cmd::Call(Box::new(f), back)).map_err(|_| Error::Internal("Riveting's thread stopped".into()))?;
+        answer.await.map_err(|_| Error::Internal("Riveting's thread stopped".into()))?
+    }
+}
+
+fn line_json(l: &Line) -> Value {
+    let state = match l.state {
+        LineState::Said => "said",
+        LineState::Working => "working",
+        LineState::Failed => "failed",
+        LineState::Note => "note",
+    };
+    json!({
+        "speaker": l.speaker,
+        "text": l.text,
+        "reasoning": l.reasoning,
+        "state": state,
+        "at": l.at,
+        "secs": l.secs,
+        "reply": l.reply,
+        "reactions": l.reactions,
+        "files": l.files,
+        "aside": l.aside.as_ref().map(|a| json!({ "conv": Conv::Side(a.side.clone()).key(), "from": a.from })),
+    })
+}
+
+impl Place {
+    fn run(mut self, rx: mpsc::Receiver<Cmd>, jobs: Jobs) {
+        let pick = |r: &Rivet| jobs.job(r);
+        while let Ok(cmd) = rx.recv() {
+            match cmd {
+                Cmd::Call(call, back) => {
+                    let answer = call(&mut self, &pick);
+                    self.publish();
+                    let _ = back.send(answer);
+                }
+                Cmd::Wake => {
+                    let notices = self.team.poll(&mut self.desk, &pick);
+                    self.notices(notices);
+                    self.publish();
+                }
+            }
+        }
+    }
+
+    fn convs(&self) -> Vec<Conv> {
+        let mut convs: Vec<Conv> = self.desk.rivets.iter().map(|r| Conv::Chat(r.id.clone())).collect();
+        convs.extend(self.desk.rooms.iter().map(|r| Conv::Room(r.id.clone())));
+        convs.extend(self.desk.sides.iter().map(|s| Conv::Side(s.id.clone())));
+        convs
+    }
+
+    /// Sends every line that changed since the clients last heard, and which chats and rooms
+    /// started or stopped working, then saves when a line was finished.
+    fn publish(&mut self) {
+        let mut finished = false;
+        for conv in self.convs() {
+            let key = conv.key();
+            let lines = self.desk.lines(&conv);
+            let old = self.shown.get(&key);
+            if old.map(Vec::as_slice) != Some(lines) {
+                for (i, l) in lines.iter().enumerate() {
+                    if old.and_then(|o| o.get(i)) != Some(l) {
+                        self.events.send(json!({ "type": "line", "conv": key, "index": i, "line": line_json(l) }));
+                        finished |= l.state != LineState::Working;
+                    }
+                }
+                if old.is_some_and(|o| o.len() > lines.len()) {
+                    self.events.send(json!({ "type": "count", "conv": key, "count": lines.len() }));
+                    finished = true;
+                }
+                self.shown.insert(key.clone(), lines.to_vec());
+            }
+            if matches!(conv, Conv::Side(_)) {
+                continue;
+            }
+            let busy = self.team.busy_in(&conv);
+            if busy != self.busy.contains(&key) {
+                self.events.send(json!({ "type": if busy { "busy" } else { "idle" }, "conv": key }));
+                if busy {
+                    self.busy.insert(key);
+                } else {
+                    self.busy.remove(&key);
+                }
+            }
+        }
+        if finished {
+            self.save();
+        }
+    }
+
+    fn save(&self) {
+        if let Err(e) = store::write_data(&self.desk, &self.data) {
+            eprintln!("Rivet Cloud: saving Riveting's files failed: {e}");
+        }
+    }
+
+    fn notices(&mut self, notices: Vec<Notice>) {
+        for n in notices {
+            let event = match n {
+                Notice::Ended(conv, i) => {
+                    let Some(line) = self.desk.lines(&conv).get(i) else { continue };
+                    let mut to = None;
+                    if let Conv::Side(id) = &conv
+                        && let Some(s) = self.desk.side(id)
+                    {
+                        let other = if self.desk.rivet(&s.from).is_some_and(|r| r.name == line.speaker) { &s.to } else { &s.from };
+                        to = self.desk.rivet(other).map(|r| r.name.clone());
+                    }
+                    json!({ "type": "ended", "conv": conv.key(), "index": i, "line": line_json(line), "to": to })
+                }
+                Notice::Token(rivet, ask) => json!({ "type": "ask", "rivet": rivet, "id": ask.id, "engine": ask.engine, "sentence": ask.sentence }),
+                Notice::Missing(rivet, _) => json!({ "type": "missing", "rivet": rivet, "sentence": "No engine is installed on this server yet. Install Claude, Codex or Grok under Engines." }),
+                Notice::Refused(name, detail) => json!({ "type": "refused", "name": name, "detail": detail }),
+            };
+            self.events.send(event);
+        }
+    }
+
+    fn overview(&self) -> Value {
+        let rivets: Vec<Value> = self.desk.rivets.iter().map(|r| json!({ "id": r.id, "name": r.name, "title": r.title, "soul": r.soul, "model": r.model, "archived": r.archived, "conv": Conv::Chat(r.id.clone()).key(), "lines": self.desk.lines(&Conv::Chat(r.id.clone())).len() })).collect();
+        let rooms: Vec<Value> = self.desk.rooms.iter().map(|r| json!({ "id": r.id, "name": r.name, "members": r.members, "lead": r.lead, "conv": Conv::Room(r.id.clone()).key(), "lines": r.lines.len() })).collect();
+        json!({ "person": self.desk.person, "rivets": rivets, "rooms": rooms, "busy": self.busy })
+    }
+
+    fn board(&self) -> Value {
+        let tasks: Vec<Value> = self.desk.tasks.iter().map(|t| json!({ "title": t.title, "rivet": t.rivet, "state": t.state.name(), "column": t.state.label(), "conv": t.conv })).collect();
+        json!({ "tasks": tasks })
+    }
+
+    /// A conversation the person can read: a Rivet's chat, a room, or two Rivets' side conversation.
+    fn known(&self, conv: &Conv) -> Result<(), Error> {
+        let known = match conv {
+            Conv::Chat(id) => self.desk.rivet(id).is_some(),
+            Conv::Room(id) => self.desk.room(id).is_some(),
+            Conv::Side(id) => self.desk.side(id).is_some(),
+        };
+        if known { Ok(()) } else { Err(Error::NotFound) }
+    }
+
+    fn send(&mut self, conv: &Conv, text: &str, pick: team::Pick) -> Result<Value, Error> {
+        self.known(conv)?;
+        match conv {
+            Conv::Side(_) => return Err(Error::BadRequest("A side conversation is between two Rivets. Write in a Rivet's chat or a room.".into())),
+            Conv::Chat(id) if self.desk.rivet(id).is_some_and(|r| r.archived) => return Err(Error::Conflict("That Rivet is archived. Restore it to write to it.".into())),
+            _ => {}
+        }
+        let index = self.desk.lines(conv).len();
+        self.team.send(&mut self.desk, conv, text, pick).map_err(Error::Conflict)?;
+        self.save();
+        Ok(json!({ "conv": conv.key(), "index": index }))
+    }
+}
+
+/// One value from a query string. Only numbers are read from it, so nothing needs decoding.
+fn query(q: &Option<String>, key: &str) -> Option<u64> {
+    q.as_deref()?.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('=')?.parse().ok())
+}
+
+fn text(body: &Value, key: &str) -> String {
+    body.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+fn full(s: &Session, what: &str) -> Result<(), Error> {
+    if s.scope == Scope::Full { Ok(()) } else { Err(Error::Forbidden(format!("Only a paired computer can {what}."))) }
+}
+
+fn conv_of(key: &str) -> Result<Conv, Error> {
+    Conv::parse(key).ok_or(Error::NotFound)
+}
+
+fn engine_of(name: &str) -> Result<rivet_engine::Protocol, Error> {
+    engines::parse(name).ok_or(Error::NotFound)
+}
+
+async fn instance(app: &App, headers: &HeaderMap) -> Result<(Session, Arc<Instance>), Error> {
+    let s = session(&app.cloud, headers)?;
+    let i = app.rivetings.instance(&s)?;
+    Ok((s, i))
+}
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/api/v1/riveting", get(overview))
+        .route("/api/v1/riveting/rivets", post(add_rivet))
+        .route("/api/v1/riveting/rooms", post(add_room))
+        .route("/api/v1/riveting/board", get(board))
+        .route("/api/v1/riveting/chats/{conv}/lines", get(lines))
+        .route("/api/v1/riveting/chats/{conv}/messages", post(send))
+        .route("/api/v1/riveting/chats/{conv}/stop", post(stop))
+        .route("/api/v1/riveting/rivets/{id}/token", post(token))
+        .route("/api/v1/riveting/engines", get(engine_list))
+        .route("/api/v1/riveting/engines/{engine}/install", post(install))
+        .route("/api/v1/riveting/engines/{engine}/sign-in", post(sign_in).delete(sign_out))
+        .route("/api/v1/riveting/engines/{engine}/sign-in/code", post(sign_in_code))
+        .route("/api/v1/events", get(events))
+}
+
+async fn overview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let mut v = i.call(|p, _| Ok(p.overview())).await?;
+    // Read before or with the overview, so following from it misses nothing that changed after.
+    v["event"] = json!(i.events.last());
+    v["engines"] = app.rivetings.engines.status(&i.signins);
+    Ok(Json(v))
+}
+
+async fn add_rivet(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "add a Rivet")?;
+    let new = NewRivet { name: text(&body, "name"), title: text(&body, "title"), soul: text(&body, "soul"), model: text(&body, "model") };
+    let v = i
+        .call(move |p, _| {
+            let id = p.desk.add(new).map_err(Error::BadRequest)?;
+            p.save();
+            let v = p.overview();
+            p.events.send(json!({ "type": "rivets", "rivets": v["rivets"] }));
+            Ok(json!({ "id": id, "conv": Conv::Chat(id.clone()).key() }))
+        })
+        .await?;
+    Ok((StatusCode::CREATED, Json(v)).into_response())
+}
+
+async fn add_room(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "make a room")?;
+    let names: Vec<String> = body.get("members").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let (name, lead) = (text(&body, "name"), text(&body, "lead"));
+    let v = i
+        .call(move |p, _| {
+            let id_of = |n: &str| p.desk.rivet(n).or_else(|| p.desk.by_name(n)).map(|r| r.id.clone()).ok_or_else(|| Error::BadRequest(format!("No Rivet is named {n}.")));
+            let members = names.iter().map(|n| id_of(n)).collect::<Result<Vec<_>, _>>()?;
+            let lead = if lead.is_empty() { None } else { Some(id_of(&lead)?) };
+            let id = p.desk.add_room(RoomEdit { name, members, lead }).map_err(Error::BadRequest)?;
+            p.save();
+            let v = p.overview();
+            p.events.send(json!({ "type": "rooms", "rooms": v["rooms"] }));
+            Ok(json!({ "id": id, "conv": Conv::Room(id.clone()).key() }))
+        })
+        .await?;
+    Ok((StatusCode::CREATED, Json(v)).into_response())
+}
+
+async fn board(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    Ok(Json(i.call(|p, _| Ok(p.board())).await?))
+}
+
+async fn lines(State(app): State<App>, headers: HeaderMap, UrlPath(conv): UrlPath<String>, RawQuery(q): RawQuery) -> Result<Json<Value>, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let conv = conv_of(&conv)?;
+    let from = query(&q, "from").unwrap_or(0) as usize;
+    let limit = query(&q, "limit").unwrap_or(200).min(1000) as usize;
+    Ok(Json(
+        i.call(move |p, _| {
+            p.known(&conv)?;
+            let all = p.desk.lines(&conv);
+            let lines: Vec<Value> = all.iter().enumerate().skip(from).take(limit).map(|(n, l)| json!({ "index": n, "line": line_json(l) })).collect();
+            Ok(json!({ "conv": conv.key(), "title": p.desk.title(&conv), "count": all.len(), "lines": lines }))
+        })
+        .await?,
+    ))
+}
+
+async fn send(State(app): State<App>, headers: HeaderMap, UrlPath(conv): UrlPath<String>, Json(body): Json<Value>) -> Result<Response, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let conv = conv_of(&conv)?;
+    let message = text(&body, "text");
+    if message.trim().is_empty() {
+        return Err(Error::BadRequest("Write a message first.".into()));
+    }
+    let v = i.call(move |p, pick| p.send(&conv, &message, pick)).await?;
+    Ok((StatusCode::ACCEPTED, Json(v)).into_response())
+}
+
+async fn stop(State(app): State<App>, headers: HeaderMap, UrlPath(conv): UrlPath<String>) -> Result<StatusCode, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let conv = conv_of(&conv)?;
+    i.call(move |p, _| {
+        p.known(&conv)?;
+        p.team.stop(&mut p.desk, Some(&conv));
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The secure token form's answer. The value goes to the engine and is dropped; an empty one
+/// means the person closed the form.
+async fn token(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "give a Rivet a token")?;
+    let value = text(&body, "token");
+    i.call(move |p, pick| {
+        if p.desk.rivet(&id).is_none() {
+            return Err(Error::NotFound);
+        }
+        if value.trim().is_empty() {
+            p.team.forget(&mut p.desk, &id, pick)
+        } else {
+            p.team.give(&id, Token::new(value))
+        }
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn engine_list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    Ok(Json(json!({ "engines": app.rivetings.engines.status(&i.signins) })))
+}
+
+async fn install(State(app): State<App>, headers: HeaderMap, UrlPath(engine): UrlPath<String>) -> Result<StatusCode, Error> {
+    let (s, _) = instance(&app, &headers).await?;
+    full(&s, "install engines")?;
+    if s.role != "owner" {
+        return Err(Error::Forbidden("Only the server's owner can install engines.".into()));
+    }
+    app.rivetings.engines.install(engine_of(&engine)?)?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn sign_in(State(app): State<App>, headers: HeaderMap, UrlPath(engine): UrlPath<String>) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "sign in to an engine")?;
+    app.rivetings.engines.sign_in(&i.signins, engine_of(&engine)?, i.events.clone())?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn sign_in_code(State(app): State<App>, headers: HeaderMap, UrlPath(engine): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "sign in to an engine")?;
+    app.rivetings.engines.code(&i.signins, engine_of(&engine)?, &text(&body, "code"))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn sign_out(State(app): State<App>, headers: HeaderMap, UrlPath(engine): UrlPath<String>) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "sign out of an engine")?;
+    let p = engine_of(&engine)?;
+    app.rivetings.engines.sign_out(&i.signins, p)?;
+    i.events.send(json!({ "type": "engine", "engine": rivet_team::providers::id(p), "signed_in": false }));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The event stream: Server-Sent Events, each with an id. `Last-Event-ID` (or `?last=`) picks up
+/// where a client left off. The stream ends when the device is forgotten.
+async fn events(State(app): State<App>, headers: HeaderMap, RawQuery(q): RawQuery) -> Result<Response, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let token = crate::http::token_of(&headers).ok_or(Error::Unauthorized)?;
+    let last = headers.get("last-event-id").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).or(query(&q, "last"));
+    let (missed, rx) = i.events.follow(last);
+    let mut beat = tokio::time::interval(HEARTBEAT);
+    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let frame = |id: u64, data: &str| Bytes::from(format!("id: {id}\ndata: {data}\n\n"));
+    let state = (missed, rx, beat, app.cloud.clone(), token, app.rivetings.stopping.subscribe());
+    let stream = futures_util::stream::unfold(state, move |(mut missed, mut rx, mut beat, cloud, token, mut stopping)| async move {
+        if *stopping.borrow_and_update() {
+            return None;
+        }
+        if let Some((id, data)) = missed.pop_front() {
+            return Some((Ok::<_, std::convert::Infallible>(frame(id, &data)), (missed, rx, beat, cloud, token, stopping)));
+        }
+        let chunk = tokio::select! {
+            _ = stopping.changed() => return None,
+            got = rx.recv() => match got {
+                Ok((id, data)) => frame(id, &data),
+                Err(broadcast::error::RecvError::Lagged(_)) => Bytes::from(format!("data: {}\n\n", json!({ "type": "reload" }))),
+                Err(broadcast::error::RecvError::Closed) => return None,
+            },
+            _ = beat.tick() => {
+                if lock_cloud(&cloud).session(&token, now()).is_err() {
+                    return None;
+                }
+                Bytes::from_static(b": still here\n\n")
+            }
+        };
+        Some((Ok(chunk), (missed, rx, beat, cloud, token, stopping)))
+    });
+    let mut res = Response::new(Body::from_stream(stream));
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("text/event-stream"));
+    h.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-cache"));
+    h.insert("x-accel-buffering", header::HeaderValue::from_static("no"));
+    Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::http::tests::{bearer, call, start_in};
+    use serde_json::{Value, json};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpStream;
+    use std::path::Path;
+    use std::time::Duration;
+
+    /// Writes a program from another process, so no test thread's child inherits it open for
+    /// writing ("text file busy").
+    fn program(path: &Path, script: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut sh = std::process::Command::new("sh").args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"]).arg(path).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        sh.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+        assert!(sh.wait().unwrap().success());
+    }
+
+    /// The engine crate's stand-in for claude, installed as the server installs engines.
+    fn fake_claude(data: &Path, reply: &str) {
+        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
+        program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='{reply}'\nexec python3 '{}' claude ok \"$@\"\n", py.display()));
+    }
+
+    fn owner(addr: &str, code: &str) -> String {
+        let (status, _, owner) = call(addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Laptop" })));
+        assert_eq!(status, 201);
+        bearer(&owner["token"])
+    }
+
+    /// The event stream, read a line at a time.
+    fn follow(addr: &str, auth: &str, last: Option<u64>) -> BufReader<TcpStream> {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let last = last.map(|l| format!("Last-Event-ID: {l}\r\n")).unwrap_or_default();
+        write!(s, "GET /api/v1/events HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {auth}\r\n{last}\r\n").unwrap();
+        let mut r = BufReader::new(s);
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        assert!(line.starts_with("HTTP/1.1 200"), "{line}");
+        while line != "\r\n" {
+            line.clear();
+            r.read_line(&mut line).unwrap();
+        }
+        r
+    }
+
+    /// Events until one matches, with their ids.
+    fn until(r: &mut BufReader<TcpStream>, done: impl Fn(&Value) -> bool) -> Vec<(u64, Value)> {
+        let (mut seen, mut id) = (Vec::new(), 0);
+        loop {
+            let mut line = String::new();
+            assert!(r.read_line(&mut line).unwrap() > 0, "the stream ended");
+            if let Some(n) = line.strip_prefix("id: ") {
+                id = n.trim().parse().unwrap();
+            }
+            if let Some(data) = line.strip_prefix("data: ") {
+                let event: Value = serde_json::from_str(data.trim()).unwrap();
+                let end = done(&event);
+                seen.push((id, event));
+                if end {
+                    return seen;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_rivet_answers_on_the_server_and_keeps_its_chat() {
+        let (addr, code, data) = start_in("riveting-chat");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        fake_claude(&data, "Hello from the server");
+        let (_, _, engines) = call(&addr, "GET", "/api/v1/riveting/engines", &a, None);
+        assert_eq!(engines["engines"][0]["id"], "claude");
+        assert_eq!(engines["engines"][0]["installed"], true);
+        assert_eq!(engines["engines"][0]["signed_in"], false);
+
+        let (status, _, nova) = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Travel", "model": "claude" })));
+        assert_eq!(status, 201);
+        let conv = nova["conv"].as_str().unwrap().to_string();
+        let mut events = follow(&addr, &auth, None);
+        let (status, _, sent) = call(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/messages"), &a, Some(json!({ "text": "Where to?" })));
+        assert_eq!((status, &sent["index"]), (202, &json!(0)));
+        let seen = until(&mut events, |e| e["type"] == "idle" && e["conv"] == conv.as_str());
+        let ended: Vec<&Value> = seen.iter().map(|(_, e)| e).filter(|e| e["type"] == "ended").collect();
+        assert_eq!(ended.last().unwrap()["line"]["speaker"], "Nova");
+        assert_eq!(ended.last().unwrap()["line"]["text"], "Hello from the server");
+        assert!(seen.iter().any(|(_, e)| e["type"] == "busy"));
+
+        let (_, _, lines) = call(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/lines?from=1"), &a, None);
+        assert_eq!(lines["count"], 2);
+        assert_eq!(lines["lines"][0]["index"], 1);
+        assert_eq!(lines["lines"][0]["line"]["text"], "Hello from the server");
+        let instances = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().path();
+        let chat = std::fs::read_to_string(instances.join("riveting/chats").join(conv.strip_prefix("chat:").unwrap())).unwrap();
+        assert!(chat.contains("Hello from the server"), "{chat}");
+        assert!(instances.join("riveting/engines").join(conv.strip_prefix("chat:").unwrap()).join("claude").is_dir(), "the Rivet's engine folder is its own, in the volume");
+
+        // A client that reconnects gets what came after the last event it saw.
+        let first = seen[0].0;
+        let mut again = follow(&addr, &auth, Some(first));
+        let replay = until(&mut again, |e| e["type"] == "idle");
+        assert_eq!(replay[0].0, first + 1);
+        assert_eq!(replay.len(), seen.len() - 1);
+        let mut gone = follow(&addr, &auth, Some(u64::MAX - 1));
+        assert_eq!(until(&mut gone, |_| true)[0].1["type"], "reload");
+
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
+        assert_eq!(overview["rivets"][0]["name"], "Nova");
+        assert_eq!(overview["person"], "Aaron");
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/chats/chat:nobody/messages", &a, Some(json!({ "text": "hi" }))).0, 404);
+        assert_eq!(call(&addr, "GET", "/api/v1/riveting", &[], None).0, 401);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_sign_in_is_relayed_and_a_phone_cant_start_one() {
+        let (addr, code, data) = start_in("riveting-sign-in");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        program(
+            &data.join("tools/bin/codex"),
+            "#!/bin/sh\necho 'Follow these steps to sign in'\necho '   https://auth.example.test/codex/device'\necho '2. Enter this one-time code'\necho '   ABCD-EF12'\nprintf 'Paste code here if prompted > '\nread code\nif [ \"$code\" = good-code ]; then echo '{}' > \"$CODEX_HOME/auth.json\"; exit 0; fi\necho \"That code wasn't accepted.\"\nexit 1\n",
+        );
+        let (_, _, p) = call(&addr, "POST", "/api/v1/pairings", &a, Some(json!({ "kind": "phone" })));
+        let (_, _, phone) = call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Phone" })));
+        let phone = bearer(&phone["token"]);
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/engines/codex/sign-in", &[("Authorization", phone.as_str())], None).0, 403);
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/engines/claude/install", &[("Authorization", phone.as_str())], None).0, 403);
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/engines/nothing/sign-in", &a, None).0, 404);
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/engines/grok/sign-in", &a, None).0, 409, "not installed");
+
+        let mut events = follow(&addr, &auth, None);
+        for (pasted, done) in [("wrong", "failed"), ("good-code", "done")] {
+            assert_eq!(call(&addr, "POST", "/api/v1/riveting/engines/codex/sign-in", &a, None).0, 202);
+            let asked = until(&mut events, |e| e["type"] == "sign-in" && e["needs_code"] == true && !e["code"].is_null());
+            let asked = &asked.last().unwrap().1;
+            assert_eq!((&asked["url"], &asked["code"]), (&json!("https://auth.example.test/codex/device"), &json!("ABCD-EF12")));
+            assert_eq!(call(&addr, "POST", "/api/v1/riveting/engines/codex/sign-in/code", &a, Some(json!({ "code": pasted }))).0, 204);
+            let end = until(&mut events, |e| e["type"] == "sign-in" && (e["state"] == "done" || e["state"] == "failed"));
+            assert_eq!(end.last().unwrap().1["state"], done);
+        }
+        let (_, _, engines) = call(&addr, "GET", "/api/v1/riveting/engines", &a, None);
+        assert_eq!(engines["engines"][1]["signed_in"], true);
+        let signins = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().path().join("signins/codex");
+        assert!(signins.join("auth.json").is_file(), "the sign-in is the person's, in the volume");
+        assert_eq!(call(&addr, "DELETE", "/api/v1/riveting/engines/codex/sign-in", &a, None).0, 204);
+        let (_, _, engines) = call(&addr, "GET", "/api/v1/riveting/engines", &a, None);
+        assert_eq!(engines["engines"][1]["signed_in"], false);
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/engines/codex/sign-in/code", &a, Some(json!({ "code": "late" }))).0, 409);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+}
