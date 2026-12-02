@@ -2,17 +2,18 @@
 
 ## Unreleased
 
-- **Riveting in the browser.** In a wide window, Rivets is laid out like Riveting: the views,
-  your Rivets and rooms, and your archived Rivets on the left, the chat in the middle, and the open
+- **Riveting in the browser.** In a wide window, Rivets is laid out like Riveting: a row of icons
+  for the views, your Rivets and rooms, and your archived Rivets on the left, the chat in the middle, and the open
   Rivet's details on the right, saved as you change them. Chats show reasoning, messages between
   Rivets, attachments and reactions; rooms offer @names; search finds messages in a chat. Add
   Rivets, make and change rooms, archive and restore Rivets, and read and change a Rivet's or a
   room's memory, from a browser paired as a computer.
 - **A web app in your browser.** Your server's address opens Rivet Cloud as an app: in a wide
-  window, a ribbon down the left edge holds Rivets, Board, Notes, Calendar and Bookmarks, and each
-  uses the width. Rivets shows your chats beside the open one, Notes shows the vaults, the notes
-  and the open note side by side, and the board's columns sit side by side. A narrow window and the
-  phone keep the tabs.
+  window, a ribbon down the left edge holds Rivets, Notes, Calendar and Bookmarks, and each
+  uses the width. Rivets shows your chats beside the open one, and Notes shows the vaults, the
+  notes and the open note side by side. A narrow window and the phone keep the tabs. The board
+  is part of Rivets: one of its views in a wide window, and the Board button in the Rivets
+  screen's header on a phone.
 - **Preferences behind a cog.** Everything the server's page had is in Preferences now, a page
   each: Apps, Devices, People, Shares, Providers, Calendars and contacts, Start page, AI agents,
   Activity, Look and About. On the phone, the Server tab is the Preferences tab, with the same pages.
