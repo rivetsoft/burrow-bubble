@@ -93,7 +93,7 @@ function drawPair(note) {
   const phone = /iPhone|iPad|Android/.test(navigator.userAgent);
   site(
     '<form id="pair" class="card pad stack" autocomplete="off">' +
-      "<div><h2>Pair this device</h2><p class=\"muted\">" + (secret ? "This link pairs this device. Give it a name." : "On a paired computer, open Preferences, then Devices, and choose Pair a Device. Enter the code it shows.") + "</p></div>" +
+      "<div><h2>Pair this device</h2><p class=\"muted\">" + (secret ? "This link pairs this device. Give it a name." : "On a paired computer, open Rivet Cloud in Preferences and choose Pair a Device. Enter the code it shows here.") + "</p></div>" +
       (secret ? "" : '<label class="field"><span>Pairing code</span><input class="input code" id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="000 000" maxlength="9" required></label>') +
       '<label class="field"><span>This device\'s name</span><input class="input" id="device" maxlength="60" required></label>' +
       '<button class="btn accent big wide" id="pair-go">' + I(phone ? "phone" : "computer") + "Pair</button>" +

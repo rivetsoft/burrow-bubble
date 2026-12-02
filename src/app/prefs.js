@@ -236,7 +236,7 @@ PAGES.devices = async (box) => {
     installRow() });
   box.append(heading("This device", 2), card);
 
-  box.append(intro("Devices", "Everything paired with this server. Forget one and it's signed out at once.", full() ? btn("", "accent", () => ((P.form = "kinds"), (P.pairing = null), stopPairing(), showPage()), { html: I("plus") + "Pair a Device" }) : null));
+  box.append(intro("Devices", "Everything paired with this server, at " + location.origin + ". Forget one and it's signed out at once.", full() ? btn("", "accent", () => ((P.form = "kinds"), (P.pairing = null), stopPairing(), showPage()), { html: I("plus") + "Pair a Device" }) : null));
   if (P.form === "kinds") {
     const kind = (k, icon, label, sub) => h("button", { type: "button", class: "kind", onclick: () => act(async () => {
       P.form = "";
