@@ -6,6 +6,9 @@
   phone as well as in a wide window. Right-click a Rivet, or long-press it on a phone, to pin it or
   move it to a section. In a wide window you can also drag Rivets between groups. Clicking the
   Rivet's name above the chat shows or hides its details.
+- **Site icons in Bookmarks.** Each bookmark shows its site's icon, or its first letter when
+  there's none. The server fetches and keeps the icons, so your browser never asks another site
+  for one.
 - **Rivet memories in Notes.** Once your Rivets run on the server, Notes has a vault called Rivet
   memories with a note for each Rivet's and each room's memory. A Rivet reads what you change on
   its next turn, and a line it adds while you edit another is merged with your change. Change it
