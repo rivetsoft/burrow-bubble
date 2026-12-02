@@ -250,6 +250,11 @@ async fn dav(State(app): State<App>, method: Method, uri: Uri, headers: HeaderMa
         Err(e) => return refused(e),
     };
     let Some(res) = resource(uri.path()) else { return refused(Error::NotFound) };
+    if matches!(method.as_str(), "PUT" | "MKCOL" | "MKCALENDAR")
+        && let Err(e) = cloud.has_room(&instance)
+    {
+        return refused(e);
+    }
     let d = Dav { db: cloud.db(), home: store::instance_dir(&cloud.data, &instance), data: cloud.data.clone(), instance, name };
     let depth = if headers.get("Depth").and_then(|v| v.to_str().ok()).is_some_and(|v| v.trim() == "0") { 0 } else { 1 };
     let text = String::from_utf8_lossy(&body);

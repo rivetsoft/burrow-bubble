@@ -129,13 +129,13 @@ pub struct Pairing {
 }
 
 #[derive(Default)]
-struct Misses {
+pub(crate) struct Misses {
     count: u32,
     locked_until: i64,
 }
 
 impl Misses {
-    fn check(&mut self, now: i64) -> Result<(), Error> {
+    pub(crate) fn check(&mut self, now: i64) -> Result<(), Error> {
         if now < self.locked_until {
             let minutes = (self.locked_until - now + 59) / 60;
             return Err(Error::TooMany(format!("Too many wrong codes. Try again in {minutes} minutes.")));
@@ -145,7 +145,7 @@ impl Misses {
         }
         Ok(())
     }
-    fn miss(&mut self, now: i64) {
+    pub(crate) fn miss(&mut self, now: i64) {
         self.count += 1;
         if self.count >= MISSES {
             self.locked_until = now + LOCKOUT;
@@ -162,6 +162,8 @@ pub struct Cloud {
     setup: Option<(String, i64)>,
     setup_misses: Misses,
     pair_misses: Misses,
+    /// Wrong invite codes, which lock invites the way wrong pairing codes lock pairing.
+    pub(crate) invite_misses: Misses,
     /// Wrong app passwords, per user name, so one client with an old password can't lock
     /// out everyone else.
     password_misses: std::collections::HashMap<String, Misses>,
@@ -170,7 +172,7 @@ pub struct Cloud {
 impl Cloud {
     pub fn open(data: PathBuf, now: i64) -> Result<Cloud, String> {
         let db = store::open(&data, now)?;
-        let mut cloud = Cloud { data, db, random: SystemRandom::new(), setup: None, setup_misses: Misses::default(), pair_misses: Misses::default(), password_misses: Default::default() };
+        let mut cloud = Cloud { data, db, random: SystemRandom::new(), setup: None, setup_misses: Misses::default(), pair_misses: Misses::default(), invite_misses: Misses::default(), password_misses: Default::default() };
         if !cloud.has_owner().map_err(|e| format!("{e:?}"))? {
             cloud.new_setup_code(now, false);
         }
@@ -297,6 +299,7 @@ impl Cloud {
             return Err(Error::Forbidden("That code doesn't match a pairing, or it has expired. Make a new one on a paired device.".into()));
         };
         let device_name = clean_name(device_name, "The device's name")?;
+        self.has_device_room(&person)?;
         let (device, token) = (self.id(), self.token());
         // The pairing is used up in the same step that makes the device.
         let tx = self.db.transaction()?;
@@ -557,7 +560,7 @@ impl Cloud {
     }
 
     /// A random number below `below`, without the bias a plain remainder has.
-    fn number(&self, below: u64) -> u64 {
+    pub(crate) fn number(&self, below: u64) -> u64 {
         let zone = u64::MAX - u64::MAX % below;
         loop {
             let n = u64::from_le_bytes(self.bytes::<8>());
@@ -568,7 +571,7 @@ impl Cloud {
     }
 }
 
-fn insert_device(db: &Connection, device: &str, token: &str, person: &str, name: &str, kind: Kind, now: i64) -> Result<(), Error> {
+pub(crate) fn insert_device(db: &Connection, device: &str, token: &str, person: &str, name: &str, kind: Kind, now: i64) -> Result<(), Error> {
     db.execute("INSERT INTO devices (id, person, name, kind, scope, token, created, last_seen) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)", params![device, person, name, kind.as_str(), kind.scope().as_str(), hash(token), now])?;
     Ok(())
 }

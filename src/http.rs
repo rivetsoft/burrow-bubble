@@ -32,6 +32,7 @@ const COOKIE: &str = "rivet_cloud";
 const PAGE: &str = include_str!("page.html");
 
 pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Router {
+    let app = App { cloud, rivetings };
     Router::new()
         .route("/", get(page))
         .route("/pair", get(page))
@@ -48,6 +49,7 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .merge(crate::riveting::routes())
         .merge(crate::app::routes())
         .merge(crate::push::routes())
+        .merge(crate::people::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
         // Calendar and contacts items are larger than the API's bodies, so /dav has its own limit.
         .merge(crate::dav::routes())
@@ -57,7 +59,8 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .merge(crate::settings::routes())
         .merge(crate::agents::routes())
         .merge(crate::mcp::routes())
-        .with_state(App { cloud, rivetings })
+        .layer(axum::middleware::from_fn_with_state(app.clone(), crate::people::storage_gate))
+        .with_state(app)
 }
 
 pub fn now() -> i64 {
@@ -103,14 +106,14 @@ pub(crate) fn session(cloud: &Shared, headers: &HeaderMap) -> Result<Session, Er
 }
 
 /// Behind HTTPS (Coolify's proxy, Caddy, tailscale serve), the cookie is marked Secure.
-fn cookie(headers: &HeaderMap, value: &str, max_age: i64) -> HeaderValue {
+pub(crate) fn cookie(headers: &HeaderMap, value: &str, max_age: i64) -> HeaderValue {
     let https = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()) == Some("https");
     let secure = if https { "; Secure" } else { "" };
     HeaderValue::from_str(&format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}")).expect("a plain cookie")
 }
 
 /// A browser gets its token as a cookie it can't read; anything else gets it in the reply, once.
-fn joined(headers: &HeaderMap, body: &Value, j: Joined) -> Response {
+pub(crate) fn joined(headers: &HeaderMap, body: &Value, j: Joined) -> Response {
     let mut reply = j.session.to_json();
     if body.get("browser").and_then(Value::as_bool) == Some(true) {
         let mut res = (StatusCode::CREATED, Json(reply)).into_response();
@@ -121,7 +124,7 @@ fn joined(headers: &HeaderMap, body: &Value, j: Joined) -> Response {
     (StatusCode::CREATED, Json(reply)).into_response()
 }
 
-async fn page() -> impl IntoResponse {
+pub(crate) async fn page() -> impl IntoResponse {
     ([(header::CACHE_CONTROL, "no-store"), (header::X_FRAME_OPTIONS, "DENY")], Html(PAGE))
 }
 
