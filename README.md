@@ -38,9 +38,9 @@ Here now:
 - **Calendars and contacts.** See [Calendars and contacts](#calendars-and-contacts).
 - **Bookmarks and a start page.** See [Bookmarks and the start page](#bookmarks-and-the-start-page).
 - **Notes vaults.** See [Notes](#notes).
+- **Settings sync.** See [Settings](#settings).
 
-Not yet, each in its own later version: Rivet computers on the server, merging a note
-changed on two devices, settings sync, teammates and sharing. Calendars and contacts don't have free/busy or invitations
+Not yet, each in its own later version: Rivet computers on the server, teammates and sharing. Calendars and contacts don't have free/busy or invitations
 between people yet.
 
 ## Calendars and contacts
@@ -111,6 +111,20 @@ device's goes beside it as `Note (conflict, Laptop, 2026-12-01).md`, which then 
 marker, and the file goes to `trash/` in the data folder for 30 days. An edit always wins over a
 delete. Everything starting with a dot (`.rivet`, `.git`, `.obsidian`) stays on the device.
 Merging two changes to different parts of one note comes in the next version.
+
+## Settings
+
+Rivet Notes, Rivet Edit and Rivet Terminal each have a Sync settings with Rivet Cloud switch in
+their Preferences (Vaults, Window and Behavior), with pairing beside it when the computer isn't
+paired yet. Each app lists the settings that make sense on another computer (its look, fonts,
+color scheme, keys and editor choices) and only those are sent. Window sizes, vaults, folders,
+recent files and the shell to run stay on each computer. Each setting is kept with the time it
+changed, and the later change wins everywhere. Turning the switch on takes the settings already
+on the server, then sends the ones the server doesn't have.
+
+The server keeps each app's synced settings as a plain `key=value` file,
+`instances/ID/settings/APP`, the same lines as the app's own settings file. Phones don't take
+part.
 
 ## On your phone
 
@@ -304,6 +318,8 @@ its own script can't read.
 | `GET /api/v1/notes/VAULT/file` | `?path=`: a file's bytes, with its version in `X-Rivet-Version`. A note comes as plain text, anything else as a download |
 | `PUT /api/v1/notes/VAULT/file` | `?path=&base=`: writes a file made (base 0) or changed on the version `base`. A note changed since is merged (`merged: true`, read it again); otherwise 409 with the server's version |
 | `DELETE /api/v1/notes/VAULT/file` | `?path=&base=`: deletes a file into the trash; 409 when it changed since |
+| `GET /api/v1/settings` | From a computer: the apps whose settings sync, with how many settings each has |
+| `POST /api/v1/settings/APP/changes` | `{"since", "changes": [{"key", "value", "clock"}]}`: takes the newer changes and answers with every setting changed since, and the value kept for each one sent |
 | `GET /start` | The start page, for a paired browser; `/start/LINK` through a start page link |
 | `GET /app/` | The Rivet app for phones, with its manifest, icons and service worker |
 | `GET /app/faces/RRGGBB.svg` | A Rivet's face in its color |

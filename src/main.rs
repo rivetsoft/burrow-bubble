@@ -15,6 +15,7 @@ mod merge;
 mod notes;
 mod push;
 mod riveting;
+mod settings;
 mod store;
 
 use std::io::{Read, Write};
