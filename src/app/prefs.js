@@ -1,0 +1,651 @@
+"use strict";
+// Preferences, behind the cog: the apps that show, devices, people, shares, providers, app
+// passwords, the start page, AI agents, activity, the look and the server. Each page draws itself
+// into #page from the same /api/v1 routes, and draws itself again after each change, from P.
+// The rest of the app redraws around it and leaves it as it is.
+
+// What the open page is in the middle of: a form open, something made and shown once, a
+// question asked before a button acts, a row being changed, and the last error.
+let P = { form: "", made: null, sure: "", edit: "", error: "", pairing: null, fresh: "", auditAll: false };
+
+function pages() {
+  const g = guest(), full = S.me.device.scope === "full";
+  return [
+    ["apps", "Apps", "grid", !g],
+    ["devices", "Devices", "computer", true],
+    ["people", "People", "people", true],
+    ["shares", "Shares", "share", true],
+    ["providers", "Providers", "spark", full && !g],
+    ["dav", "Calendars and contacts", "cal", !g],
+    ["start", "Start page", "globe", !g],
+    ["agents", "AI agents", "key", !g],
+    ["activity", "Activity", "clock", true],
+    ["look", "Look", "palette", true],
+    ["about", "About", "info", true],
+  ].filter((p) => p[3]);
+}
+
+function prefsScreen() {
+  const list = pages();
+  const nav = '<div class="boxed">' + list.map(([id, label, icon]) => '<button class="item" data-act="page" data-page="' + id + '" aria-current="' + (S.wide && S.page === id) + '"><span class="tile">' + I(icon) + '</span><span class="grow ttl">' + label + "</span>" + (S.wide ? "" : I("next", "sm muted")) + "</button>").join("") + "</div>";
+  const page = list.find((p) => p[0] === S.page);
+  const body = '<div class="scroll" id="prefs"><div id="page" class="prefs"></div><div class="gap"></div></div>';
+  if (S.wide) return '<div class="split"><aside class="pane side">' + bar("Preferences", S.me.person.name) + '<div class="scroll" id="prefs-nav"><div class="gap-s"></div>' + nav + '</div></aside><section class="pane">' + bar(page ? page[1] : "") + offlineBanner() + body + "</section></div>";
+  if (!page) return bar("Preferences", S.me.person.name + " · " + location.host) + offlineBanner() + '<div class="scroll" id="prefs-nav"><div class="gap-s"></div>' + nav + '<div class="gap"></div></div>';
+  return bar(page[1]).replace('<header class="top">', '<header class="top"><button class="btn ghost icon tall back" data-act="pages" aria-label="Preferences">' + I("back") + "</button>") + offlineBanner() + body;
+}
+
+// Leaves the open page: its pairing code stops, and what it was in the middle of is dropped.
+function leavePage() {
+  stopPairing();
+  P = { form: "", made: null, sure: "", edit: "", error: "", pairing: null, fresh: "", auditAll: false };
+}
+
+function openPage(id) {
+  if (S.page !== id || S.tab !== "prefs") leavePage();
+  S.tab = "prefs";
+  S.page = id;
+  draw();
+}
+
+// Draws the open page again, built aside and then swapped in, so it never flashes empty.
+let pageRun = 0;
+async function showPage() {
+  if (!document.getElementById("page") || !S.page) return;
+  const run = ++pageRun;
+  const box = document.createElement("div");
+  try {
+    await PAGES[S.page](box);
+  } catch (e) {
+    if (e.status === 401) return signedOut();
+    box.prepend(h("p", { class: "err pad-x", role: "alert", text: e.message }));
+  }
+  const now = document.getElementById("page");
+  if (run !== pageRun || !now) return;
+  if (P.error) box.prepend(h("p", { class: "err pad-x", role: "alert", text: P.error }));
+  now.replaceChildren(...box.childNodes);
+}
+
+// --- Small pieces ----------------------------------------------------------------------------
+
+function h(tag, props, kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k === "html") e.innerHTML = v;
+    else if (k.startsWith("on") || k === "value" || k === "checked") e[k] = v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of [].concat(kids == null ? [] : kids)) if (c != null && c !== false) e.append(c);
+  return e;
+}
+
+const tile = (name) => h("span", { class: "tile", html: I(name) });
+
+// Runs a change, then draws the page again; an error shows at its top.
+async function act(go) {
+  P.error = "";
+  try {
+    await go();
+  } catch (e) {
+    if (e.status === 401) return signedOut();
+    P.error = e.message;
+  }
+  showPage();
+}
+
+function btn(label, cls, go, props) {
+  return h("button", Object.assign({ type: "button", class: "btn " + (cls || ""), text: label, onclick: go }, props || {}));
+}
+
+// A button that asks first: the row says what will happen, with Keep It beside the button.
+function sureBtn(key, label, sureLabel, go) {
+  if (P.sure !== key) return btn(label, "", () => ((P.sure = key), (P.edit = ""), showPage()));
+  return [btn("Keep It", "ghost", () => ((P.sure = ""), showPage())), btn(sureLabel, "danger", () => act(async () => ((P.sure = ""), await go())))];
+}
+
+function row(icon, title, chip, sub, acts, more) {
+  const ttl = h("span", { class: "ttl" }, [title, chip ? " " : null, chip]);
+  return h("div", { class: "prow" }, [tile(icon), h("span", { class: "grow" }, [ttl, sub ? h("span", { class: "sub block", text: sub }) : null]), h("span", { class: "acts" }, acts), more]);
+}
+
+const chip = (text, cls) => h("span", { class: "chip " + (cls || ""), text });
+const heading = (text, n) => h("div", { class: "hd c" + (n || 0) }, h("span", { class: "t", text }));
+const list = (rows) => (rows.length ? h("div", { class: "boxed" }, rows) : null);
+
+// The top of a section: its heading, what it's for, and its buttons.
+function intro(title, text, buttons, n) {
+  return h("div", { class: "pintro" }, [title ? heading(title, n) : null, h("div", { class: "row pintro-body" }, [text ? h("p", { class: "pnote grow", text }) : h("span", { class: "grow" }), h("span", { class: "acts" }, buttons)])]);
+}
+
+function field(label, input, hint) {
+  return h("label", { class: "field" }, [h("span", { text: label }), input, hint ? h("span", { class: "hint", text: hint }) : null]);
+}
+
+const input = (props) => h("input", Object.assign({ class: "input", autocomplete: "off" }, props));
+
+// A form in a card: its fields, the error it gets, and Cancel and its button.
+function form(title, text, fields, label, go) {
+  const err = h("p", { class: "err", role: "alert" });
+  const go_ = h("button", { class: "btn accent", text: label });
+  const f = h("form", { class: "card pad stack pcard", novalidate: true }, [h("h3", { text: title }), text ? h("p", { class: "muted small", text }) : null, ...fields, err, h("div", { class: "ends" }, [btn("Cancel", "ghost", () => ((P.form = ""), showPage())), go_])]);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    go_.setAttribute("aria-busy", "true");
+    err.textContent = "";
+    try {
+      await go(f);
+      P.form = "";
+      showPage();
+    } catch (x) {
+      if (x.status === 401) return signedOut();
+      err.textContent = x.message;
+      go_.removeAttribute("aria-busy");
+    }
+  };
+  setTimeout(() => {
+    const first = f.querySelector("input:not([type=checkbox]), select");
+    if (first) first.focus();
+  });
+  return f;
+}
+
+// Something made and shown this once: a tag, a title, what to do with it, and its details.
+function made(tag, title, text, kids) {
+  return h("div", { class: "card pad stack pcard made" }, [chip(tag, "warn"), h("h3", { text: title }), h("p", { class: "muted small", text }), ...kids, h("div", { class: "ends" }, btn("Done", "", () => ((P.made = null), showPage())))]);
+}
+
+function creds(pairs) {
+  return h("dl", { class: "creds" }, pairs.flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { class: "secret", text: v })]));
+}
+
+function ago(seconds) {
+  const s = Math.max(0, serverNow() - seconds);
+  if (s < 90) return "now";
+  if (s < 5400) return Math.round(s / 60) + " minutes ago";
+  if (s < 129600) return Math.round(s / 3600) + " hours ago";
+  return Math.round(s / 86400) + " days ago";
+}
+
+function switchBtn(on, label, go, disabled) {
+  return h("button", { type: "button", class: "switch", role: "switch", "aria-checked": String(on), "aria-label": label, disabled, onclick: () => go(!on) }, h("span"));
+}
+
+const manages = () => S.me.device.scope === "full" && (S.me.person.role === "owner" || S.me.person.role === "admin");
+const full = () => S.me.device.scope === "full";
+
+// --- Pairing ---------------------------------------------------------------------------------
+
+const PAIRING = { timer: 0, watch: 0 };
+function stopPairing() {
+  clearInterval(PAIRING.timer);
+  clearInterval(PAIRING.watch);
+}
+
+// Makes a pairing code and draws it: a QR code of its link, the code, its countdown and the
+// link. While it's up the device list is checked every 3 seconds, and added() gets the device
+// that paired with it.
+async function pairingBox(kind, added) {
+  const before = new Set((await api("GET", "/api/v1/devices")).devices.map((d) => d.id));
+  const p = await api("POST", "/api/v1/pairings", { kind });
+  const link = location.origin + p.path;
+  const timer = h("p", { class: "timer", role: "status" });
+  const box = h("div", { class: "pairing" }, [h("div", { class: "qr-box", html: qrSvg(link) }), h("div", { class: "grow stack-s" }, [h("p", { class: "code", text: p.code.slice(0, 3) + " " + p.code.slice(3) }), timer, h("p", { class: "link", text: link })])]);
+  const tick = () => {
+    const left = Math.round(p.expires - serverNow());
+    if (left > 0) return (timer.textContent = "Works once, for " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"));
+    stopPairing();
+    box.classList.add("expired");
+    timer.textContent = "This code has expired. Make a new one.";
+  };
+  stopPairing();
+  PAIRING.timer = setInterval(tick, 1000);
+  tick();
+  PAIRING.watch = setInterval(async () => {
+    try {
+      const d = (await api("GET", "/api/v1/devices")).devices.find((x) => !before.has(x.id));
+      if (!d) return;
+      stopPairing();
+      added(d);
+    } catch (e) {}
+  }, 3000);
+  return box;
+}
+
+// --- The pages -------------------------------------------------------------------------------
+
+const PAGES = {};
+
+PAGES.apps = async (box) => {
+  box.append(intro("", "Choose the apps that show here. It's the same on every device you use with Rivet Cloud."));
+  box.append(list(APPS.map((a) => row(a.icon, a.label, null, a.about, switchBtn(S.web[a.id] !== "off", a.label, (on) => act(async () => {
+    await setWeb(a.id, on ? "on" : "off");
+    drawNav();
+  }))))));
+};
+
+PAGES.devices = async (box) => {
+  const me = S.me;
+  if (!S.push) await loadPush().catch(() => (S.push = { state: "unsupported" }));
+  const d = me.device;
+  const card = h("div", { class: "boxed", html:
+    '<div class="setrow"><span class="tile">' + I(d.scope === "phone" ? "phone" : "computer") + '</span><div class="grow"><div class="ttl ell">' + esc(d.name) + '</div><div class="sub ell">' + esc(location.host) + " · " + esc(me.person.name) + "</div></div>" + (d.scope === "phone" ? '<span class="chip accent">Phone</span>' : '<span class="chip">Computer</span>') + "</div>" +
+    pushRow() +
+    (S.installer ? '<div class="setrow"><div class="grow"><div class="ttl">Add to home screen</div><div class="sub">Opens full screen, with its own icon.</div></div><button class="btn accent" data-act="install">Install</button></div>' : "") });
+  box.append(heading("This device", 2), card);
+
+  box.append(intro("Devices", "Everything paired with this server. Forget one and it's signed out at once.", full() ? btn("", "accent", () => ((P.form = "kinds"), (P.pairing = null), stopPairing(), showPage()), { html: I("plus") + "Pair a Device" }) : null));
+  if (P.form === "kinds") {
+    const kind = (k, icon, label, sub) => h("button", { type: "button", class: "kind", onclick: () => act(async () => {
+      P.form = "";
+      P.pairing = { kind: k, el: await pairingBox(k, (added) => ((P.fresh = added.id), (P.pairing = null), showPage())) };
+    }) }, [tile(icon), h("b", { text: label }), h("span", { class: "sub", text: sub })]);
+    box.append(h("div", { class: "card pad stack pcard" }, [h("h3", { text: "Pair a device" }), h("p", { class: "muted small", text: "Choose what you're pairing. The code works once, for 2 minutes." }), h("div", { class: "kinds" }, [kind("phone", "phone", "Phone", "Can't pair or forget other devices"), kind("computer", "computer", "Computer", "Can pair and forget devices")]), h("div", { class: "ends" }, btn("Cancel", "ghost", () => ((P.form = ""), showPage())))]));
+  }
+  if (P.pairing) {
+    const phone = P.pairing.kind === "phone";
+    box.append(h("div", { class: "card pad stack pcard" }, [chip(phone ? "Phone" : "Computer", "warn"), h("h3", { text: phone ? "Pair a phone" : "Pair a computer" }), h("p", { class: "muted small", text: phone ? "Scan this with the phone's camera, or open this server on the phone and enter the code." : "On the computer, open this server and enter the code, or open the link." }), P.pairing.el, h("div", { class: "ends" }, btn("Done", "", () => ((P.pairing = null), stopPairing(), showPage())))]));
+  }
+  const { devices } = await api("GET", "/api/v1/devices");
+  box.append(list(devices.map((x) => deviceRow(x))));
+};
+
+function deviceRow(d) {
+  const sure = P.sure === "forget:" + d.id;
+  const acts = [];
+  if (sure) acts.push(...sureBtn("forget:" + d.id, "", "Forget Device", () => forgetDevice(d)));
+  else if (P.edit !== "dev:" + d.id) {
+    if (d.push && !d.this_device && full()) acts.push(btn("Turn Off Notifications", "ghost", () => act(() => api("DELETE", "/api/v1/devices/" + d.id + "/push"))));
+    if (full()) acts.push(btn("Rename…", "ghost", () => ((P.edit = "dev:" + d.id), (P.sure = ""), showPage())));
+    if (full() || d.this_device) acts.push(sureBtn("forget:" + d.id, "Forget", "Forget Device", () => forgetDevice(d)));
+  }
+  const title = sure ? (d.this_device ? "Forget this device?" : "Forget " + d.name + "?") : d.name;
+  const sub = sure ? (d.this_device ? "This device" : d.name) + " will need a new code to connect again." : (d.kind === "phone" ? "Phone" : "Computer") + " · seen " + ago(d.last_seen) + (d.push ? " · notifications on" : "");
+  const c = sure ? null : d.this_device ? chip("This device") : d.id === P.fresh ? chip("New", "ok") : null;
+  const r = row(d.kind === "phone" ? "phone" : "computer", title, c, sub, acts, P.edit === "dev:" + d.id ? renameForm(d) : null);
+  if (sure) r.classList.add("sure");
+  return r;
+}
+
+async function forgetDevice(d) {
+  await api("DELETE", "/api/v1/devices/" + d.id);
+  if (d.this_device) signedOut();
+}
+
+// A device's new name and, below it, its kind: a computer can be made a phone, a phone only
+// paired again.
+function renameForm(d) {
+  const name = input({ value: d.name, required: true, maxlength: 60, "aria-label": "Name" });
+  const err = h("p", { class: "err", role: "alert" });
+  const sure = P.sure === "phone:" + d.id;
+  const kind = d.kind === "phone"
+    ? [h("p", { class: "muted small", text: "A phone can't become a computer here. Pair it again as a computer, then forget this phone." })]
+    : [h("p", { class: "muted small", text: sure ? (d.this_device ? "Make this device a phone? It" : "Make " + d.name + " a phone? It") + " stops being able to pair or forget devices at once. Only pairing it again can undo this." : "Is this a phone? Make it one, and it can no longer pair or forget devices." }), h("div", { class: "row" }, sure ? btn("Make It a Phone Now", "accent", () => act(async () => { await api("PATCH", "/api/v1/devices/" + d.id, { kind: "phone" }); P.edit = P.sure = ""; })) : btn("Make It a Phone", "", () => ((P.sure = "phone:" + d.id), showPage())))];
+  const f = h("form", { class: "pedit stack" }, [h("div", { class: "row" }, [name, h("button", { class: "btn accent", text: "Save" }), btn("Cancel", "ghost", () => ((P.edit = P.sure = ""), showPage()))]), ...kind, err]);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api("PATCH", "/api/v1/devices/" + d.id, { name: name.value });
+      P.edit = "";
+      showPage();
+    } catch (x) {
+      err.textContent = x.message;
+    }
+  };
+  setTimeout(() => name.focus());
+  return f;
+}
+
+// People: everyone with a Rivet Cloud on this server, the invites still open, and each one's
+// limits. The owner and admins see everyone's size and limits, never what's in a Rivet Cloud;
+// anyone else sees only themselves.
+const PROVIDER_NAMES = { claude: "Claude", codex: "Codex", grok: "Grok" };
+const GB = 1e9;
+
+function size(bytes) {
+  if (bytes >= GB) {
+    const gb = bytes / GB;
+    return (Math.abs(gb - Math.round(gb)) < 0.05 ? Math.round(gb) : gb.toFixed(1)) + " GB";
+  }
+  return bytes < 1e6 ? "less than 1 MB" : Math.round(bytes / 1e6) + " MB";
+}
+
+function limitsBox(limits) {
+  const num = (key, label, value) => h("label", { class: "field" }, [h("span", { text: label }), input({ type: "number", min: key === "storage" ? "0.1" : "1", step: key === "storage" ? "0.1" : "1", placeholder: "No limit", "data-key": key, value: value == null ? "" : key === "storage" ? String(+(value / GB).toFixed(1)) : String(value) })]);
+  return h("div", { class: "limits" }, [
+    num("storage", "Storage, GB", limits.storage),
+    num("devices", "Devices", limits.devices),
+    num("rivets", "Rivets", limits.rivets),
+    h("div", { class: "provs" }, [h("span", { class: "muted small", text: "Providers they can sign in to" }), ...Object.keys(PROVIDER_NAMES).map((id) => h("label", { class: "check" }, [h("input", { type: "checkbox", value: id, checked: !limits.providers || limits.providers.includes(id) }), PROVIDER_NAMES[id]]))]),
+  ]);
+}
+
+function readLimits(box) {
+  const num = (key) => {
+    const v = box.querySelector("[data-key=" + key + "]").value.trim();
+    if (!v) return null;
+    return key === "storage" ? Math.round(parseFloat(v) * GB) : parseInt(v, 10);
+  };
+  const on = [...box.querySelectorAll(".provs input:checked")].map((i) => i.value);
+  return { storage: num("storage"), devices: num("devices"), rivets: num("rivets"), providers: on.length === 3 ? null : on };
+}
+
+function limitWords(p) {
+  const l = p.limits;
+  const bits = [size(p.usage) + (l.storage ? " of " + size(l.storage) : "")];
+  bits.push(p.devices + (l.devices ? " of " + l.devices : "") + (p.devices === 1 && !l.devices ? " device" : " devices"));
+  if (l.rivets) bits.push("up to " + l.rivets + " Rivets");
+  if (l.providers) bits.push(l.providers.length ? l.providers.map((id) => PROVIDER_NAMES[id]).join(" and ") + " only" : "no providers");
+  return bits.join(" · ");
+}
+
+// An invite's code, link and QR code, shown once it's made.
+function inviteMade(v, tag, title) {
+  const link = location.origin + v.path;
+  const hours = Math.round((v.expires - serverNow()) / 3600);
+  return made(tag, title, "Send them the link, or have them open this server's address followed by /join and enter the code. It works once.", [h("div", { class: "pairing" }, [h("div", { class: "qr-box", html: qrSvg(link) }), h("div", { class: "grow stack-s" }, [h("p", { class: "code", text: v.code }), h("p", { class: "timer", text: "Works once, for " + (hours < 48 ? Math.max(1, hours) + " hours" : Math.round(hours / 24) + " days") }), h("p", { class: "link", text: link })])])]);
+}
+
+PAGES.people = async (box) => {
+  const me = S.me;
+  const got = await api("GET", "/api/v1/people");
+  const text = manages()
+    ? "Everyone on this server. You see how much each one keeps, never what's in it."
+    : me.person.role === "guest"
+      ? "You're a guest on " + got.owner + "'s server, and see only what people share with you."
+      : "Your own Rivet Cloud, on " + got.owner + "'s server. " + got.owner + " sets its limits.";
+  box.append(intro("", text, manages() ? btn("", "", () => ((P.form = "inv"), (P.made = null), showPage()), { html: I("plus") + "Invite a Teammate" }) : null));
+  if (P.form === "inv") {
+    const name = input({ placeholder: "Sam" });
+    const days = input({ type: "number", min: "1", max: "7", value: "1", required: true });
+    const limits = limitsBox(got.defaults);
+    box.append(form("Invite a teammate", "They get their own Rivets, notes, calendars and bookmarks on this server, kept apart from yours. Their Rivets answer on their own provider sign-ins, never yours.", [field("Who it's for", name), field("Days the invite works, 1 to 7", days), limits], "Make Invite", async () => {
+      const v = await api("POST", "/api/v1/invites", { name: name.value, hours: Math.min(7, Math.max(1, parseInt(days.value, 10) || 1)) * 24, limits: readLimits(limits) });
+      P.made = { kind: "inv", v };
+    }));
+  }
+  if (P.made && P.made.kind === "inv") box.append(inviteMade(P.made.v, "Teammate", P.made.v.name ? "Invite for " + P.made.v.name : "Invite a teammate"));
+  const rows = got.people.map((p) => personRow(p));
+  // Your own invites to shares are listed under Shares.
+  for (const v of got.invites) if (!(v.share && v.by === me.person.name)) rows.push(inviteRow(v));
+  box.append(list(rows));
+};
+
+function personRow(p) {
+  const me = S.me;
+  const sure = P.sure.startsWith("p:" + p.id + ":") ? P.sure.split(":")[2] : "";
+  const days = p.delete_at ? Math.max(1, Math.ceil((p.delete_at - serverNow()) / 86400)) : 0;
+  let title = p.name;
+  let sub = p.left ? "Gone · what they kept here is deleted in " + days + (days === 1 ? " day" : " days") : (p.role === "guest" ? "Guest · " + p.devices + (p.devices === 1 ? " device" : " devices") : limitWords(p)) + (p.last_seen ? " · seen " + ago(p.last_seen) : "");
+  const c = p.this_person || p.role !== "teammate" ? chip(p.this_person ? "You" : { owner: "Owner", admin: "Admin", teammate: "Teammate", guest: "Guest" }[p.role], p.role === "owner" ? "ok" : "") : null;
+  const acts = [];
+  const ask = (key, label, sureLabel, t, s, go) => {
+    if (sure === key) [title, sub] = [t, s];
+    if (!sure || sure === key) acts.push(...[].concat(sureBtn("p:" + p.id + ":" + key, label, sureLabel, go)));
+  };
+  let more = null;
+  if (p.left && manages()) {
+    if (!sure) acts.push(h("a", { class: "btn", href: "/api/v1/people/" + p.id + "/export", text: "Export" }));
+    ask("delete", "Delete Now", "Delete Everything", "Delete everything " + p.name + " kept here?", "Their Rivets, chats, notes, calendars and bookmarks on this server are deleted for good. Export them first if they want a copy.", () => api("DELETE", "/api/v1/people/" + p.id + "/instance"));
+  } else if (p.this_person && p.role !== "owner" && full()) {
+    if (!sure && p.role !== "guest") acts.push(h("a", { class: "btn ghost", href: "/api/v1/me/export", text: "Export My Things" }));
+    const then = p.role === "guest" ? "Every device of yours is signed out at once, and nothing shared with you can be reached from them." : "Every device of yours is signed out at once. What you keep here is deleted in 30 days, so export it first.";
+    ask("leave", "Leave This Server", "Leave", "Leave this server?", then, async () => {
+      await api("POST", "/api/v1/me/leave", {});
+      location.replace("/pair");
+    });
+  } else if (manages() && !p.this_person && p.role !== "owner") {
+    const editing = P.edit === "limits:" + p.id;
+    // A guest has no Rivet Cloud here, so no limits or role to change.
+    if (!sure && !editing && p.role !== "guest") {
+      acts.push(btn("Limits…", "ghost", () => ((P.edit = "limits:" + p.id), (P.sure = ""), showPage())));
+      acts.push(btn(p.role === "admin" ? "Make Teammate" : "Make Admin", "ghost", () => act(() => api("PATCH", "/api/v1/people/" + p.id, { role: p.role === "admin" ? "teammate" : "admin" }))));
+    }
+    if (!editing) {
+      if (me.person.role === "owner" && p.role === "admin") ask("owner", "Make Owner", "Make " + p.name + " the Owner", "Make " + p.name + " the owner?", "They can then do everything you can, and you become an admin. Only they can hand it back.", () => api("POST", "/api/v1/people/" + p.id + "/owner"));
+      ask("remove", "Remove", "Remove " + p.name, "Remove " + p.name + "?", "Their devices are signed out at once. What they keep here stays for 30 days, for you to export for them, then it's deleted.", () => api("DELETE", "/api/v1/people/" + p.id));
+    } else {
+      const limits = limitsBox(p.limits);
+      const err = h("p", { class: "err", role: "alert" });
+      more = h("form", { class: "pedit stack" }, [limits, h("div", { class: "row" }, [h("button", { class: "btn accent", text: "Save" }), btn("Cancel", "ghost", () => ((P.edit = ""), showPage()))]), err]);
+      more.onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          await api("PATCH", "/api/v1/people/" + p.id, { limits: readLimits(limits) });
+          P.edit = "";
+          showPage();
+        } catch (x) {
+          err.textContent = x.message;
+        }
+      };
+    }
+  }
+  const r = row("person", title, sure ? null : c, sub, acts, more);
+  if (sure) r.classList.add("sure");
+  return r;
+}
+
+function inviteRow(v, title) {
+  const hours = Math.max(1, Math.round((v.expires - serverNow()) / 3600));
+  return row("link", title || (v.share ? "Invite to a share" : "Invite") + (v.name ? " for " + v.name : ""), null, "Made by " + v.by + " · works for " + (hours < 48 ? hours + (hours === 1 ? " more hour" : " more hours") : Math.round(hours / 24) + " more days"), btn("Cancel Invite", "ghost", () => act(() => api("DELETE", "/api/v1/invites/" + v.id))));
+}
+
+// Shares: a vault given to someone else to read or change, and what others share with this person.
+const ACCESS_WORDS = { read: "can read", edit: "can read and change" };
+PAGES.shares = async (box) => {
+  const me = S.me;
+  const got = await api("GET", "/api/v1/shares");
+  const vaults = got.can_share ? (await api("GET", "/api/v1/notes")).vaults : [];
+  const rows = [];
+  for (const s of got.with_me) rows.push(row("folder", s.thing, null, "Shared with you by " + s.by + " · you " + ACCESS_WORDS[s.access], btn("Leave", "ghost", () => act(() => api("DELETE", "/api/v1/shares/" + s.id)))));
+  for (const s of got.mine) {
+    const other = s.access === "read" ? "edit" : "read";
+    rows.push(row("folder", s.thing, null, "Shared with " + s.person.name + " · they " + ACCESS_WORDS[s.access], [btn(other === "edit" ? "Let Them Change It" : "Make It Read Only", "ghost", () => act(() => api("PATCH", "/api/v1/shares/" + s.id, { access: other }))), btn("Stop Sharing", "ghost", () => act(() => api("DELETE", "/api/v1/shares/" + s.id)))]));
+  }
+  for (const v of got.invites) rows.push(inviteRow(Object.assign({}, v, { by: me.person.name }), "Invite to " + v.share.thing + (v.name ? " for " + v.name : "")));
+  const text = got.can_share
+    ? vaults.length ? "Share a Notes vault with someone, to read or to change. Stop sharing and their access ends at once." : "Turn on sync for a vault in Rivet Notes, and you can share it from here."
+    : rows.length ? "What people share with you. Rivet Notes shows each vault under Shared with me." : "Nothing is shared with you yet. Ask someone on this server to share a vault with you.";
+  box.append(intro("", text, got.can_share && vaults.length ? btn("", "", () => ((P.form = "sh"), (P.made = null), showPage()), { html: I("plus") + "Share a Vault" }) : null));
+  if (P.form === "sh") {
+    const vault = h("select", { class: "input" }, vaults.map((v) => new Option(v.name, v.name)));
+    const access = h("select", { class: "input" }, [new Option("Read it", "read"), new Option("Read and change it", "edit")]);
+    const who = h("select", { class: "input" }, [...got.people.map((p) => new Option(p.name, p.id)), new Option("Someone new, with an invite", "")]);
+    const name = input({ placeholder: "Sam" });
+    const days = input({ type: "number", min: "1", max: "7", value: "1" });
+    const fresh = h("div", { class: "stack" }, [h("div", { class: "two" }, [field("Who it's for", name), field("Days the invite works, 1 to 7", days)]), h("p", { class: "hint", text: "They join as a guest, with no Rivet Cloud of their own." })]);
+    fresh.hidden = who.value !== "";
+    who.addEventListener("change", () => (fresh.hidden = who.value !== ""));
+    box.append(form("Share a vault", "They see this vault and nothing else of yours: not your Rivets, chats or provider sign-ins. It stays in your Rivet Cloud and counts toward your storage.", [h("div", { class: "two" }, [field("Vault", vault), field("They can", access)]), field("With", who), fresh], "Share", async () => {
+      const what = { kind: "vault", thing: vault.value, access: access.value };
+      if (who.value) return api("POST", "/api/v1/shares", Object.assign(what, { person: who.value }));
+      const v = await api("POST", "/api/v1/shares", Object.assign(what, { name: name.value, hours: Math.min(7, Math.max(1, parseInt(days.value, 10) || 1)) * 24 }));
+      P.made = { kind: "sh", v };
+    }));
+  }
+  if (P.made && P.made.kind === "sh") box.append(inviteMade(P.made.v, "Share", "Invite to " + P.made.v.share.thing + (P.made.v.name ? " for " + P.made.v.name : "")));
+  box.append(list(rows));
+};
+
+// Providers: the claude, codex and grok commands the Rivets answer through. The owner installs
+// them, each person signs in, and only from a computer. What each sign-in last asked for comes
+// from the event stream: the page to open, a code to confirm there, whether it waits for a code
+// pasted back.
+const SIGNING = {};
+let PROVIDERS = [];
+
+function providerEvent(ev) {
+  const name = (PROVIDERS.find((p) => p.id === ev.engine) || { name: PROVIDER_NAMES[ev.engine] || ev.engine }).name;
+  if (ev.type === "engine" && ev.error) P.error = name + " couldn't be installed on the server. Its log has the details.";
+  if (ev.type === "sign-in" && (ev.state === "starting" || ev.state === "waiting")) SIGNING[ev.engine] = Object.assign({}, SIGNING[ev.engine], ev);
+  else if (ev.type === "sign-in") {
+    delete SIGNING[ev.engine];
+    if (ev.state === "failed") P.error = "Signing in to " + name + " didn't finish. " + (ev.text || "").split("\n").pop();
+  }
+  if (S.tab === "prefs" && S.page === "providers") showPage();
+}
+
+PAGES.providers = async (box) => {
+  const owner = S.me.person.role === "owner" || S.me.person.role === "admin";
+  PROVIDERS = (await api("GET", "/api/v1/riveting/engines")).engines;
+  box.append(intro("", "Your Rivets answer through Claude, Codex or Grok on this server. Install one and sign in to it before you move your Rivets here."));
+  box.append(list(PROVIDERS.map((p) => {
+    const asked = SIGNING[p.id];
+    const busy = p.signing_in || asked;
+    const version = p.version ? "Version " + p.version + " · " : "";
+    const sub = p.installing ? "Installing…" : !p.installed ? (owner ? "Not installed. Install it to use it here." : "Not installed. The server's owner or an admin installs it.") : busy ? version + "signing in…" : version + (p.signed_in ? "your Rivets can use it" : "not signed in");
+    const call = (label, cls, method, path, body) => btn(label, cls, () => act(async () => {
+      if (method === "DELETE") delete SIGNING[p.id];
+      await api(method, "/api/v1/riveting/engines/" + p.id + path, body);
+    }));
+    const acts = [];
+    if (!p.installing && !p.installed) {
+      if (owner) acts.push(call("Install", "accent", "POST", "/install"));
+    } else if (!p.installing) {
+      if (owner && !busy) acts.push(call("Update", "ghost", "POST", "/install"));
+      if (busy) acts.push(call("Cancel", "ghost", "DELETE", "/sign-in"));
+      else if (p.signed_in) acts.push(call("Sign Out", "", "DELETE", "/sign-in"));
+      else acts.push(call("Sign In", "accent", "POST", "/sign-in"));
+    }
+    let more = null;
+    if (asked && (asked.url || asked.code || asked.needs_code)) {
+      more = h("form", { class: "pedit stack signin" });
+      if (asked.url) more.append(h("p", {}, ["Open ", h("a", { href: asked.url, target: "_blank", rel: "noopener noreferrer", text: asked.url }), " and sign in with your account."]));
+      if (asked.code) more.append(h("p", {}, ["Then enter this code there: ", h("b", { text: asked.code })]));
+      if (asked.needs_code) {
+        const code = input({ placeholder: "The code the page shows", required: true });
+        more.append(h("div", { class: "row" }, [code, h("button", { class: "btn accent", text: "Send Code" })]));
+        more.onsubmit = (e) => {
+          e.preventDefault();
+          act(async () => {
+            await api("POST", "/api/v1/riveting/engines/" + p.id + "/sign-in/code", { code: code.value.trim() });
+            SIGNING[p.id] = Object.assign({}, asked, { needs_code: false });
+          });
+        };
+      } else more.onsubmit = (e) => e.preventDefault();
+    }
+    return row("spark", p.name, p.installed && p.signed_in && !busy ? chip("Signed in", "ok") : null, sub, acts, more);
+  })));
+};
+
+// A list of things made for another app or browser, each revoked from a computer after a
+// second click.
+function revocable(items, o) {
+  return list(items.map((p) => {
+    const key = o.key + ":" + p.id;
+    const sure = P.sure === key;
+    const r = row(o.icon, sure ? o.ask(p) : p.name, null, sure ? o.then(p) : "Made " + ago(p.created) + " · " + (p.last_used ? "used " + ago(p.last_used) : "not used yet"), full() ? sureBtn(key, "Revoke", o.button, () => api("DELETE", o.path(p))) : null);
+    if (sure) r.classList.add("sure");
+    return r;
+  }));
+}
+
+// Calendars and contacts: where other apps sign in, and their app passwords. Rivet Calendar on a
+// paired computer needs none.
+PAGES.dav = async (box) => {
+  const { app_passwords } = await api("GET", "/api/v1/app-passwords");
+  box.append(intro("", "Calendar and contacts apps, DAVx5 and Thunderbird sign in at " + location.origin + "/dav with your name and an app password. Rivet Calendar on a paired computer needs none: add a Rivet Cloud account in it.", full() ? btn("", "", () => ((P.form = "pw"), (P.made = null), showPage()), { html: I("plus") + "Make an App Password" }) : null));
+  if (P.form === "pw") {
+    const name = input({ placeholder: "iPhone Calendar", required: true });
+    box.append(form("Make an app password", "One for each app, so you can revoke one without the others.", [field("App", name)], "Make Password", async () => {
+      P.made = { kind: "pw", v: await api("POST", "/api/v1/app-passwords", { name: name.value }) };
+    }));
+  }
+  if (P.made && P.made.kind === "pw") box.append(made("App password", "For " + P.made.v.name, "Type these into the app's CalDAV or CardDAV account. The password is shown this once.", [creds([["Server", location.origin + "/dav"], ["User name", P.made.v.user], ["Password", P.made.v.password]])]));
+  box.append(revocable(app_passwords, { key: "pw", icon: "key", button: "Revoke Password", ask: (p) => "Revoke the password for " + p.name + "?", then: (p) => p.name + " is signed out at once and needs a new password to sync again.", path: (p) => "/api/v1/app-passwords/" + p.id }));
+};
+
+// The start page: the bookmarks Rivet Bookmarks syncs, as a home page, and links for browsers
+// that aren't paired.
+PAGES.start = async (box) => {
+  const { start_links } = await api("GET", "/api/v1/start-links");
+  box.append(intro("", "Rivet Bookmarks keeps your bookmarks here once its Sync bookmarks switch is on. A paired browser opens them at " + location.origin + "/start; any other needs a link.", [h("a", { class: "btn", href: "/start", target: "_blank", rel: "noopener", text: "Open Start Page" }), full() ? btn("", "", () => ((P.form = "sl"), (P.made = null), showPage()), { html: I("plus") + "Make a Link" }) : null]));
+  if (P.form === "sl") {
+    const name = input({ placeholder: "Work laptop", required: true });
+    box.append(form("Make a start page link", "For a browser that isn't paired, such as one at work. Anyone with the link sees your bookmarks but can't change them.", [field("Browser", name)], "Make Link", async () => {
+      P.made = { kind: "sl", v: await api("POST", "/api/v1/start-links", { name: name.value }) };
+    }));
+  }
+  if (P.made && P.made.kind === "sl") box.append(made("Start page link", "For " + P.made.v.name, "Set it as that browser's home page. The link is shown this once.", [h("p", { class: "link secret", text: location.origin + P.made.v.path })]));
+  box.append(revocable(start_links, { key: "sl", icon: "link", button: "Revoke Link", ask: (p) => "Revoke the link for " + p.name + "?", then: (p) => p.name + " stops showing your start page at once.", path: (p) => "/api/v1/start-links/" + p.id }));
+};
+
+// What an agent may be given, as the person reads it.
+const RIGHT_NAMES = { notes: "Notes", read: "Read", change: "Change" };
+
+// Checkboxes for each app's rights, all unchecked, in a grid: Notes  [ ] Read  [ ] Change.
+function rightsBoxes(rights) {
+  const box = h("div", { class: "rights" });
+  for (const a of [...new Set(rights.map((r) => r.split(":")[0]))]) {
+    box.append(h("span", { class: "ttl", text: RIGHT_NAMES[a] || a }));
+    for (const kind of ["read", "change"]) {
+      const l = h("label", { class: "check" }, [h("input", { type: "checkbox", value: a + ":" + kind }), RIGHT_NAMES[kind]]);
+      l.hidden = !rights.includes(a + ":" + kind);
+      box.append(l);
+    }
+  }
+  return box;
+}
+const ticked = (box) => [...box.querySelectorAll("input:checked")].map((i) => i.value);
+
+// AI agents: the switch, the agents let in, and tokens made by hand.
+PAGES.agents = async (box) => {
+  const got = await api("GET", "/api/v1/agents");
+  box.append(intro("", "Agents such as Claude or ChatGPT can read and change your notes through " + location.origin + "/mcp. Each one asks you here first, and gets only what you tick.", full() && got.on ? btn("", "", () => ((P.form = "ag"), (P.made = null), showPage()), { html: I("plus") + "Make an Agent Token" }) : null));
+  box.append(list([row("key", "Let AI agents use my data", null, full() ? null : "Change this on a computer.", switchBtn(got.on, "Let AI agents use my data", (on) => act(() => api("PUT", "/api/v1/agents/access", { on })), !full()))]));
+  if (P.form === "ag") {
+    const name = input({ placeholder: "Claude Code", required: true });
+    const rights = rightsBoxes(got.rights);
+    box.append(form("Make an agent token", "For an agent that can't sign in, such as a script. Anyone with the token can do what you tick here.", [field("Agent", name), rights], "Make Token", async () => {
+      P.made = { kind: "ag", v: await api("POST", "/api/v1/agents", { name: name.value, rights: ticked(rights) }) };
+    }));
+  }
+  if (P.made && P.made.kind === "ag") box.append(made("Agent token", "For " + P.made.v.name, "Give the agent this address, with the token as a Bearer header. The token is shown this once.", [creds([["Address", P.made.v.url], ["Token", P.made.v.token]])]));
+  if (got.agents.length) box.append(heading("Agents let in", 1));
+  box.append(revocable(got.agents.map((a) => Object.assign({}, a, { label: a.name, name: a.name + " · " + a.rights.map((r) => (RIGHT_NAMES[r.split(":")[0]] || r) + " " + RIGHT_NAMES[r.split(":")[1]].toLowerCase()).join(", ") })), { key: "ag", icon: "key", button: "Forget Agent", ask: (a) => "Forget " + a.label + "?", then: (a) => a.label + " can't use your data any more, and needs to sign in again.", path: (a) => "/api/v1/agents/" + a.id }));
+};
+
+// Activity: who did what on the server, never what anyone wrote.
+PAGES.activity = async (box) => {
+  box.append(intro("", manages() ? "Who did what on this server in the last 90 days: devices, invites, people and access, never what anyone wrote." : "What you and your devices did on this server in the last 90 days."));
+  const { audit } = await api("GET", "/api/v1/audit");
+  // Ids mean nothing to a person, so a line about one says only what happened.
+  box.append(list((P.auditAll ? audit : audit.slice(0, 12)).map((a) => {
+    const detail = /^[0-9a-f]{32}$/.test(a.detail) ? "" : a.detail;
+    return row("clock", (a.person || "Someone") + " " + a.action + (detail ? ": " + detail : ""), null, (a.device ? a.device + " · " : "") + ago(a.at), null);
+  })));
+  if (!P.auditAll && audit.length > 12) box.append(h("div", { class: "ends pad-x" }, btn("Show All", "ghost", () => ((P.auditAll = true), showPage()))));
+};
+
+PAGES.look = async (box) => {
+  const html = document.documentElement;
+  let saved = null;
+  try {
+    saved = localStorage.getItem("rivet-cloud-theme");
+  } catch (e) {}
+  const set = (what, value) => {
+    try {
+      if (value) localStorage.setItem("rivet-cloud-" + what, value);
+      else localStorage.removeItem("rivet-cloud-" + what);
+    } catch (e) {}
+    if (what === "look") html.dataset.look = value;
+    else html.dataset.theme = value || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    showPage();
+  };
+  const seg = (what, opts, on) => h("div", { class: "seg", role: "group" }, opts.map(([value, label]) => h("button", { type: "button", "aria-pressed": String(on === value), text: label, onclick: () => set(what, value) })));
+  box.append(intro("", "How Rivet Cloud looks on this device."));
+  box.append(h("div", { class: "boxed" }, [
+    h("div", { class: "setrow" }, [h("div", { class: "grow ttl", text: "Style" }), seg("look", [["modern", "Modern"], ["retro", "Retro"]], html.dataset.look)]),
+    h("div", { class: "setrow" }, [h("div", { class: "grow ttl", text: "Theme" }), seg("theme", [["", "Auto"], ["light", "Light"], ["dark", "Dark"]], saved || "")]),
+  ]));
+};
+
+PAGES.about = async (box) => {
+  const health = await api("GET", "/health");
+  const role = { owner: "Owner", admin: "Admin", teammate: "Teammate", guest: "Guest" }[S.me.person.role] || "";
+  box.append(h("div", { class: "about" }, [h("img", { src: "icon.svg", alt: "" }), h("div", {}, [h("div", { class: "ttl", text: "Rivet Cloud" }), h("div", { class: "muted small", text: "Version " + health.version + " · early alpha" })])]));
+  box.append(list([row("globe", "Server", null, location.host, null), row("person", S.me.person.name, chip(role), "Signed in on " + S.me.device.name, null)]));
+  if (full() && !guest()) box.append(intro("Your devices", "A walk-through for pairing your computers and your phone.", btn("Set Up Devices", "accent", openWelcome), 1));
+};

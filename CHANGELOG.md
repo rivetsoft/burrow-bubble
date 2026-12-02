@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **A web app in your browser.** Your server's address opens Rivet Cloud as an app: in a wide
+  window, a ribbon down the left edge holds Rivets, Board, Notes, Calendar and Bookmarks, and each
+  uses the width. Rivets shows your chats beside the open one, Notes shows the vaults, the notes
+  and the open note side by side, and the board's columns sit side by side. A narrow window and the
+  phone keep the tabs.
+- **Preferences behind a cog.** Everything the server's page had is in Preferences now, a page
+  each: Apps, Devices, People, Shares, Providers, Calendars and contacts, Start page, AI agents,
+  Activity, Look and About. On the phone, the Server tab is the Preferences tab, with the same pages.
+- **Turn apps off.** Preferences, Apps has a switch for each app. One turned off leaves the ribbon
+  and the tabs on every device you use.
+- **A guide for pairing your devices.** After setup, a guide walks you through pairing a computer
+  (with what to turn on in Riveting, Rivet Notes, Rivet Calendar and Rivet Bookmarks) and your
+  phone, and shows each device as it pairs. Open it again from Preferences, About.
+- **More than one vault in Notes.** The vault list sits beside your notes in a wide window, vaults
+  shared with you are listed under Shared with me, and a computer's browser can make a new vault.
+- **Fixed:** a bookmark changed in the phone app was turned down by the server, because the change
+  carried a broken clock.
 - **Share a vault.** Under Shares on the server's page, share a Notes vault with someone on your
   server, or with anyone through an invite, to read or to read and change. Someone who joins
   through a share is a guest: they see only what's shared with them and get no Rivet Cloud of

@@ -1,9 +1,12 @@
 "use strict";
-// The Rivet app for phones. It pairs with a code, then shows the person's Rivets, rooms and board
-// through the same API and event stream as Riveting's window. Chats come from the server each
-// time, and a message is sent only while it answers. The phone keeps only the look and the
-// Bookmarks tab's last list, and the Notes tab's last lists and the notes last read, with any
-// edits to either that are waiting for the server.
+// Rivet Cloud's web app, for phones and browsers. It pairs with a code, then shows the person's
+// Rivets, rooms, board, notes, calendar and bookmarks through the same API and event stream as
+// Riveting's window. A wide window has a ribbon of apps down its left edge and Preferences behind
+// a cog at its foot; a phone has tabs. Chats come from the server each time, and a message is
+// sent only while it answers. The device keeps only the look, which apps show, the Bookmarks
+// app's last list, and the Notes app's last lists and the notes last read, with any edits to
+// either that are waiting for the server. Setup, pairing and joining are in start.js, and
+// Preferences in prefs.js.
 
 const ICONS = {
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
@@ -28,6 +31,19 @@ const ICONS = {
   folder: '<path d="M3.5 6.5h6l2 2h9v10h-17z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+  cog: '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/><circle cx="12" cy="12" r="6.5"/>',
+  computer: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2.5 19.5h19"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2"/>',
+  spark: '<path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/>',
+  person: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>',
+  link: '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>',
+  grid: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  palette: '<path d="M12 3.5a8.5 8.5 0 100 17c1.2 0 1.8-.8 1.8-1.7 0-1.3-1.1-1.6-1.1-2.7 0-1 .8-1.6 1.8-1.6H17a3.5 3.5 0 003.5-3.5c0-4.2-3.8-7.5-8.5-7.5z"/><path d="M7.5 12h.01M9.5 8h.01M14.5 8h.01"/>',
+  globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5z"/>',
+  share: '<circle cx="6.5" cy="12" r="2.5"/><circle cx="17.5" cy="6" r="2.5"/><circle cx="17.5" cy="18" r="2.5"/><path d="M8.7 10.8l6.6-3.6M8.7 13.2l6.6 3.6"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  next: '<path d="M9 5l7 7-7 7"/>',
 };
 const I = (n, cls) => '<svg class="i' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[n] || "") + "</svg>";
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -42,6 +58,18 @@ const CLOCK = "rivet-cloud-bookmarks-clock";
 // and its saves waiting for the server.
 const NOTES = "rivet-cloud-notes";
 const NOTES_WAITING = "rivet-cloud-notes-waiting";
+// The web app's own settings, as the server last gave them: which apps show, and whether the
+// first-run guide was seen. Kept here so the right tabs show without a connection.
+const WEB = "rivet-cloud-web";
+
+// The apps, in the ribbon's and the tabs' order.
+const APPS = [
+  { id: "rivets", icon: "chat", label: "Rivets", about: "Chat with your Rivets and your rooms." },
+  { id: "board", icon: "board", label: "Board", about: "The cards your Rivets put on the board." },
+  { id: "notes", icon: "note", label: "Notes", about: "Read and change the vaults you sync." },
+  { id: "calendar", icon: "cal", label: "Calendar", about: "The next two weeks from your calendars on the server." },
+  { id: "bookmarks", icon: "mark", label: "Bookmarks", about: "The bookmarks Rivet Bookmarks syncs." },
+];
 function remember(key, value) {
   try {
     if (value == null) localStorage.removeItem(key);
@@ -82,6 +110,10 @@ const S = {
   vault: null, // the vault open in the Notes tab
   noteQuery: "",
   note: null, // the note open: { vault, path, version, text, editing, isNew }
+  web: recall(WEB) || {}, // the web app's settings: an app's id -> "off", welcome -> "done"
+  wide: matchMedia("(min-width: 900px)").matches, // the ribbon and panes side by side
+  page: null, // the Preferences page open
+  skew: 0, // how far the server's clock is ahead of this one, in seconds
 };
 
 // --- Talking to the server ---------------------------------------------------------------
@@ -102,6 +134,8 @@ async function api(method, path, body) {
     throw new Failed(0, "Rivet Cloud isn't reachable. Check your connection, then try again.");
   }
   setOnline(true);
+  const date = Date.parse(res.headers.get("Date"));
+  if (date) S.skew = date / 1000 - Date.now() / 1000;
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Failed(res.status, data.error || "The server couldn't do that (" + res.status + ").");
@@ -115,16 +149,31 @@ function setOnline(on) {
   else draw();
 }
 
+const serverNow = () => Date.now() / 1000 + S.skew;
+
 async function boot() {
   if ("serviceWorker" in navigator && !S.reg) S.reg = navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => null);
+  const path = location.pathname;
   try {
     S.me = await api("GET", "/api/v1/me");
   } catch (e) {
     S.me = null;
-    if (e.status === 401) return drawPair();
-    return drawUnreachable();
+    if (e.status !== 401) return drawUnreachable();
+    const health = await api("GET", "/health").catch(() => null);
+    if (health && !health.set_up) return drawSetup();
+    if (path === "/join") return drawJoin();
+    return drawPair();
   }
+  if (path === "/join") return drawJoin();
+  if (path === "/approve") return drawApprove();
+  // A phone's place is the installed app, which lives under /app/.
+  if (S.me.device.scope === "phone" && !path.startsWith("/app/")) return location.replace("/app/");
+  if (path === "/pair") history.replaceState(null, "", "/");
+  await loadWeb();
+  if (!shown(S.tab)) S.tab = (appsShown()[0] || { id: "prefs" }).id;
   await refresh();
+  if (S.tab === "prefs" && S.wide) openPage(S.page || pages()[0][0]);
+  if (S.welcome || (S.me.device.scope === "full" && S.me.person.role !== "guest" && S.web.welcome !== "done" && (await firstDevice()))) openWelcome();
   // The share sheet sent a page: add it as a bookmark.
   const shared = new URLSearchParams(location.search);
   if (shared.has("url") || shared.has("text")) {
@@ -237,6 +286,9 @@ function onEvent(ev) {
       break;
     case "reload":
       return refresh();
+    case "engine":
+    case "sign-in":
+      return providerEvent(ev);
     default:
       return;
   }
@@ -289,6 +341,48 @@ async function loadBoard() {
   S.board = await api("GET", "/api/v1/riveting/board");
 }
 
+// The web app's settings, from the settings the server keeps for this person. A guest has no
+// Rivet Cloud of their own to keep them in, and sees only Notes.
+async function loadWeb() {
+  if (S.me.person.role === "guest") return;
+  try {
+    const got = await api("POST", "/api/v1/settings/" + WEB + "/changes", { since: 0, changes: [] });
+    S.web = {};
+    for (const c of got.changes || []) S.web[c.key] = c.value;
+    remember(WEB, S.web);
+  } catch (e) {}
+}
+
+// Changes one of them here at once, and on the server for every device of this person's.
+async function setWeb(key, value) {
+  const was = S.web[key];
+  S.web[key] = value;
+  remember(WEB, S.web);
+  const device = String(S.me.device.id || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 32) || "web";
+  const clock = String(Math.floor(Date.now() + S.skew * 1000)).padStart(13, "0") + ".0000." + device;
+  try {
+    await api("POST", "/api/v1/settings/" + WEB + "/changes", { since: 0, changes: [{ key, value, clock }] });
+  } catch (e) {
+    if (was == null) delete S.web[key];
+    else S.web[key] = was;
+    remember(WEB, S.web);
+    throw e;
+  }
+}
+
+const guest = () => S.me && S.me.person.role === "guest";
+const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" : S.web[a.id] !== "off"));
+const shown = (id) => id === "prefs" || appsShown().some((a) => a.id === id);
+
+// Whether this browser is the person's only device, as on the day the server was set up.
+async function firstDevice() {
+  try {
+    return (await api("GET", "/api/v1/devices")).devices.length <= 1;
+  } catch (e) {
+    return false;
+  }
+}
+
 function signedOut() {
   if (S.events) S.events.close();
   S.events = null;
@@ -298,7 +392,10 @@ function signedOut() {
   S.notes = { vaults: null, lists: {}, texts: {} };
   S.notesWaiting = [];
   S.vault = S.note = null;
-  drawPair("This phone was signed out. Pair it again with a new code.");
+  S.web = {};
+  remember(WEB, null);
+  closeWelcome();
+  drawPair("This device was signed out. Pair it again with a new code.");
 }
 
 // --- Words and small pieces --------------------------------------------------------------
@@ -347,6 +444,30 @@ function rich(text) {
     .join("");
 }
 
+// Asks for one line of text in a sheet: the text, or null when it's cancelled.
+function askText(title, label, value, button, hint) {
+  return new Promise((done) => {
+    const wrap = document.createElement("div");
+    wrap.className = "sheet-wrap";
+    wrap.innerHTML = '<form class="sheet" role="dialog" aria-modal="true" aria-labelledby="ask-title"><h2 id="ask-title">' + esc(title) + '</h2><label class="field"><span>' + esc(label) + '</span><input class="input" id="ask-text" autocomplete="off" maxlength="100" required></label>' + (hint ? '<p class="hint">' + esc(hint) + "</p>" : "") + '<div class="acts"><button class="btn accent">' + esc(button) + '</button><button type="button" class="btn ghost">Cancel</button></div></form>';
+    const field = wrap.querySelector("input");
+    field.value = value || "";
+    const end = (v) => {
+      wrap.remove();
+      done(v);
+    };
+    wrap.querySelector("form").onsubmit = (e) => {
+      e.preventDefault();
+      if (field.value.trim()) end(field.value);
+    };
+    wrap.querySelector(".ghost").onclick = () => end(null);
+    wrap.addEventListener("click", (e) => e.target === wrap && end(null));
+    wrap.addEventListener("keydown", (e) => e.key === "Escape" && end(null));
+    document.body.append(wrap);
+    field.focus();
+  });
+}
+
 let toastTimer = 0;
 function toast(text) {
   const t = document.getElementById("toast");
@@ -358,40 +479,6 @@ function toast(text) {
 
 // --- Screens -----------------------------------------------------------------------------
 
-function drawPair(note) {
-  app.innerHTML =
-    '<div class="site"><div class="site-top"><img src="icon.svg" alt=""><span class="name">Rivet Cloud</span></div><main>' +
-    '<form id="pair" class="card pad stack" autocomplete="off">' +
-    "<div><h2>Pair This Phone</h2><p class=\"muted\">On a paired computer, open Devices and choose Pair a Device, then Phone. Type the code it shows.</p></div>" +
-    '<label class="field"><span>Pairing code</span><input class="input code" id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="000 000" maxlength="9" required></label>' +
-    '<label class="field"><span>This phone\'s name</span><input class="input" id="device" maxlength="60" required></label>' +
-    '<button class="btn accent big wide" id="pair-go">' + I("phone") + "Pair Phone</button>" +
-    '<div class="err" id="pair-err" role="alert">' + esc(note || "") + "</div>" +
-    "</form>" +
-    '<p class="hint">The code works once, for 2 minutes. A phone can read and write to your Rivets, but can\'t pair devices or sign in to providers.</p>' +
-    "</main></div>";
-  const device = $("#device");
-  device.value = /iPhone/.test(navigator.userAgent) ? "iPhone" : /iPad/.test(navigator.userAgent) ? "iPad" : /Android/.test(navigator.userAgent) ? "Android phone" : "Phone";
-  $("#code").addEventListener("input", (e) => {
-    const d = e.target.value.replace(/\D/g, "").slice(0, 6);
-    e.target.value = d.length > 3 ? d.slice(0, 3) + " " + d.slice(3) : d;
-  });
-  $("#pair").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const go = $("#pair-go");
-    go.disabled = true;
-    go.setAttribute("aria-busy", "true");
-    try {
-      await api("POST", "/api/v1/pair", { code: $("#code").value.replace(/\s/g, ""), device: device.value.trim(), browser: true });
-      await boot();
-    } catch (err) {
-      $("#pair-err").textContent = err.message;
-      go.disabled = false;
-      go.removeAttribute("aria-busy");
-    }
-  });
-}
-
 function drawUnreachable() {
   app.innerHTML =
     '<div class="app"><div class="banner">' + I("off") + '<div class="grow">Rivet Cloud isn\'t reachable. Your Rivets are still on the server.</div></div>' +
@@ -399,28 +486,44 @@ function drawUnreachable() {
     '<button class="btn accent" data-act="retry">' + I("refresh") + "Try Again</button></div></div></div>";
 }
 
-// Draws the whole app from the state. A chat keeps its scroll at the bottom if it was there, and
-// what's in the composer survives because the draft is kept as it's typed.
+// Which screen the state shows, so a redraw of the same one can keep its scroll and fields.
+function viewKey() {
+  if (!S.wide && S.conv) return "c:" + S.conv;
+  if (S.tab === "prefs") return "p:" + (S.page || "");
+  if (S.wide && S.tab === "rivets" && S.conv) return "c:" + S.conv;
+  if (S.tab === "bookmarks" && S.markEdit) return "m:" + (S.markEdit.id || "new");
+  if (S.tab === "notes" && S.note) return (S.note.editing ? "e:" : "n:") + S.note.vault + "/" + S.note.path + "|" + (S.vault || "");
+  if (S.tab === "notes") return "t:notes/" + (S.vault || "");
+  return "t:" + S.tab;
+}
+
+// Lists that keep their place when what's beside them changes.
+const KEEP = ["roster", "vaults", "notes", "prefs-nav"];
+
+// Draws the whole app from the state. Each list keeps its scroll, a chat stays at the bottom if it
+// was there, and what's in the composer survives because the draft is kept as it's typed. A form
+// and a Preferences page keep what's in them: a redraw changes only the ribbon or the tabs.
 function draw() {
   if (!S.me) return;
-  const old = $(".scroll");
-  const pinned = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 60;
-  const keep = old ? old.scrollTop : 0;
-  const view = S.conv ? "c:" + S.conv : S.tab === "bookmarks" && S.markEdit ? "m:" + (S.markEdit.id || "new") : S.tab === "notes" && S.note ? (S.note.editing ? "e:" : "n:") + S.note.vault + "/" + S.note.path : S.tab === "notes" ? "t:notes/" + (S.vault || "") : "t:" + S.tab;
-  // A form keeps what's typed in it: nothing redraws it until it's closed.
-  if ((view.startsWith("m:") || view.startsWith("e:")) && app.dataset.view === view) return;
+  const view = (S.wide ? "w" : "n") + viewKey();
+  const same = app.dataset.view === view;
+  if (same && /^[wn](m:|e:|p:.)/.test(view)) return drawNav();
+  const scrolls = {};
+  for (const el of app.querySelectorAll(".scroll[id]")) scrolls[el.id] = [el.scrollTop, el.scrollHeight - el.scrollTop - el.clientHeight < 60];
   const active = document.activeElement;
   const focused = active && (active.id === "say" || active.id === "mark-q" || active.id === "note-q") ? active.id : "";
   const sel = focused ? [active.selectionStart, active.selectionEnd] : null;
-  const sameView = app.dataset.view === view;
 
-  app.innerHTML = S.conv ? chatScreen() : '<div class="app"><div class="main">' + tabScreen() + "</div>" + tabBar() + "</div>";
+  app.innerHTML = layout();
   app.dataset.view = view;
   // Each calendar's color, set here since the page's policy allows no inline styles.
   for (const dot of app.querySelectorAll(".dot[data-color]")) if (dot.dataset.color) dot.style.background = dot.dataset.color;
 
-  const scroll = $(".scroll");
-  if (scroll) scroll.scrollTop = S.conv && (pinned || !sameView) ? scroll.scrollHeight : sameView ? keep : 0;
+  for (const el of app.querySelectorAll(".scroll[id]")) {
+    const was = scrolls[el.id];
+    if (el.id === "chat") el.scrollTop = !was || was[1] || !same ? el.scrollHeight : was[0];
+    else if (was && (same || KEEP.includes(el.id))) el.scrollTop = was[0];
+  }
   const say = $("#say");
   if (say) grow(say);
   const back = focused && document.getElementById(focused);
@@ -429,32 +532,62 @@ function draw() {
     back.setSelectionRange(sel[0], sel[1]);
   }
   const first = $("#m-name") || $("#note-title") || $("#note-text");
-  if (first && !sameView) first.focus();
+  if (first && !same) first.focus();
+  if (S.tab === "prefs" && S.page && !(!S.wide && S.conv)) showPage();
+}
+
+// The ribbon or the tabs alone, for a badge that changed while a form or a page is open.
+function drawNav() {
+  const nav = app.querySelector(".ribbon, .tabs");
+  if (nav) nav.outerHTML = S.wide ? ribbon() : tabBar();
+}
+
+function layout() {
+  if (!S.wide && S.conv) return '<div class="app"><div class="main">' + chatPane() + "</div></div>";
+  const body = S.tab === "prefs" ? prefsScreen() : appScreen();
+  if (S.wide) return '<div class="app wide">' + ribbon() + '<div class="main">' + body + "</div></div>";
+  return '<div class="app"><div class="main">' + body + "</div>" + tabBar() + "</div>";
 }
 
 function offlineBanner() {
   return S.online ? "" : '<div class="banner" role="status">' + I("off") + "<div class=\"grow\">Rivet Cloud isn't reachable. This shows the last you saw, and sending is off until it answers.</div></div>";
 }
 
+const asking = () => rivets().filter((r) => askFor(r)).length;
+
+// The wide window's apps, down its left edge, with Preferences at the foot.
+function ribbon() {
+  const item = (id, icon, label, badge, cls) =>
+    '<button class="' + (cls || "") + '" data-act="tab" data-tab="' + id + '" aria-current="' + (S.tab === id ? "page" : "false") + '" title="' + label + '" aria-label="' + label + '"><span class="ic">' + I(icon) + "</span>" + (cls ? "" : '<span class="lbl">' + label + "</span>") + (badge ? '<span class="badge">' + badge + "</span>" : "") + "</button>";
+  return '<nav class="ribbon" aria-label="Apps"><img class="logo" src="icon.svg" alt="">' + appsShown().map((a) => item(a.id, a.icon, a.label, a.id === "rivets" ? asking() : 0)).join("") + '<span class="grow"></span>' + item("prefs", "cog", "Preferences", 0, "cog") + "</nav>";
+}
+
 function tabBar() {
-  const asks = rivets().filter((r) => askFor(r)).length;
   const tab = (id, icon, label, badge) => '<button role="tab" data-act="tab" data-tab="' + id + '" aria-selected="' + (S.tab === id) + '"><span class="ic">' + I(icon) + "</span>" + label + (badge ? '<span class="badge">' + badge + "</span>" : "") + "</button>";
-  return '<nav class="tabs" role="tablist">' + tab("rivets", "chat", "Rivets", asks) + tab("board", "board", "Board") + tab("calendar", "cal", "Calendar") + tab("notes", "note", "Notes") + tab("bookmarks", "mark", "Bookmarks") + tab("server", "server", "Server") + "</nav>";
+  return '<nav class="tabs" role="tablist">' + appsShown().map((a) => tab(a.id, a.icon, a.label, a.id === "rivets" ? asking() : 0)).join("") + tab("prefs", "cog", "Preferences") + "</nav>";
 }
 
 function bar(title, sub, extra) {
   return '<header class="top"><h1 class="titles"><span class="ell">' + esc(title) + "</span>" + (sub ? '<span class="muted ell">' + esc(sub) + "</span>" : "") + "</h1>" + (extra || "") + "</header>";
 }
 
-function tabScreen() {
-  if (S.tab === "board") return bar("Board") + offlineBanner() + '<div class="scroll">' + boardList() + "</div>";
-  if (S.tab === "calendar") return bar("Calendar") + offlineBanner() + '<div class="scroll">' + agenda() + "</div>";
-  if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
-  if (S.tab === "notes") return S.note ? (S.note.editing ? noteForm() : noteScreen()) : S.vault ? noteList() : vaultList();
-  if (S.tab === "server") return bar("Server") + offlineBanner() + '<div class="scroll">' + serverPage() + "</div>";
-  return bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "") + offlineBanner() + '<div class="scroll">' + roster() + "</div>";
-}
+const emptyPane = (icon, title, text) => '<div class="scroll"><div class="empty"><div class="big-ic">' + I(icon) + '</div><div class="ttl">' + esc(title) + '</div><p class="muted">' + esc(text) + "</p></div></div>";
 
+function appScreen() {
+  if (!appsShown().length) return bar("Rivet Cloud") + '<div class="scroll"><div class="empty"><div class="big-ic">' + I("grid") + '</div><div class="ttl">Every app is off</div><p class="muted">Turn one on in Preferences, on the Apps page.</p><button class="btn accent" data-act="page" data-page="apps">' + I("cog") + "Open Apps</button></div></div>";
+  if (S.tab === "board") return bar("Board") + offlineBanner() + '<div class="scroll" id="board">' + boardList() + "</div>";
+  if (S.tab === "calendar") return bar("Calendar", "The next two weeks") + offlineBanner() + '<div class="scroll" id="cal">' + agenda() + "</div>";
+  if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
+  if (S.tab === "notes") {
+    const note = S.note ? (S.note.editing ? noteForm() : noteScreen()) : null;
+    if (!S.wide) return note || (S.vault ? noteList() : vaultList());
+    const list = S.vault ? noteList() : S.notes.vaults && S.notes.vaults.length ? emptyPane("folder", "Choose a vault", "Its notes show here.") : "";
+    return '<div class="split"><aside class="pane side narrow">' + vaultList() + '</aside><aside class="pane side">' + list + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", S.vault ? "It opens here, to read or to change." : "Choose a vault, then a note in it.")) + "</section></div>";
+  }
+  const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
+  if (!S.wide) return head;
+  return '<div class="split"><aside class="pane side">' + head + '</aside><section class="pane">' + (S.conv ? chatPane() : emptyPane("chat", "Choose a chat", "Pick a Rivet or a room to read the chat and write to it.")) + "</section></div>";
+}
 function lastLine(it) {
   const l = it.last;
   if (busy(it.conv) || (l && l.state === "working")) return '<span class="working">Working <span class="dots"><i></i><i></i><i></i></span></span>';
@@ -471,7 +604,7 @@ function roster() {
   for (const r of shown) {
     const ask = askFor(r);
     h +=
-      '<button class="item" data-act="open" data-conv="' + esc(r.conv) + '">' + face(r) +
+      '<button class="item" data-act="open" data-conv="' + esc(r.conv) + '" aria-current="' + (S.wide && S.conv === r.conv) + '">' + face(r) +
       '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(r.name) + (r.title ? ' <span class="sub">' + esc(r.title) + "</span>" : "") + '</span><span class="sub tnum">' + when(r.last && r.last.at) + "</span></span>" +
       '<span class="row"><span class="sub ell grow">' + lastLine(r) + "</span>" + (ask ? '<span class="chip warn">Needs you</span>' : "") + "</span></span></button>";
   }
@@ -482,7 +615,7 @@ function roster() {
     for (const room of rooms) {
       const members = (room.members || []).map(rivetBy).filter(Boolean).slice(0, 3);
       h +=
-        '<button class="item" data-act="open" data-conv="' + esc(room.conv) + '"><span class="faces">' + (members.map((m) => face(m, true)).join("") || face(null, true)) + "</span>" +
+        '<button class="item" data-act="open" data-conv="' + esc(room.conv) + '" aria-current="' + (S.wide && S.conv === room.conv) + '"><span class="faces">' + (members.map((m) => face(m, true)).join("") || face(null, true)) + "</span>" +
         '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(room.name) + '</span><span class="sub tnum">' + when(room.last && room.last.at) + "</span></span>" +
         '<span class="sub ell block">' + lastLine(room) + "</span></span></button>";
     }
@@ -500,13 +633,13 @@ function boardList() {
   let h = '<div class="cols">';
   order.forEach((col, n) => {
     const these = tasks.filter((t) => t.column === col.column);
-    h += '<div class="hd c' + (n % 4) + '"><span class="t">' + esc(col.column) + '</span><span class="sub">' + these.length + '</span></div><div class="list">';
+    h += '<section class="col"><div class="hd c' + (n % 4) + '"><span class="t">' + esc(col.column) + '</span><span class="sub">' + these.length + '</span></div><div class="list">';
     for (const t of these) {
       const r = rivetBy(t.rivet);
       const cls = /need|wait|block/i.test(t.state) ? "needs" : /work|doing|progress/i.test(t.state) ? "working" : /done/i.test(t.state) ? "done" : "";
       h += '<button class="bcard ' + cls + '"' + (t.conv ? ' data-act="open" data-conv="' + esc(t.conv) + '"' : "") + '><span class="ttl">' + esc(t.title) + "</span>" + (r ? '<span class="row small muted">' + face(r, true) + esc(r.name) + "</span>" : "") + "</button>";
     }
-    h += "</div>";
+    h += "</div></section>";
   });
   return h + "</div>";
 }
@@ -576,7 +709,7 @@ function findMark(id) {
 // The next clock for an edit made here: after this phone's last one and after the newest the
 // server has, so an edit made now wins over what this phone saw. The server moves one from the
 // future back to its own time.
-function tick() {
+function markClock() {
   const device = String((S.me && S.me.device && S.me.device.id) || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 32) || "phone";
   const c = recall(CLOCK) || { ms: 0, n: 0 };
   const seen = /^(\d{13})\.(\d{4})\./.exec((S.marks && S.marks.clock) || "");
@@ -591,7 +724,7 @@ function tick() {
 
 // Fields changed here, waiting to be sent, each as one change the way a computer sends it.
 function change(record, fields) {
-  for (const [field, value] of Object.entries(fields)) S.waiting.push({ record, field, value: String(value).replace(/[\r\n]+/g, " "), clock: tick() });
+  for (const [field, value] of Object.entries(fields)) S.waiting.push({ record, field, value: String(value).replace(/[\r\n]+/g, " "), clock: markClock() });
   remember(WAITING, S.waiting);
 }
 
@@ -620,7 +753,14 @@ async function noteFetch(method, path, body) {
   return res;
 }
 
-const fileUrl = (vault, path, base) => "/api/v1/notes/" + encodeURIComponent(vault) + "/file?path=" + encodeURIComponent(path) + (base == null ? "" : "&base=" + base);
+// A vault is known by its name, or one shared with this person by "/" and the share's id, as a
+// vault's name has no slash.
+const vaultUrl = (key) => (key.startsWith("/") ? "/api/v1/shared-notes/" + encodeURIComponent(key.slice(1)) : "/api/v1/notes/" + encodeURIComponent(key));
+const fileUrl = (vault, path, base) => vaultUrl(vault) + "/file?path=" + encodeURIComponent(path) + (base == null ? "" : "&base=" + base);
+const keyOf = (v) => v.key || v.name;
+const vaultOf = (key) => (S.notes.vaults || []).find((v) => keyOf(v) === key);
+const vaultName = (key) => (vaultOf(key) || { name: key }).name;
+const readOnly = (key) => Boolean((vaultOf(key) || {}).read_only);
 
 // Sends the saves waiting here, then reads the vaults and the open vault's notes again.
 async function loadNotes() {
@@ -630,11 +770,13 @@ async function loadNotes() {
     S.notesWaiting.shift();
     remember(NOTES_WAITING, S.notesWaiting.length ? S.notesWaiting : null);
   }
-  S.notes.vaults = (await api("GET", "/api/v1/notes")).vaults;
-  if (!S.vault && S.notes.vaults.length === 1) S.vault = S.notes.vaults[0].name;
+  const got = await api("GET", "/api/v1/notes");
+  S.notes.vaults = got.vaults.map((v) => Object.assign(v, { key: v.name })).concat((got.shared || []).map((v) => Object.assign(v, { key: "/" + v.share, read_only: v.access !== "edit" })));
+  if (S.vault && !vaultOf(S.vault)) S.vault = S.note = null;
+  if (!S.vault && S.notes.vaults.length && (S.wide || S.notes.vaults.length === 1)) S.vault = keyOf(S.notes.vaults[0]);
   if (S.vault) {
     const q = S.noteQuery.trim();
-    const got = await api("GET", "/api/v1/notes/" + encodeURIComponent(S.vault) + "/notes" + (q ? "?q=" + encodeURIComponent(q) : ""));
+    const got = await api("GET", vaultUrl(S.vault) + "/notes" + (q ? "?q=" + encodeURIComponent(q) : ""));
     if (!q) S.notes.lists[S.vault] = got.notes;
     else S.found = got.notes;
   }
@@ -708,14 +850,37 @@ async function saveNote(vault, path, base, text) {
   loadNotes().then(draw, () => draw());
 }
 
+// A computer adds vaults; a phone and a guest only use them.
+const makesVaults = () => S.me.device.scope === "full" && !guest();
+
 function vaultList() {
   const vaults = S.notes.vaults;
-  let h = bar("Notes") + offlineBanner() + '<div class="scroll">';
+  const add = makesVaults() ? '<button class="btn ghost icon tall" data-act="vault-new" aria-label="New Vault" title="New Vault">' + I("plus") + "</button>" : "";
+  let h = bar("Notes", vaults && vaults.length > 1 ? vaults.length + " vaults" : "", add) + offlineBanner() + '<div class="scroll" id="vaults">';
   if (!vaults) return h + '<div class="empty"><div class="spin"></div></div></div>';
-  if (!vaults.length) return h + '<div class="empty"><div class="big-ic">' + I("note") + '</div><div class="ttl">No vaults yet</div><p class="muted">Turn on Sync with Rivet Cloud for a vault in Rivet Notes\' Preferences on a computer.</p></div></div>';
-  h += '<div class="hd"><span class="t">Vaults</span></div><div class="boxed">';
-  for (const v of vaults) h += '<button class="item" data-act="vault" data-vault="' + esc(v.name) + '"><span class="tile">' + I("folder") + '</span><span class="grow"><span class="ttl ell block">' + esc(v.name) + '</span><span class="sub block">' + (v.notes === 1 ? "1 note" : v.notes + " notes") + "</span></span></button>";
-  return h + "</div></div>";
+  if (!vaults.length) return h + '<div class="empty"><div class="big-ic">' + I("note") + '</div><div class="ttl">No vaults yet</div><p class="muted">' + (guest() ? "Vaults people share with you show here." : "Turn on Sync with Rivet Cloud for a vault in Rivet Notes\' Preferences on a computer" + (makesVaults() ? ", or make one here." : ".")) + "</p>" + (makesVaults() ? '<button class="btn accent" data-act="vault-new">' + I("plus") + "New Vault</button>" : "") + "</div></div>";
+  const rows = (list) => list.map((v) => '<button class="item" data-act="vault" data-vault="' + esc(keyOf(v)) + '" aria-current="' + (S.wide && S.vault === keyOf(v)) + '"><span class="tile">' + I(v.share ? "share" : "folder") + '</span><span class="grow"><span class="ttl ell block">' + esc(v.name) + '</span><span class="sub ell block">' + esc((v.notes === 1 ? "1 note" : v.notes + " notes") + (v.share ? " · from " + v.by + (v.read_only ? ", to read" : "") : "")) + "</span></span></button>").join("");
+  const mine = vaults.filter((v) => !v.share), theirs = vaults.filter((v) => v.share);
+  if (mine.length) h += '<div class="hd"><span class="t">Vaults</span></div><div class="boxed">' + rows(mine) + "</div>";
+  if (theirs.length) h += '<div class="hd c1"><span class="t">Shared with me</span></div><div class="boxed">' + rows(theirs) + "</div>";
+  return h + '<div class="gap"></div></div>';
+}
+
+// Makes a vault on the server. Rivet Notes on a computer syncs with it once a vault of the same
+// name there has Sync with Rivet Cloud on.
+async function newVault() {
+  const name = await askText("New vault", "Name", "", "Make Vault", "To have it on a computer too, turn on Sync with Rivet Cloud for a vault of the same name in Rivet Notes.");
+  if (name == null) return;
+  try {
+    const made = await api("POST", "/api/v1/notes", { name: name.trim() });
+    S.vault = made.name;
+    S.note = null;
+    S.noteQuery = "";
+    await loadNotes();
+    draw();
+  } catch (e) {
+    toast(e.message);
+  }
 }
 
 function noteRows(notes) {
@@ -730,14 +895,14 @@ function noteRows(notes) {
 }
 
 function noteList() {
-  const many = (S.notes.vaults || []).length > 1;
+  const many = (S.notes.vaults || []).length > 1 || makesVaults();
   const back = many ? '<button class="btn ghost icon tall back" data-act="vaults" aria-label="Vaults">' + I("back") + "</button>" : "";
-  const add = '<button class="btn ghost icon tall" data-act="note-new" aria-label="New Note">' + I("plus") + "</button>";
+  const add = readOnly(S.vault) ? '<span class="chip">To read</span>' : '<button class="btn ghost icon tall" data-act="note-new" aria-label="New Note" title="New Note">' + I("plus") + "</button>";
   const list = S.notes.lists[S.vault];
   const waiting = S.notesWaiting.length ? '<div class="banner info" role="status">' + I("info") + '<div class="grow">' + (S.notesWaiting.length === 1 ? "1 note waits" : S.notesWaiting.length + " notes wait") + " for Rivet Cloud, and syncs when it answers.</div></div>" : "";
   const rows = S.noteQuery.trim() ? (S.found ? noteRows(S.found) : '<div class="empty"><div class="spin"></div></div>') : list ? noteRows(list) : '<div class="empty"><div class="spin"></div></div>';
   return (
-    '<header class="top">' + back + '<h1 class="titles"><span class="ell">' + esc(S.vault) + '</span><span class="muted ell">' + (list ? (list.length === 1 ? "1 note" : list.length + " notes") : "") + "</span></h1>" + add + "</header>" +
+    '<header class="top">' + back + '<h1 class="titles"><span class="ell">' + esc(vaultName(S.vault)) + '</span><span class="muted ell">' + (list ? (list.length === 1 ? "1 note" : list.length + " notes") : "") + "</span></h1>" + add + "</header>" +
     offlineBanner() + waiting +
     '<div class="search"><input id="note-q" class="input" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off" value="' + esc(S.noteQuery) + '"></div>' +
     '<div class="scroll" id="notes">' + rows + "</div>"
@@ -831,14 +996,15 @@ function noteTitle(n) {
 
 function noteScreen() {
   const n = S.note;
-  const head = '<header class="top"><button class="btn ghost icon tall back" data-act="note-back" aria-label="Back">' + I("back") + '</button><h1 class="titles"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(n.vault + (n.path.includes("/") ? " › " + n.path.slice(0, n.path.lastIndexOf("/")) : "")) + '</span></h1><button class="btn ghost icon tall" data-act="note-edit" aria-label="Edit"' + (n.text == null ? " disabled" : "") + ">" + I("edit") + "</button></header>";
-  return head + offlineBanner() + '<div class="scroll"><article class="md">' + (n.text == null ? '<div class="empty"><div class="spin"></div></div>' : markdown(n.text)) + '</article><div class="gap"></div></div>';
+  const head = '<header class="top"><button class="btn ghost icon tall back" data-act="note-back" aria-label="Back">' + I("back") + '</button><h1 class="titles"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(vaultName(n.vault) + (n.path.includes("/") ? " › " + n.path.slice(0, n.path.lastIndexOf("/")) : "")) + '</span></h1><button class="btn ghost icon tall" data-act="note-edit" aria-label="Edit" title="Edit"' + (n.text == null || readOnly(n.vault) ? " disabled" : "") + ">" + I("edit") + "</button></header>";
+  const body = n.text == null ? '<div class="empty"><div class="spin"></div></div>' : readOnly(n.vault) ? markdown(n.text).replace(/data-act="tick"/g, 'data-act="tick" disabled') : markdown(n.text);
+  return head + offlineBanner() + '<div class="scroll" id="note"><article class="md">' + body + '</article><div class="gap"></div></div>';
 }
 
 function noteForm() {
   const n = S.note;
   return (
-    bar(n.isNew ? "New note" : noteTitle(n), n.isNew ? n.vault : "Editing") +
+    bar(n.isNew ? "New note" : noteTitle(n), n.isNew ? vaultName(n.vault) : "Editing") +
     offlineBanner() +
     '<form class="mform nform" id="note-form" novalidate>' +
     (n.isNew ? '<label class="field"><span>Title</span><input class="input" id="note-title" autocomplete="off"></label>' : "") +
@@ -875,7 +1041,7 @@ async function submitNote() {
   if (text !== n.text) return saveNote(n.vault, n.path, n.version, text);
 }
 
-async function tick(line) {
+async function tickTask(line) {
   const n = S.note;
   if (!n || n.text == null) return;
   const lines = n.text.split("\n");
@@ -908,18 +1074,18 @@ function markList() {
     const links = g.links.filter((l) => !q || [l.title, l.url, l.note, (l.tags || []).join(" ")].join(" ").toLowerCase().includes(q));
     if (!links.length) return;
     shown += links.length;
-    h += '<div class="hd c' + (gi % 4) + '"><span class="t">' + esc((g.icon ? g.icon + " " : "") + (g.name || "Bookmarks")) + '</span><span class="sub">' + links.length + '</span></div><div class="boxed">';
+    h += '<section class="group"><div class="hd c' + (gi % 4) + '"><span class="t">' + esc((g.icon ? g.icon + " " : "") + (g.name || "Bookmarks")) + '</span><span class="sub">' + links.length + '</span></div><div class="boxed">';
     for (const l of links) {
       const title = l.title || l.url;
       const inner = '<span class="tile c' + (gi % 4) + '">' + esc(([...title.trim()][0] || "?").toUpperCase()) + '</span><span class="grow"><span class="ttl ell block">' + esc(title) + '</span><span class="sub ell block">' + esc([l.host, l.note].filter(Boolean).join(" · ")) + "</span></span>";
       const open = /^(https?|ftp):\/\//i.test(l.url) ? '<a class="go" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + inner + "</a>" : '<span class="go">' + inner + "</span>";
       h += '<div class="item mark">' + open + '<button class="btn ghost icon" data-act="mark-edit" data-id="' + esc(l.id) + '" aria-label="Change ' + esc(title) + '">' + I("edit") + "</button></div>";
     }
-    h += "</div>";
+    h += "</div></section>";
   });
   if (!shown && q) return '<div class="empty"><div class="ttl">No bookmarks match</div><p class="muted">Try other words, or clear the search.</p></div>';
   if (!shown) return '<div class="empty"><div class="big-ic">' + I("mark") + '</div><div class="ttl">No bookmarks yet</div><p class="muted">Turn on Sync bookmarks in Rivet Bookmarks\' Preferences, or add one here.</p><button class="btn accent" data-act="mark-new">' + I("plus") + "Add a Bookmark</button></div>";
-  return h + '<p class="muted foot">Your start page with these bookmarks is at ' + esc(location.host) + '/start.</p><div class="gap"></div>';
+  return '<div class="groups">' + h + '</div><p class="muted foot">Your start page with these bookmarks is at ' + esc(location.host) + '/start.</p><div class="gap"></div>';
 }
 
 function openMark(id, given) {
@@ -994,30 +1160,7 @@ async function removeMark() {
   await afterMarkEdit();
 }
 
-function serverPage() {
-  const d = (S.me && S.me.device) || {};
-  const look = document.documentElement.dataset.look, theme = document.documentElement.dataset.theme;
-  let saved = null;
-  try {
-    saved = localStorage.getItem("rivet-cloud-theme");
-  } catch (e) {}
-  const seg = (act, value, label, on) => '<button data-act="' + act + '" data-value="' + value + '" aria-pressed="' + on + '">' + label + "</button>";
-  return (
-    '<div class="hd"><span class="t">This phone</span></div><div class="boxed">' +
-    '<div class="setrow"><span class="face">' + I("phone") + '</span><div class="grow"><div class="ttl ell">' + esc(d.name || "This phone") + '</div><div class="sub ell">' + esc(location.host) + (S.me && S.me.person ? " · " + esc(S.me.person.name || "") : "") + "</div></div>" + (d.scope === "phone" ? '<span class="chip accent">Phone</span>' : '<span class="chip">Computer</span>') + "</div>" +
-    pushRow() +
-    (S.installer ? '<div class="setrow"><div class="grow"><div class="ttl">Add to home screen</div><div class="sub">Opens full screen, with its own icon.</div></div><button class="btn accent" data-act="install">Install</button></div>' : "") +
-    "</div>" +
-    '<div class="hd c2"><span class="t">Look</span></div><div class="boxed">' +
-    '<div class="setrow"><div class="grow ttl">Style</div><div class="seg">' + seg("look", "modern", "Modern", look === "modern") + seg("look", "retro", "Retro", look === "retro") + "</div></div>" +
-    '<div class="setrow"><div class="grow ttl">Theme</div><div class="seg">' + seg("theme", "", "Auto", !saved) + seg("theme", "light", "Light", saved === "light") + seg("theme", "dark", "Dark", saved === "dark") + "</div></div>" +
-    "</div>" +
-    '<div class="hd c3"><span class="t">Leave</span></div><div class="boxed"><div class="setrow"><div class="grow"><div class="ttl">Forget this phone</div><div class="sub">Signs this phone out. Pair it again with a new code.</div></div><button class="btn dangertext" data-act="forget">' + I("door") + "Forget</button></div></div>" +
-    '<div class="gap"></div>'
-  );
-}
-
-function chatScreen() {
+function chatPane() {
   const key = S.conv;
   const r = rivets().find((x) => x.conv === key);
   const room = !r && (S.ov && S.ov.rooms || []).find((x) => x.conv === key);
@@ -1026,9 +1169,9 @@ function chatScreen() {
   const title = r ? r.name : room ? room.name : (c && c.title) || "Side conversation";
   const sub = r ? r.title : room ? (room.members || []).map(nameOf).join(", ") : "Between two Rivets";
   const working = busy(key) || (c && Object.values(c.lines).some((l) => l.state === "working"));
-  let h = '<div class="app"><div class="main">' + bar(title, sub) + offlineBanner();
+  let h = bar(title, sub) + offlineBanner();
   h = h.replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="back" aria-label="Back">' + I("back") + "</button>" + (r ? face(r, true) : ""));
-  h += '<div class="scroll"><div class="conv">';
+  h += '<div class="scroll" id="chat"><div class="conv">';
   if (!c) h += '<div class="empty"><div class="spin"></div></div>';
   else {
     if (c.from > 0) h += '<div class="day">Earlier messages are in Riveting on a computer.</div>';
@@ -1039,8 +1182,7 @@ function chatScreen() {
   const ask = r && askFor(r);
   if (ask) h += askCard(r, ask);
   h += "</div></div>";
-  h += composer(key, side, working, r);
-  return h + "</div></div>";
+  return h + composer(key, side, working, r);
 }
 
 function askCard(r, ask) {
@@ -1105,8 +1247,12 @@ function b64bytes(s) {
 async function setPush(on) {
   const reg = await S.reg;
   S.push.busy = true;
-  draw();
+  showPage();
   try {
+    if (!reg.active) {
+      const w = reg.installing || reg.waiting;
+      await new Promise((done) => w.addEventListener("statechange", () => w.state === "activated" && done()));
+    }
     const old = await reg.pushManager.getSubscription();
     if (on) {
       if ((await Notification.requestPermission()) !== "granted") {
@@ -1123,18 +1269,18 @@ async function setPush(on) {
       S.push.state = "off";
     }
   } catch (e) {
-    toast(e instanceof Failed ? e.message : "Notifications couldn't be turned " + (on ? "on" : "off") + " on this phone.");
+    toast(e instanceof Failed ? e.message : "Notifications couldn't be turned " + (on ? "on" : "off") + " on this device.");
   }
   S.push.busy = false;
-  draw();
+  showPage();
 }
 
 function pushRow() {
   const p = S.push;
   const row = (sub, button) => '<div class="setrow"><div class="grow"><div class="ttl">Notifications</div><div class="sub">' + sub + "</div></div>" + (button || "") + "</div>";
   if (!p) return row('<span class="spin"></span>');
-  if (p.state === "unsupported") return row("Add this app to your home screen to turn on notifications.");
-  if (p.state === "blocked") return row("Notifications are blocked for this app. Allow them in your phone's settings.");
+  if (p.state === "unsupported") return row(S.me.device.scope === "phone" ? "Add this app to your home screen to turn on notifications." : "This browser can't show notifications from Rivet Cloud.");
+  if (p.state === "blocked") return row("Notifications are blocked here. Allow them in your browser's or phone's settings.");
   const attrs = (p.busy || !S.online ? " disabled" : "") + (p.busy ? ' aria-busy="true"' : "");
   if (p.state === "on") return row("When a Rivet answers or needs you.", '<button class="btn" data-act="push-off"' + attrs + ">Turn Off</button>");
   return row("When a Rivet answers or needs you.", '<button class="btn accent" data-act="push-on"' + attrs + ">Turn On</button>");
@@ -1150,6 +1296,7 @@ function grow(t) {
 async function openConv(key) {
   if (S.conv !== key) history.pushState({ conv: key }, "");
   S.conv = key;
+  if (S.wide) S.tab = "rivets";
   looking();
   draw();
   try {
@@ -1191,10 +1338,12 @@ app.addEventListener("click", async (e) => {
   if (act === "open") return openConv(el.dataset.conv);
   if (act === "back") return history.back();
   if (act === "tab") {
+    if (S.tab === el.dataset.tab && S.tab === "prefs" && !S.wide && S.page) S.page = null;
     S.tab = el.dataset.tab;
+    if (S.tab === "prefs" && S.wide && !S.page) S.page = pages()[0][0];
     draw();
     if (S.tab === "board") await loadBoard().then(draw, (err) => toast(err.message));
-    if (S.tab === "server") await loadPush().then(draw, () => {});
+    if (S.tab === "rivets" && S.wide && S.conv) await loadConv(S.conv).then(draw, () => {});
     if (S.tab === "calendar") await loadCalendar().then(draw, (err) => toast(err.message));
     if (S.tab === "bookmarks") await syncMarks().then(draw, (err) => (err.status === 0 && S.marks ? draw() : toast(err.message)));
     if (S.tab === "notes") await loadNotes().then(draw, (err) => (err.status === 0 && S.notes.vaults ? draw() : toast(err.message)));
@@ -1208,6 +1357,18 @@ app.addEventListener("click", async (e) => {
     return loadNotes().then(draw, (err) => (err.status === 0 ? draw() : toast(err.message)));
   }
   if (act === "note") return openNote(S.vault, el.dataset.path);
+  if (act === "vault-new") return newVault();
+  if (act === "push-on" || act === "push-off") return setPush(act === "push-on");
+  if (act === "install" && S.installer) {
+    S.installer.prompt();
+    S.installer = null;
+    return showPage();
+  }
+  if (act === "page") return openPage(el.dataset.page);
+  if (act === "pages") {
+    S.page = null;
+    return draw();
+  }
   if (act === "note-back") {
     S.note = null;
     draw();
@@ -1225,7 +1386,7 @@ app.addEventListener("click", async (e) => {
     S.note = S.note && !S.note.isNew ? Object.assign({}, S.note, { editing: false }) : null;
     return draw();
   }
-  if (act === "tick") return tick(+el.dataset.line);
+  if (act === "tick") return tickTask(+el.dataset.line);
   if (act === "mark-new" || act === "mark-edit") return openMark(act === "mark-edit" ? el.dataset.id : "");
   if (act === "mark-cancel") {
     S.markEdit = null;
@@ -1240,31 +1401,6 @@ app.addEventListener("click", async (e) => {
     const r = rivetBy(el.dataset.rivet);
     if (r) delete S.asks[r.id], delete S.asks[r.name];
     return draw();
-  }
-  if (act === "look" || act === "theme") {
-    const html = document.documentElement;
-    try {
-      if (el.dataset.value) localStorage.setItem("rivet-cloud-" + act, el.dataset.value);
-      else localStorage.removeItem("rivet-cloud-" + act);
-    } catch (err) {}
-    if (act === "look") html.dataset.look = el.dataset.value;
-    else html.dataset.theme = el.dataset.value || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
-    return draw();
-  }
-  if (act === "install" && S.installer) {
-    S.installer.prompt();
-    S.installer = null;
-    return draw();
-  }
-  if (act === "push-on" || act === "push-off") return setPush(act === "push-on");
-  if (act === "forget") {
-    if (!confirm("Forget this phone? It's signed out, and pairing it again needs a new code.")) return;
-    try {
-      await api("DELETE", "/api/v1/devices/" + encodeURIComponent(S.me.device.id));
-      signedOut();
-    } catch (err) {
-      toast(err.message);
-    }
   }
 });
 
@@ -1311,7 +1447,13 @@ app.addEventListener("keydown", (e) => {
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
   S.installer = e;
-  if (S.tab === "server") draw();
+  if (S.tab === "prefs") showPage();
+});
+// A window made wide or narrow changes between the ribbon and the tabs.
+matchMedia("(min-width: 900px)").addEventListener("change", (m) => {
+  S.wide = m.matches;
+  if (S.wide && S.tab === "prefs" && !S.page) S.page = pages()[0][0];
+  draw();
 });
 window.addEventListener("online", () => S.me && refresh());
 document.addEventListener("visibilitychange", looking);
