@@ -59,7 +59,7 @@ fn version(db: &Connection, instance: &str) -> Result<i64, Error> {
     Ok(db.query_row("SELECT COALESCE(MAX(version), 0) FROM bookmark_fields WHERE instance = ?1", [instance], |r| r.get(0))?)
 }
 
-fn book(db: &Connection, instance: &str) -> Result<Book, Error> {
+pub(crate) fn book(db: &Connection, instance: &str) -> Result<Book, Error> {
     Ok(sync::build(&records(db, instance)?, &Book::default()))
 }
 
