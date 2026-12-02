@@ -41,9 +41,10 @@ Here now:
 - **Settings sync.** See [Settings](#settings).
 - **AI agents (MCP).** See [AI agents](#ai-agents).
 - **Teammates.** See [Teammates](#teammates).
+- **Shares.** See [Shares](#shares).
 
-Not yet, each in its own later version: Rivet computers on the server, and sharing single things
-(a room, a vault, a calendar) with guests. Calendars and contacts don't have free/busy or invitations
+Not yet, each in its own later version: Rivet computers on the server, and sharing a room, a
+calendar, an address book or a bookmarks group. Calendars and contacts don't have free/busy or invitations
 between people yet.
 
 ## Calendars and contacts
@@ -154,6 +155,32 @@ teammate joins on becomes their first computer.
 
 Restoring an export on another Rivet Cloud isn't built yet; the file holds the plain folders the
 desktop apps read.
+
+## Shares
+
+Share a Notes vault with one person, to read or to read and change, without giving them a Rivet
+Cloud of their own. Under Shares on the server's page, choose Share a Vault, then someone already
+on the server or Someone new, with an invite. An invite works like a teammate's (a link or an
+eight-letter code, once, for 1 to 7 days), and whoever joins with it is a **guest**: their devices,
+what's shared with them and their own activity, nothing else.
+
+- **Where it lives.** The vault stays in the sharer's instance and counts toward the sharer's
+  storage. A share is a row (the vault, the person, read or edit) checked on every request, so
+  stopping a share ends the access at once and nothing is copied anywhere.
+- **In Rivet Notes.** The vault shows under Shared with me on the Vaults page of Preferences; Add
+  to Notes keeps a copy that syncs. Shared to read, Notes sends nothing: a note changed there keeps
+  the server's copy and saves the change beside it on that computer only. When the share ends,
+  sync stops and the copy stays.
+- **What a share never gives.** Anything outside the vault: the sharer's Rivets, chats, other
+  vaults, calendars, bookmarks or provider sign-ins.
+- **Ending it.** The sharer can change read or edit, or stop sharing; the guest can leave a share.
+  Removing someone ends what they shared and what was shared with them. A guest keeps nothing on
+  the server, so removing one, or one leaving, is immediate.
+- **Activity** says who shared with whom, never what.
+
+The phone app's Notes tab doesn't show shared vaults yet. When rooms can be shared, a shared
+room's Rivets will answer on the room owner's provider sign-ins, and the Share screen will say so
+before anything is shared.
 
 ## AI agents
 
@@ -333,9 +360,9 @@ its own script can't read.
 | `GET /api/v1/devices` | Your devices |
 | `GET /api/v1/people` | Everyone on the server with their role, devices, size and limits, and the invites still open, for the owner and admins; anyone else gets only themselves. `owner` is the owner's name |
 | `POST /api/v1/invites` | `{"name", "hours", "limits"}`, owner or admin, from a computer: an invite's `code` and `path` (`/join#SECRET`), shown once. `limits` is `{"storage" (bytes), "devices", "rivets", "providers"}`, each `null` for no limit |
-| `DELETE /api/v1/invites/ID` | Cancels an invite |
-| `POST /api/v1/join/look` | `{"code"}`, the code or the link's secret: who made the invite |
-| `POST /api/v1/join` | `{"code", "name", "device"}`: makes the teammate, their instance and this device, a computer; answers with its token |
+| `DELETE /api/v1/invites/ID` | Cancels an invite: the owner or an admin any, anyone else their own |
+| `POST /api/v1/join/look` | `{"code"}`, the code or the link's secret: who made the invite, and for a share (`role: "guest"`) what it shares |
+| `POST /api/v1/join` | `{"code", "name", "device"}`: makes the teammate and their instance, or the guest and their share, and this device, a computer; answers with its token |
 | `PATCH /api/v1/people/ID` | Owner or admin: `{"role": "admin" or "teammate"}` and `{"limits"}`. No one changes their own limits |
 | `POST /api/v1/people/ID/owner` | The owner: makes an admin the owner, and becomes an admin |
 | `DELETE /api/v1/people/ID` | Owner or admin: removes someone. Their devices stop at once; what they kept is deleted after 30 days |
@@ -343,6 +370,11 @@ its own script can't read.
 | `DELETE /api/v1/people/ID/instance` | Owner or admin: deletes what someone removed kept, now |
 | `GET /api/v1/me/export` | From a computer: your own things, as a .tar.gz |
 | `POST /api/v1/me/leave` | Leaves the server (not the owner). `{"now": true}` deletes what you kept at once |
+| `GET /api/v1/shares` | `mine` (what you share, with whom), `with_me` (what's shared with you, and by whom), your open `invites` to shares, the `people` you can share with, and `can_share` |
+| `POST /api/v1/shares` | `{"kind": "vault", "thing", "access": "read" or "edit"}` from a computer, with `"person"` (someone on the server) or `"name"` and `"hours"` for an invite, whose `code` and `path` are shown once |
+| `PATCH /api/v1/shares/ID` | The sharer: `{"access": "read" or "edit"}` |
+| `DELETE /api/v1/shares/ID` | The sharer stops sharing, or the person it's shared with leaves it |
+| `GET /api/v1/shared-notes/ID/changes`, `/notes`, `/file` | A vault shared with you, through its share: the same calls as `/api/v1/notes/VAULT/…`. Shared to read, `PUT` and `DELETE` answer 403 |
 | `GET /api/v1/audit` | The activity log, newest first: everyone's for the owner and admins, your own otherwise |
 | `DELETE /api/v1/devices/ID` | Forgets a device; a phone may forget only itself |
 | `PATCH /api/v1/devices/ID` | From a computer: renames a device (`name`), or makes a computer a phone (`kind: "phone"`), which narrows its token at once. A phone can't become a computer; pair it again instead. Your last computer can't become a phone |

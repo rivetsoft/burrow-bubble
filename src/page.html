@@ -96,6 +96,8 @@
   label { display: block; font-size: 13px; color: var(--weak); margin: 14px 0 6px; }
   input { width: 100%; min-height: 44px; padding: 10px 12px; border-radius: var(--r-sm); border: var(--line-w) solid var(--line); background: var(--field); color: var(--fg); outline: none; }
   input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  select { width: 100%; min-height: 44px; padding: 10px 12px; border-radius: var(--r-sm); border: var(--line-w) solid var(--line); background: var(--field); color: var(--fg); font: inherit; outline: none; }
+  select:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   html[data-look="retro"] input { border-color: var(--outline); }
   input.code { font: 600 28px/1 var(--mono); letter-spacing: .18em; text-align: center; }
 
@@ -170,7 +172,9 @@
   #pairing.expired .qr, #pairing.expired .link { display: none; }
   #pairing.expired .timer { color: var(--bad); font-weight: 600; }
   #dav, #providers { margin-top: 32px; }
-  #people-box, #activity { margin-top: 32px; }
+  #people-box, #shares, #activity { margin-top: 32px; }
+  .pair-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
+  @media (max-width: 420px) { .pair-fields { grid-template-columns: 1fr; } }
   .limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 14px; }
   .limits .provs { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 22px; }
   .limits .provs > span { width: 100%; font-size: 13px; color: var(--weak); margin: 14px 0 0; }
@@ -207,6 +211,7 @@
   <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></symbol>
   <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></symbol>
 </svg>
 <header class="top">
@@ -266,7 +271,7 @@
     <input id="join-name" autocomplete="name" required>
     <label for="join-device">This device's name</label>
     <input id="join-device" required>
-    <p class="hint">You get your own Rivets, notes, calendars and bookmarks here, kept apart from everyone else's.</p>
+    <p class="hint" id="join-what">You get your own Rivets, notes, calendars and bookmarks here, kept apart from everyone else's.</p>
     <button class="btn accent big wide" id="join-go">Join</button>
     <p class="error" role="alert"></p>
   </form>
@@ -323,6 +328,42 @@
         <p class="timer" id="inv-timer" role="status"></p>
         <p class="link" id="inv-link"></p>
         <div class="acts-end"><button type="button" class="btn" id="inv-done">Done</button></div>
+      </div>
+    </div>
+    <div id="shares">
+      <div class="head">
+        <div><h2>Shares</h2><p class="note" id="shares-note"></p></div>
+        <span class="acts"><button type="button" class="btn" id="sh-open"><svg class="i"><use href="#i-plus"/></svg>Share a Vault</button></span>
+      </div>
+      <ul id="share-list" hidden></ul>
+      <form class="card" id="sh-make" hidden>
+        <h3>Share a vault</h3>
+        <p class="note" style="margin:0">They see this vault and nothing else of yours: not your Rivets, chats or provider sign-ins. It stays in your Rivet Cloud and counts toward your storage.</p>
+        <div class="pair-fields">
+          <div><label for="sh-vault">Vault</label><select id="sh-vault"></select></div>
+          <div><label for="sh-access">They can</label><select id="sh-access"><option value="read">Read it</option><option value="edit">Read and change it</option></select></div>
+        </div>
+        <label for="sh-who">With</label>
+        <select id="sh-who"></select>
+        <div id="sh-new">
+          <div class="pair-fields">
+            <div><label for="sh-name">Who it's for</label><input id="sh-name" placeholder="Sam"></div>
+            <div><label for="sh-days">Days the invite works, 1 to 7</label><input id="sh-days" type="number" min="1" max="7" value="1"></div>
+          </div>
+          <p class="hint">They join as a guest, with no Rivet Cloud of their own.</p>
+        </div>
+        <p class="error" role="alert"></p>
+        <div class="acts-end"><button type="button" class="btn ghost" id="sh-cancel">Cancel</button><button class="btn accent" id="sh-go">Share</button></div>
+      </form>
+      <div class="card" id="sh-made" hidden>
+        <span class="tag yellow">Share</span>
+        <h3 id="sh-made-title"></h3>
+        <p class="note" style="margin:0">Send them the link, or have them open this server's address followed by /join and enter the code. It works once.</p>
+        <div id="sh-qr"></div>
+        <p class="code" id="sh-code"></p>
+        <p class="timer" id="sh-timer" role="status"></p>
+        <p class="link" id="sh-link"></p>
+        <div class="acts-end"><button type="button" class="btn" id="sh-done">Done</button></div>
       </div>
     </div>
     <div id="providers" hidden>
@@ -651,11 +692,18 @@ async function load() {
     li.append(icon(d.kind === "phone" ? "phone" : "computer"), text, acts, edit);
     list.append(li);
   }
+  // A guest has no Rivet Cloud of their own: only what's shared with them, their devices and their activity.
+  const guest = me.person.role === "guest";
+  for (const id of ["dav", "start", "agents"]) $(id).hidden = guest;
   await people(me);
-  await providers(me);
-  await passwords(me);
-  await startLinks(me);
-  await agents(me);
+  await shares(me);
+  if (guest) $("providers").hidden = true;
+  else {
+    await providers(me);
+    await passwords(me);
+    await startLinks(me);
+    await agents(me);
+  }
   await activity(me);
   show("paired");
 }
@@ -993,14 +1041,17 @@ async function people(me) {
   const manages = me.device.scope === "full" && (me.person.role === "owner" || me.person.role === "admin");
   const got = await api("GET", "/api/v1/people");
   $("people-note").textContent = manages
-    ? "Everyone with their own Rivet Cloud on this server. You see how much each one keeps, never what's in it."
-    : "Your own Rivet Cloud, on " + got.owner + "'s server. " + got.owner + " sets its limits.";
+    ? "Everyone on this server. You see how much each one keeps, never what's in it."
+    : me.person.role === "guest"
+      ? "You're a guest on " + got.owner + "'s server, and see only what people share with you."
+      : "Your own Rivet Cloud, on " + got.owner + "'s server. " + got.owner + " sets its limits.";
   $("inv-open").hidden = !manages;
   if (!$("inv-limits").childElementCount) limitsBox($("inv-limits"), got.defaults);
   const list = $("people");
   list.replaceChildren();
   for (const p of got.people) list.append(personRow(me, p, manages));
-  for (const v of got.invites) list.append(inviteRow(v));
+  // Your own invites to shares are listed under Shares.
+  for (const v of got.invites) if (!(v.share && v.by === me.person.name)) list.append(inviteRow(v));
 }
 
 // A button that asks once, then does it: the row says what will happen in the meantime.
@@ -1028,14 +1079,14 @@ function personRow(me, p, manages) {
   name.textContent = p.name;
   const chip = document.createElement("span");
   chip.className = p.role === "owner" ? "chip ok" : "chip";
-  chip.textContent = p.this_person ? "You" : { owner: "Owner", admin: "Admin", teammate: "Teammate" }[p.role];
+  chip.textContent = p.this_person ? "You" : { owner: "Owner", admin: "Admin", teammate: "Teammate", guest: "Guest" }[p.role];
   if (p.this_person || p.role !== "teammate") name.append(chip);
   const sub = document.createElement("span");
   sub.className = "sub";
   const days = p.delete_at ? Math.max(1, Math.ceil((p.delete_at - serverNow()) / 86400)) : 0;
   sub.textContent = p.left
     ? "Gone · what they kept here is deleted in " + days + (days === 1 ? " day" : " days")
-    : limitWords(p) + (p.last_seen ? " · seen " + ago(p.last_seen) : "");
+    : (p.role === "guest" ? "Guest · " + p.devices + (p.devices === 1 ? " device" : " devices") : limitWords(p)) + (p.last_seen ? " · seen " + ago(p.last_seen) : "");
   text.append(name, sub);
   const acts = document.createElement("span");
   acts.className = "acts";
@@ -1072,10 +1123,12 @@ function personRow(me, p, manages) {
     a.className = "btn ghost";
     a.href = "/api/v1/me/export";
     a.textContent = "Export My Things";
+    a.hidden = p.role === "guest";
     acts.append(a);
     const k = keep();
     const go = button("Leave This Server", "btn");
-    sure(li, name, sub, go, "Leave", "Leave " + "this server?", "Every device of yours is signed out at once. What you keep here is deleted in 30 days, so export it first.", async () => {
+    const then = p.role === "guest" ? "Every device of yours is signed out at once, and nothing shared with you can be reached from them." : "Every device of yours is signed out at once. What you keep here is deleted in 30 days, so export it first.";
+    sure(li, name, sub, go, "Leave", "Leave " + "this server?", then, async () => {
       await api("POST", "/api/v1/me/leave", {});
       location.replace("/pair");
     });
@@ -1084,6 +1137,8 @@ function personRow(me, p, manages) {
     const k = keep();
     const limits = button("Limits…", "btn ghost");
     const role = button(p.role === "admin" ? "Make Teammate" : "Make Admin", "btn ghost");
+    // A guest has no Rivet Cloud here, so no limits or role to change.
+    limits.hidden = role.hidden = p.role === "guest";
     role.onclick = async () => {
       try {
         await api("PATCH", "/api/v1/people/" + p.id, { role: p.role === "admin" ? "teammate" : "admin" });
@@ -1143,7 +1198,7 @@ function inviteRow(v) {
   text.className = "text";
   const name = document.createElement("span");
   name.className = "ttl";
-  name.textContent = v.name ? "Invite for " + v.name : "Invite";
+  name.textContent = (v.share ? "Invite to a share" : "Invite") + (v.name ? " for " + v.name : "");
   const sub = document.createElement("span");
   sub.className = "sub";
   const hours = Math.max(1, Math.round((v.expires - serverNow()) / 3600));
@@ -1205,6 +1260,111 @@ $("inv-make").onsubmit = async (ev) => {
   } catch (e) { fail($("inv-make"), e); } finally { $("inv-go").removeAttribute("aria-busy"); }
 };
 
+// Shares: a vault given to someone else to read or change, and what others share with this person.
+const ACCESS_WORDS = { read: "can read", edit: "can read and change" };
+async function shares(me) {
+  const got = await api("GET", "/api/v1/shares");
+  const vaults = got.can_share ? (await api("GET", "/api/v1/notes")).vaults : [];
+  $("sh-open").hidden = !got.can_share || !vaults.length;
+  $("shares-note").textContent = got.can_share
+    ? vaults.length ? "Share a Notes vault with someone, to read or to change. Stop sharing and their access ends at once." : "Turn on sync for a vault in Rivet Notes, and you can share it from here."
+    : "What people share with you. Rivet Notes shows each vault under Shared with me.";
+  $("sh-vault").replaceChildren(...vaults.map((v) => new Option(v.name, v.name)));
+  $("sh-who").replaceChildren(...got.people.map((p) => new Option(p.name, p.id)), new Option("Someone new, with an invite", ""));
+  $("sh-new").hidden = $("sh-who").value !== "";
+  const list = $("share-list");
+  list.replaceChildren();
+  const row = (title, sub, buttons) => {
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    text.className = "text";
+    const name = document.createElement("span");
+    name.className = "ttl";
+    name.textContent = title;
+    const s = document.createElement("span");
+    s.className = "sub";
+    s.textContent = sub;
+    text.append(name, s);
+    const acts = document.createElement("span");
+    acts.className = "acts";
+    for (const [label, cls, go] of buttons) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = cls;
+      b.textContent = label;
+      b.onclick = async () => {
+        try { await go(); await load(); } catch (e) { fail($("paired"), e); }
+      };
+      acts.append(b);
+    }
+    li.append(icon("folder"), text, acts);
+    list.append(li);
+  };
+  for (const s of got.with_me) {
+    row(s.thing, "Shared with you by " + s.by + " · you " + ACCESS_WORDS[s.access], [["Leave", "btn ghost", () => api("DELETE", "/api/v1/shares/" + s.id)]]);
+  }
+  for (const s of got.mine) {
+    const other = s.access === "read" ? "edit" : "read";
+    row(s.thing, "Shared with " + s.person.name + " · they " + ACCESS_WORDS[s.access], [
+      [other === "edit" ? "Let Them Change It" : "Make It Read Only", "btn ghost", () => api("PATCH", "/api/v1/shares/" + s.id, { access: other })],
+      ["Stop Sharing", "btn ghost", () => api("DELETE", "/api/v1/shares/" + s.id)],
+    ]);
+  }
+  for (const v of got.invites) {
+    const li = inviteRow({ ...v, by: me.person.name });
+    li.querySelector(".ttl").textContent = "Invite to " + v.share.thing + (v.name ? " for " + v.name : "");
+    list.append(li);
+  }
+  list.hidden = !list.childElementCount;
+  if (!got.can_share && !list.childElementCount) $("shares-note").textContent = "Nothing is shared with you yet. Ask someone on this server to share a vault with you.";
+}
+
+let shTimer = 0;
+$("sh-open").onclick = () => {
+  clearInterval(shTimer);
+  $("sh-made").hidden = true;
+  $("sh-make").hidden = false;
+  $("sh-name").value = "";
+  fail($("sh-make"), { message: "" });
+  $("sh-vault").focus();
+};
+$("sh-who").onchange = () => { $("sh-new").hidden = $("sh-who").value !== ""; };
+$("sh-cancel").onclick = () => { $("sh-make").hidden = true; };
+$("sh-done").onclick = () => {
+  clearInterval(shTimer);
+  $("sh-made").hidden = true;
+};
+$("sh-make").onsubmit = async (ev) => {
+  ev.preventDefault();
+  $("sh-go").setAttribute("aria-busy", "true");
+  const what = { kind: "vault", thing: $("sh-vault").value, access: $("sh-access").value };
+  try {
+    if ($("sh-who").value) {
+      await api("POST", "/api/v1/shares", { ...what, person: $("sh-who").value });
+      $("sh-make").hidden = true;
+      return await load();
+    }
+    const days = Math.min(7, Math.max(1, parseInt($("sh-days").value, 10) || 1));
+    const v = await api("POST", "/api/v1/shares", { ...what, name: $("sh-name").value, hours: days * 24 });
+    const link = location.origin + v.path;
+    $("sh-make").hidden = true;
+    $("sh-made-title").textContent = "Invite to " + v.share.thing + (v.name ? " for " + v.name : "");
+    $("sh-code").textContent = v.code;
+    $("sh-link").textContent = link;
+    $("sh-qr").innerHTML = qrSvg(link);
+    $("sh-made").hidden = false;
+    const tick = () => {
+      const left = v.expires - serverNow();
+      const hours = Math.round(left / 3600);
+      $("sh-timer").textContent = left <= 0 ? "This invite has expired." : "Works once, for " + (hours < 48 ? Math.max(1, hours) + " hours" : Math.round(hours / 24) + " days");
+    };
+    clearInterval(shTimer);
+    shTimer = setInterval(tick, 60000);
+    tick();
+    await load();
+  } catch (e) { fail($("sh-make"), e); } finally { $("sh-go").removeAttribute("aria-busy"); }
+};
+
 // Activity: who did what on the server, never what anyone wrote.
 async function activity(me) {
   const manages = me.device.scope === "full" && (me.person.role === "owner" || me.person.role === "admin");
@@ -1246,8 +1406,14 @@ async function joinPage() {
   if (secret) {
     try {
       const v = await api("POST", "/api/v1/join/look", { code: secret });
-      $("join-title").textContent = v.by + " invited you to their Rivet Cloud";
-      hint = "You'll join as a teammate. Give your name and this device's.";
+      if (v.share) {
+        $("join-title").textContent = v.by + " shared the vault " + v.share.thing + " with you";
+        hint = "You'll be able to " + (v.share.access === "edit" ? "read and change it" : "read it") + ". Give your name and this device's.";
+        $("join-what").textContent = "You join as a guest: you see only what's shared with you, with no Rivet Cloud of your own.";
+      } else {
+        $("join-title").textContent = v.by + " invited you to their Rivet Cloud";
+        hint = "You'll join as a teammate. Give your name and this device's.";
+      }
     } catch (e) {
       secret = "";
       $("join-code").hidden = $("join-code-label").hidden = false;

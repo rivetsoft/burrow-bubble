@@ -137,7 +137,17 @@ fn letters(s: &str) -> String {
     s.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_uppercase()).collect()
 }
 
-fn manager(by: &Session, what: &str) -> Result<(), Error> {
+/// An open invite: its id, who made it, the limits a teammate gets and, for a share, what it
+/// shares.
+struct Invite {
+    id: String,
+    by: String,
+    by_name: String,
+    limits: String,
+    share: Option<Value>,
+}
+
+pub(crate) fn manager(by: &Session, what: &str) -> Result<(), Error> {
     if by.scope != Scope::Full || !matches!(by.role.as_str(), "owner" | "admin") {
         return Err(Error::Forbidden(format!("Only the server's owner or an admin, on a computer, can {what}.")));
     }
@@ -213,8 +223,8 @@ impl Cloud {
         let people: Vec<Value> = rows.collect::<Result<_, _>>()?;
         let invites = if all {
             self.db().execute("DELETE FROM invites WHERE expires <= ?1", [now])?;
-            let mut stmt = self.db().prepare("SELECT i.id, i.name, i.limits, i.created, i.expires, p.name FROM invites i JOIN people p ON p.id = i.by_person ORDER BY i.created DESC, i.id")?;
-            let rows = stmt.query_map([], |r| Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "limits": Limits::read(r.get(2)?).to_json(), "created": r.get::<_, i64>(3)?, "expires": r.get::<_, i64>(4)?, "by": r.get::<_, String>(5)? })))?;
+            let mut stmt = self.db().prepare("SELECT i.id, i.name, i.limits, i.created, i.expires, p.name, i.share IS NOT NULL FROM invites i JOIN people p ON p.id = i.by_person ORDER BY i.created DESC, i.id")?;
+            let rows = stmt.query_map([], |r| Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "limits": Limits::read(r.get(2)?).to_json(), "created": r.get::<_, i64>(3)?, "expires": r.get::<_, i64>(4)?, "by": r.get::<_, String>(5)?, "share": r.get::<_, bool>(6)? })))?;
             rows.collect::<Result<Vec<_>, _>>()?
         } else {
             Vec::new()
@@ -227,6 +237,16 @@ impl Cloud {
     /// this answer only. The limits become the next invite's starting point.
     pub fn invite(&mut self, by: &Session, name: &str, hours: i64, limits: &Limits, now: i64) -> Result<(Value, String, String), Error> {
         manager(by, "invite teammates")?;
+        let text = limits.to_json().to_string();
+        let (mut made, code, secret) = self.make_invite(by, name, hours, &text, None, now)?;
+        self.db().execute("INSERT INTO server (key, value) VALUES ('invite_limits', ?1) ON CONFLICT (key) DO UPDATE SET value = excluded.value", [&text])?;
+        made["limits"] = limits.to_json();
+        Ok((made, code, secret))
+    }
+
+    /// Stores an invite, for a teammate (with their limits) or to a share (what it shares, as
+    /// JSON). Gives it as people see it, its code with a dash and the link's secret.
+    pub(crate) fn make_invite(&mut self, by: &Session, name: &str, hours: i64, limits: &str, share: Option<&str>, now: i64) -> Result<(Value, String, String), Error> {
         let name: String = name.trim().chars().filter(|c| !c.is_control()).take(60).collect();
         let life = if hours <= 0 { INVITE_LIFE } else { (hours * 3600).min(INVITE_LIFE_MAX) };
         self.db().execute("DELETE FROM invites WHERE expires <= ?1", [now])?;
@@ -238,16 +258,15 @@ impl Cloud {
             }
         };
         let (id, secret) = (self.id(), self.token());
-        let text = limits.to_json().to_string();
-        self.db().execute("INSERT INTO invites (id, by_person, name, secret, code, limits, created, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![id, by.person, name, hash(&secret), hash(&code), text, now, now + life])?;
-        self.db().execute("INSERT INTO server (key, value) VALUES ('invite_limits', ?1) ON CONFLICT (key) DO UPDATE SET value = excluded.value", [&text])?;
-        self.audit(now, Some(&by.person), Some(&by.device), "made an invite", &name);
-        Ok((json!({ "id": id, "name": name, "limits": limits.to_json(), "created": now, "expires": now + life }), format!("{}-{}", &code[..4], &code[4..]), secret))
+        self.db().execute("INSERT INTO invites (id, by_person, name, secret, code, limits, created, expires, share) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", params![id, by.person, name, hash(&secret), hash(&code), limits, now, now + life, share])?;
+        self.audit(now, Some(&by.person), Some(&by.device), if share.is_some() { "made an invite to a share" } else { "made an invite" }, &name);
+        Ok((json!({ "id": id, "name": name, "created": now, "expires": now + life }), format!("{}-{}", &code[..4], &code[4..]), secret))
     }
 
+    /// Cancels an invite: the owner or an admin any invite, anyone else only their own.
     pub fn cancel_invite(&mut self, by: &Session, id: &str, now: i64) -> Result<(), Error> {
-        manager(by, "cancel invites")?;
-        if self.db().execute("DELETE FROM invites WHERE id = ?1", [id])? == 0 {
+        let all = manager(by, "cancel invites").is_ok();
+        if self.db().execute("DELETE FROM invites WHERE id = ?1 AND (?2 OR by_person = ?3)", params![id, all, by.person])? == 0 {
             return Err(Error::NotFound);
         }
         self.audit(now, Some(&by.person), Some(&by.device), "cancelled an invite", id);
@@ -256,11 +275,16 @@ impl Cloud {
 
     /// The invite a code or link's secret is for, still open. A wrong one counts toward the
     /// lockout that pairing codes have.
-    fn open_invite(&mut self, given: &str, now: i64) -> Result<(String, String, String), Error> {
+    fn open_invite(&mut self, given: &str, now: i64) -> Result<Invite, Error> {
         self.invite_misses.check(now)?;
         let given = given.trim();
         let key = if given.len() == 64 { hash(given) } else { hash(&letters(given)) };
-        let found: Option<(String, String, String)> = self.db().query_row("SELECT i.id, p.name, i.limits FROM invites i JOIN people p ON p.id = i.by_person WHERE (i.secret = ?1 OR i.code = ?1) AND i.expires > ?2", params![key, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+        let found: Option<Invite> = self
+            .db()
+            .query_row("SELECT i.id, i.by_person, p.name, i.limits, i.share FROM invites i JOIN people p ON p.id = i.by_person WHERE (i.secret = ?1 OR i.code = ?1) AND i.expires > ?2", params![key, now], |r| {
+                Ok(Invite { id: r.get(0)?, by: r.get(1)?, by_name: r.get(2)?, limits: r.get(3)?, share: r.get::<_, Option<String>>(4)?.and_then(|t| serde_json::from_str(&t).ok()) })
+            })
+            .optional()?;
         found.ok_or_else(|| {
             self.invite_misses.miss(now);
             self.audit(now, None, None, "tried a wrong invite code", "");
@@ -268,33 +292,50 @@ impl Cloud {
         })
     }
 
-    /// What an invite is for, before it's used: who made it.
+    /// What an invite is for, before it's used: who made it, and for a share what it shares.
     pub fn look_invite(&mut self, given: &str, now: i64) -> Result<Value, Error> {
-        let (_, by, _) = self.open_invite(given, now)?;
-        Ok(json!({ "by": by, "role": "teammate" }))
+        let invite = self.open_invite(given, now)?;
+        Ok(match &invite.share {
+            Some(share) => json!({ "by": invite.by_name, "role": "guest", "share": share }),
+            None => json!({ "by": invite.by_name, "role": "teammate" }),
+        })
     }
 
-    /// Uses an invite: makes the person, their own instance and this device, a computer, so they
-    /// can pair their other devices from it.
+    /// Uses an invite: makes the person and this device, a computer, so they can pair their other
+    /// devices from it. A teammate gets their own instance; a guest gets none, only the share.
     pub fn join(&mut self, given: &str, person_name: &str, device_name: &str, now: i64) -> Result<Joined, Error> {
-        let (invite, by, limits) = self.open_invite(given, now)?;
+        let Invite { id: invite, by: by_person, by_name, limits, share } = self.open_invite(given, now)?;
+        let grant = match &share {
+            Some(share) => Some(self.shareable(&by_person, share).map_err(|e| match e {
+                Error::NotFound | Error::Forbidden(_) => Error::Forbidden(format!("What {by_name} shared is gone. Ask them for a new invite.")),
+                e => e,
+            })?),
+            None => None,
+        };
         let person_name = clean_name(person_name, "Your name")?;
         let device_name = clean_name(device_name, "The device's name")?;
         let taken: i64 = self.db().query_row("SELECT count(*) FROM people WHERE lower(name) = lower(?1) AND left_at IS NULL", [&person_name], |r| r.get(0))?;
         if taken > 0 {
             return Err(Error::Conflict(format!("Someone on this server is already called {person_name}. Pick another name.")));
         }
-        let (person, instance, device, token) = (self.id(), self.id(), self.id(), self.token());
-        crate::store::make_private_dir(&crate::store::instance_dir(&self.data, &instance)).map_err(Error::Internal)?;
+        let (person, device, token, share_id) = (self.id(), self.id(), self.token(), self.id());
+        let instance = if grant.is_none() { Some(self.id()) } else { None };
+        if let Some(instance) = &instance {
+            crate::store::make_private_dir(&crate::store::instance_dir(&self.data, instance)).map_err(Error::Internal)?;
+        }
         let tx = self.db().unchecked_transaction()?;
         if tx.execute("DELETE FROM invites WHERE id = ?1", [&invite])? == 0 {
             return Err(Error::Forbidden("That invite was just used.".into()));
         }
-        tx.execute("INSERT INTO people (id, name, role, instance, created, limits) VALUES (?1, ?2, 'teammate', ?3, ?4, ?5)", params![person, person_name, instance, now, limits])?;
+        let role = if grant.is_some() { "guest" } else { "teammate" };
+        tx.execute("INSERT INTO people (id, name, role, instance, created, limits) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![person, person_name, role, instance, now, if grant.is_some() { None } else { Some(limits) }])?;
         crate::auth::insert_device(&tx, &device, &token, &person, &device_name, Kind::Computer, now)?;
+        if let Some((instance, kind, thing, access)) = &grant {
+            tx.execute("INSERT INTO shares (id, by_person, instance, kind, thing, person, access, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![share_id, by_person, instance, kind, thing, person, access, now])?;
+        }
         tx.commit()?;
         self.invite_misses = Default::default();
-        self.audit(now, Some(&person), Some(&device), "joined as a teammate", &format!("invited by {by}"));
+        self.audit(now, Some(&person), Some(&device), if grant.is_some() { "joined as a guest" } else { "joined as a teammate" }, &format!("invited by {by_name}"));
         Ok(Joined { session: self.session(&token, now)?, token })
     }
 
@@ -304,6 +345,9 @@ impl Cloud {
         manager(by, "change people")?;
         let current: Option<String> = self.db().query_row("SELECT role FROM people WHERE id = ?1 AND left_at IS NULL", [id], |r| r.get(0)).optional()?;
         let current = current.ok_or(Error::NotFound)?;
+        if current == "guest" {
+            return Err(Error::Forbidden("A guest has no Rivet Cloud here, so no role or limits to change.".into()));
+        }
         if current == "owner" {
             return Err(Error::Forbidden("The owner's role and limits can't be changed. The owner can make an admin the owner instead.".into()));
         }
@@ -349,10 +393,11 @@ impl Cloud {
         let tx = self.db().unchecked_transaction()?;
         let instance: Option<Option<String>> = tx.query_row("SELECT instance FROM people WHERE id = ?1 AND left_at IS NULL", [id], |r| r.get(0)).optional()?;
         let instance = instance.ok_or(Error::NotFound)?;
-        for table in ["devices", "pairings", "app_passwords", "start_links", "agents", "oauth_codes", "agent_access"] {
+        for table in ["devices", "pairings", "app_passwords", "start_links", "agents", "oauth_codes", "agent_access", "shares"] {
             tx.execute(&format!("DELETE FROM {table} WHERE person = ?1"), [id])?;
         }
         tx.execute("DELETE FROM invites WHERE by_person = ?1", [id])?;
+        tx.execute("DELETE FROM shares WHERE by_person = ?1", [id])?;
         tx.execute("UPDATE people SET left_at = ?1, delete_at = ?2 WHERE id = ?3", params![now, now + FROZEN_FOR, id])?;
         tx.commit()?;
         Ok(instance)
@@ -528,7 +573,13 @@ async fn transfer(State(cloud): State<Shared>, headers: HeaderMap, Path(id): Pat
 
 async fn remove(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Result<StatusCode, Error> {
     let by = session(&app.cloud, &headers)?;
-    let instance = lock_cloud(&app.cloud).remove(&by, &id, now())?;
+    let mut cloud = lock_cloud(&app.cloud);
+    let instance = cloud.remove(&by, &id, now())?;
+    // A guest keeps nothing here, so nothing waits 30 days to be exported.
+    if instance.is_none() {
+        cloud.purge(&id)?;
+    }
+    drop(cloud);
     if let Some(i) = instance {
         app.rivetings.close(&i);
     }
@@ -540,7 +591,7 @@ async fn leave(State(app): State<App>, headers: HeaderMap, Json(body): Json<Valu
     let by = session(&app.cloud, &headers)?;
     let mut cloud = lock_cloud(&app.cloud);
     let instance = cloud.leave(&by, now())?;
-    if body["now"].as_bool() == Some(true) {
+    if body["now"].as_bool() == Some(true) || instance.is_none() {
         cloud.purge(&by.person)?;
     }
     drop(cloud);
