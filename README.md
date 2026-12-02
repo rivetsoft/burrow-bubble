@@ -36,8 +36,9 @@ Here now:
   See [Rivets on the server](#rivets-on-the-server).
 - **The Rivet app for phones.** See [On your phone](#on-your-phone).
 - **Calendars and contacts.** See [Calendars and contacts](#calendars-and-contacts).
+- **Bookmarks and a start page.** See [Bookmarks and the start page](#bookmarks-and-the-start-page).
 
-Not yet, each in its own later version: Rivet computers on the server, bookmarks, Notes and
+Not yet, each in its own later version: Rivet computers on the server, Notes and
 settings sync, teammates and sharing. Calendars and contacts don't have free/busy or invitations
 between people yet.
 
@@ -66,6 +67,27 @@ calendar or address book goes to `trash/` in the data folder for 30 days.
 Apps sync with ETags (a change made over an old version is refused, and the app fetches the new
 one) and sync tokens, so they fetch only what changed. A query for a time range answers with every
 event of the kind asked for, and the app picks; phones and DAVx5 handle that.
+
+## Bookmarks and the start page
+
+- **Rivet Bookmarks** on a computer: in Preferences, pair the computer with a code (if it isn't
+  yet) and turn on Sync bookmarks. It syncs every minute and soon after each change, while its
+  window or its own start page runs. Turning it off leaves the bookmarks on the computer and the
+  server's copy as they are.
+- **The phone app's Bookmarks tab**: groups, search, opening, adding, changing and removing. It keeps
+  the last list it saw, and changes made with no connection wait on the phone until the server
+  answers. On Android, sharing a page to the installed app adds it as a bookmark.
+- **The start page** is at your server's address followed by `/start`, for any browser that's
+  paired (the server's page pairs it). `?look=retro` draws it in Retro. For a browser that can't be
+  paired, make a start page link on the server's page from a computer: anyone with it sees your
+  bookmarks and can't change them. It's shown once and revoked there.
+
+Each group and bookmark is a record with an id, and each of its fields (name, address, note, tags,
+group, place) is kept with when and on which device it changed. A field changed on two devices
+keeps the later change; different fields both stay; a removed bookmark leaves a marker so another
+device removes it too. A device's clock more than a minute ahead of the server's is set back to the
+server's, so a wrong clock can't keep winning. The server writes your bookmarks out in Rivet
+Bookmarks' own file, `instances/ID/bookmarks/bookmarks`.
 
 ## On your phone
 
@@ -247,6 +269,12 @@ its own script can't read.
 | `GET /api/v1/calendar` | `?from=YYYY-MM-DD&days=N` (up to 62): your calendars and their events in those days. Timed events are UTC instants; all-day ones are dates |
 | `/dav/` | CalDAV and CardDAV: `Authorization: Bearer` with a device's token, or Basic with your name and an app password. The page's cookie isn't taken |
 | `/.well-known/caldav`, `/.well-known/carddav` | Lead to `/dav/` |
+| `GET /api/v1/bookmarks` | Your groups and bookmarks with their ids, the version and the newest clock |
+| `POST /api/v1/bookmarks/changes` | `{"since", "changes": [{"record", "field", "value", "clock"}]}`: takes a device's changed fields and answers with every field changed since that version, and the new version |
+| `GET /api/v1/start-links` | Your start page links: name, when made and last used, never the link |
+| `POST /api/v1/start-links` | `{"name"}`, from a computer: makes a read-only start page link; the reply has its `path`, once |
+| `DELETE /api/v1/start-links/ID` | From a computer: revokes one at once |
+| `GET /start` | The start page, for a paired browser; `/start/LINK` through a start page link |
 | `GET /app/` | The Rivet app for phones, with its manifest, icons and service worker |
 | `GET /app/faces/RRGGBB.svg` | A Rivet's face in its color |
 

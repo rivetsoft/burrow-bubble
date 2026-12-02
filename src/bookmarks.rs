@@ -1,0 +1,397 @@
+//! Bookmarks: Rivet Bookmarks' groups and links synced between a person's computers, the start
+//! page drawn from them at /start for any browser, and the list the phone app's Bookmarks tab
+//! shows, whose edits come back through the same changes as a computer's.
+//!
+//! The server keeps each field of each group and link with the clock it was written at
+//! (rivet-marks' sync), and writes the person's file from them, in Rivet Bookmarks' own format, to
+//! instances/<id>/bookmarks/bookmarks. A device sends what changed on it and gets back every field
+//! that changed since its last sync; a field keeps the value with the later clock. A clock more
+//! than a minute ahead of the server's is moved back to the server's time, so a device whose time
+//! is wrong can't keep winning.
+
+use crate::auth::Error;
+use crate::http::{App, lock_cloud, now, session};
+use crate::store;
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, Json, Path, State};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::{delete, get, post};
+use rivet_marks::Book;
+use rivet_marks::sync::{self, Change, Clock, Records};
+use rusqlite::{Connection, params};
+use serde_json::{Value, json};
+
+/// A first sync of a few thousand bookmarks fits.
+const MAX_BODY: usize = 4 * 1024 * 1024;
+const MAX_CHANGES: usize = 20_000;
+const MAX_VALUE: usize = 4096;
+/// How far ahead of the server's clock a device's may be, in milliseconds.
+const AHEAD: u64 = 60_000;
+/// The start page's own policy: its style and script are inline, and nothing loads from
+/// elsewhere. Only the search box leaves, for the search engine.
+const POLICY: &str = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action *; frame-ancestors 'none'";
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/api/v1/bookmarks", get(list))
+        .route("/api/v1/bookmarks/changes", post(sync_with))
+        .route("/api/v1/start-links", get(links).post(make_link))
+        .route("/api/v1/start-links/{id}", delete(revoke_link))
+        .route("/start", get(start))
+        .route("/start/stamp", get(start_stamp))
+        .route("/start/{secret}", get(start_shared))
+        .route("/start/{secret}/stamp", get(shared_stamp))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+}
+
+fn records(db: &Connection, instance: &str) -> Result<Records, Error> {
+    let mut stmt = db.prepare("SELECT record, field, value, clock FROM bookmark_fields WHERE instance = ?1")?;
+    let mut out = Records::new();
+    for row in stmt.query_map([instance], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))? {
+        let (record, field, value, clock) = row?;
+        out.entry(record).or_default().insert(field, (value, clock));
+    }
+    Ok(out)
+}
+
+fn version(db: &Connection, instance: &str) -> Result<i64, Error> {
+    Ok(db.query_row("SELECT COALESCE(MAX(version), 0) FROM bookmark_fields WHERE instance = ?1", [instance], |r| r.get(0))?)
+}
+
+fn book(db: &Connection, instance: &str) -> Result<Book, Error> {
+    Ok(sync::build(&records(db, instance)?, &Book::default()))
+}
+
+fn change_of(v: &Value, now_ms: u64) -> Option<Change> {
+    let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    let (record, field, value, clock) = (text("record")?, text("field")?, text("value")?, text("clock")?);
+    if !sync::allowed(&record, &field) || value.len() > MAX_VALUE || value.contains(['\n', '\r']) {
+        return None;
+    }
+    let mut c = Clock::parse(&clock).filter(|c| !c.device.is_empty() && c.device.len() <= 64)?;
+    if c.ms > now_ms + AHEAD {
+        c.ms = now_ms;
+    }
+    Some(Change { record, field, value, clock: c.text() })
+}
+
+/// Takes a device's changes and answers with every field changed since its last sync.
+async fn sync_with(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
+    let who = session(&app.cloud, &headers)?;
+    let instance = who.instance.ok_or(Error::NotFound)?;
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let sent = body.get("changes").and_then(Value::as_array).cloned().unwrap_or_default();
+    if sent.len() > MAX_CHANGES {
+        return Err(Error::BadRequest(format!("Send at most {MAX_CHANGES} changes at once.")));
+    }
+    let changes: Vec<Change> = sent.iter().map(|c| change_of(c, now_ms)).collect::<Option<_>>().ok_or_else(|| Error::BadRequest("A change isn't one this server keeps.".into()))?;
+    let since = body.get("since").and_then(Value::as_i64).unwrap_or(0);
+    let cloud = lock_cloud(&app.cloud);
+    let db = cloud.db();
+    let tx = db.unchecked_transaction()?;
+    let mut next = version(db, &instance)? + 1;
+    let mut taken = 0;
+    for c in &changes {
+        let current: Option<String> = db.query_row("SELECT clock FROM bookmark_fields WHERE instance = ?1 AND record = ?2 AND field = ?3", params![instance, c.record, c.field], |r| r.get(0)).ok();
+        if current.is_some_and(|cur| c.clock <= cur) {
+            continue;
+        }
+        db.execute(
+            "INSERT INTO bookmark_fields (instance, record, field, value, clock, version) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (instance, record, field) DO UPDATE SET value = excluded.value, clock = excluded.clock, version = excluded.version",
+            params![instance, c.record, c.field, c.value, c.clock, next],
+        )?;
+        next += 1;
+        taken += 1;
+    }
+    tx.commit()?;
+    if taken > 0 {
+        let dir = store::instance_dir(&cloud.data, &instance).join("bookmarks");
+        store::make_private_dir(&dir).map_err(Error::Internal)?;
+        rivet_marks::write_atomic(&dir.join("bookmarks"), &book(db, &instance)?.text()).map_err(|e| Error::Internal(e.to_string()))?;
+    }
+    let mut stmt = db.prepare("SELECT record, field, value, clock FROM bookmark_fields WHERE instance = ?1 AND version > ?2 ORDER BY version")?;
+    let back: Vec<Value> = stmt.query_map(params![instance, since], |r| Ok(json!({ "record": r.get::<_, String>(0)?, "field": r.get::<_, String>(1)?, "value": r.get::<_, String>(2)?, "clock": r.get::<_, String>(3)? })))?.collect::<Result<_, _>>()?;
+    Ok(Json(json!({ "version": version(db, &instance)?, "taken": taken, "changes": back })))
+}
+
+/// The bookmarks, for the phone app: groups with their links and ids, the version, and the latest
+/// clock, which the phone's own clock starts after so its edits come after what it saw.
+async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    let who = session(&app.cloud, &headers)?;
+    let instance = who.instance.ok_or(Error::NotFound)?;
+    let cloud = lock_cloud(&app.cloud);
+    let db = cloud.db();
+    let book = book(db, &instance)?;
+    let clock: String = db.query_row("SELECT COALESCE(MAX(clock), '') FROM bookmark_fields WHERE instance = ?1", [&instance], |r| r.get(0))?;
+    let groups: Vec<Value> =
+        book.groups.iter().map(|g| json!({ "id": g.id, "name": g.name, "icon": g.icon, "links": g.links.iter().map(|l| json!({ "id": l.id, "name": l.name, "title": l.title(), "url": l.url, "note": l.note, "host": l.host(), "tags": l.tags, "favorite": l.favorite })).collect::<Vec<_>>() })).collect();
+    Ok(Json(json!({ "groups": groups, "version": version(db, &instance)?, "clock": clock })))
+}
+
+/// Rivet's own colors for the page, light and, when the browser asks, dark.
+const VARS: &str = ":root{--bg:#f6f5f4;--card:#ffffff;--fg:#24232a;--weak:#6f6d75;--accent:#d53f8c;--on-accent:#ffffff;--line:#dcdce0;--ink:#24121b;--edge:#24121b;--b0:#d53f8c;--b1:#0084b8;--b2:#fff270;--on-b0:#ffffff;--on-b1:#ffffff;--on-b2:#24121b;color-scheme:light}@media (prefers-color-scheme: dark){:root{--bg:#1d1e23;--card:#26272d;--fg:#e6e5ea;--weak:#9c9aa3;--accent:#e07aab;--on-accent:#24121b;--line:#393a41;--ink:#000000;--edge:#e6e5ea;--b0:#d53f8c;--b1:#0084b8;--b2:#fff270;--on-b0:#ffffff;--on-b1:#ffffff;--on-b2:#24121b;color-scheme:dark}}";
+
+fn page(book: &Book, stamp: &str, stamp_url: &str, uri: &Uri) -> Response {
+    let retro = uri.query().unwrap_or("").split('&').any(|p| p == "look=retro");
+    let look = rivet_marks::page::Look { vars: VARS.into(), retro, wallpaper: None };
+    let none = |_: usize, _: usize, _: &rivet_marks::Link| None;
+    let o = rivet_marks::page::Options { title: "Start", search: "https://duckduckgo.com/?q=%s", new_tab: false, favorites_first: false, stamp, stamp_url, favicon: "/app/icon.svg", icon: &none };
+    let html = rivet_marks::page::page(book, &look, &o);
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, POLICY), (header::REFERRER_POLICY, "no-referrer"), (header::X_FRAME_OPTIONS, "DENY")], html).into_response()
+}
+
+fn stamp_text(stamp: i64) -> Response {
+    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], stamp.to_string()).into_response()
+}
+
+/// The start page for a paired browser; any other goes to the server's page to pair.
+async fn start(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Response {
+    let Ok(who) = session(&app.cloud, &headers) else { return Redirect::to("/").into_response() };
+    let Some(instance) = who.instance else { return Error::NotFound.into_response() };
+    let cloud = lock_cloud(&app.cloud);
+    match (book(cloud.db(), &instance), version(cloud.db(), &instance)) {
+        (Ok(b), Ok(v)) => page(&b, &v.to_string(), "/start/stamp", &uri),
+        (Err(e), _) | (_, Err(e)) => e.into_response(),
+    }
+}
+
+async fn start_stamp(State(app): State<App>, headers: HeaderMap) -> Result<Response, Error> {
+    let instance = session(&app.cloud, &headers)?.instance.ok_or(Error::NotFound)?;
+    Ok(stamp_text(version(lock_cloud(&app.cloud).db(), &instance)?))
+}
+
+/// The start page through a link made for a browser that isn't paired: read only.
+async fn start_shared(State(app): State<App>, Path(secret): Path<String>, uri: Uri) -> Result<Response, Error> {
+    let cloud = lock_cloud(&app.cloud);
+    let instance = cloud.start_link_instance(&secret, now())?;
+    let b = book(cloud.db(), &instance)?;
+    Ok(page(&b, &version(cloud.db(), &instance)?.to_string(), &format!("/start/{secret}/stamp"), &uri))
+}
+
+async fn shared_stamp(State(app): State<App>, Path(secret): Path<String>) -> Result<Response, Error> {
+    let cloud = lock_cloud(&app.cloud);
+    let instance = cloud.start_link_instance(&secret, now())?;
+    Ok(stamp_text(version(cloud.db(), &instance)?))
+}
+
+async fn links(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    let by = session(&app.cloud, &headers)?;
+    Ok(Json(json!({ "start_links": lock_cloud(&app.cloud).start_links(&by)? })))
+}
+
+/// Makes a start page link. Its address is in this reply only.
+async fn make_link(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
+    let by = session(&app.cloud, &headers)?;
+    let name = body.get("name").and_then(Value::as_str).unwrap_or_default();
+    let (mut made, secret) = lock_cloud(&app.cloud).make_start_link(&by, name, now())?;
+    made["path"] = Value::String(format!("/start/{secret}"));
+    Ok((StatusCode::CREATED, [(header::CACHE_CONTROL, "no-store")], Json(made)).into_response())
+}
+
+async fn revoke_link(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Result<StatusCode, Error> {
+    let by = session(&app.cloud, &headers)?;
+    lock_cloud(&app.cloud).revoke_start_link(&by, &id, now())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::http::tests::{bearer, call, start_in};
+    use rivet_marks::sync::{self, Clock, Records};
+    use rivet_marks::{Book, Group, Link};
+    use serde_json::{Value, json};
+    use std::io::{Read, Write};
+
+    fn get(addr: &str, path: &str, auth: Option<&str>) -> (u16, String, String) {
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        let auth = auth.map(|a| format!("Authorization: {a}\r\n")).unwrap_or_default();
+        s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{auth}\r\n").as_bytes()).unwrap();
+        let mut reply = String::new();
+        s.read_to_string(&mut reply).unwrap();
+        let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+        (head[9..12].parse().unwrap(), head.to_string(), body.to_string())
+    }
+
+    fn owner(addr: &str, code: &str) -> String {
+        let (_, _, owner) = call(addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Latitude" })));
+        bearer(&owner["token"])
+    }
+
+    /// A computer with Rivet Bookmarks, syncing as the app does.
+    struct Device {
+        book: Book,
+        base: Records,
+        clock: Clock,
+        version: i64,
+    }
+
+    impl Device {
+        fn new(name: &str, book: Book) -> Device {
+            Device { book, base: Records::new(), clock: Clock { device: name.into(), ..Default::default() }, version: 0 }
+        }
+        fn sync(&mut self, addr: &str, auth: &str, now: u64) -> Value {
+            let mut n = 0;
+            let name = self.clock.device.clone();
+            sync::ensure_ids(&mut self.book, || {
+                n += 1;
+                format!("{name}-{n}")
+            });
+            let changes: Vec<Value> = sync::diff(&self.base, &self.book, &mut self.clock, now).into_iter().map(|c| json!({ "record": c.record, "field": c.field, "value": c.value, "clock": c.clock })).collect();
+            let (status, _, back) = call(addr, "POST", "/api/v1/bookmarks/changes", &[("Authorization", auth)], Some(json!({ "since": self.version, "changes": changes })));
+            assert_eq!(status, 200, "{back}");
+            let got: Vec<sync::Change> = back["changes"].as_array().unwrap().iter().map(|c| sync::Change { record: c["record"].as_str().unwrap().into(), field: c["field"].as_str().unwrap().into(), value: c["value"].as_str().unwrap().into(), clock: c["clock"].as_str().unwrap().into() }).collect();
+            sync::apply(&mut self.base, &got);
+            for c in &got {
+                self.clock.saw(&c.clock);
+            }
+            self.version = back["version"].as_i64().unwrap();
+            self.book = sync::build(&self.base, &self.book);
+            back
+        }
+    }
+
+    fn sample() -> Book {
+        Book {
+            groups: vec![
+                Group { name: "Daily".into(), icon: "☀".into(), links: vec![Link::new("Mail", "https://mail.example.org"), Link::new("News", "https://news.example.org")], ..Default::default() },
+                Group { name: "Work".into(), links: vec![Link::new("Docs", "https://docs.example.com")], ..Default::default() },
+            ],
+        }
+    }
+
+    const NOW: u64 = 1_800_000_000_000;
+
+    #[test]
+    fn two_computers_sync_field_by_field_and_the_server_keeps_the_same_file() {
+        let (addr, code, data) = start_in("bookmarks-sync");
+        let auth = owner(&addr, &code);
+        let mut a = Device::new("a", sample());
+        let mut b = Device::new("b", Book::default());
+        a.sync(&addr, &auth, NOW);
+        b.sync(&addr, &auth, NOW + 1);
+        assert_eq!(b.book.link_count(), 3);
+        assert_eq!(b.book.groups[0].icon, "☀");
+
+        // The server's copy is Rivet Bookmarks' own file.
+        let home = std::fs::read_dir(data.join("instances")).unwrap().next().unwrap().unwrap().path();
+        let file = std::fs::read_to_string(home.join("bookmarks/bookmarks")).unwrap();
+        assert_eq!(Book::parse(&file), a.book);
+        assert!(file.contains("[Daily]") && file.contains("link=Mail") && file.contains("url=https://mail.example.org"));
+
+        // Different fields of one link both win; the same field keeps the later.
+        a.book.groups[0].links[0].name = "Webmail".into();
+        b.book.groups[0].links[0].url = "https://mail.example.net".into();
+        b.book.groups[1].name = "Office".into();
+        a.book.groups[1].name = "Job".into();
+        a.sync(&addr, &auth, NOW + 1000);
+        b.sync(&addr, &auth, NOW + 2000);
+        a.sync(&addr, &auth, NOW + 3000);
+        for d in [&a, &b] {
+            let l = &d.book.groups[0].links[0];
+            assert_eq!((l.name.as_str(), l.url.as_str(), d.book.groups[1].name.as_str()), ("Webmail", "https://mail.example.net", "Office"));
+        }
+
+        // A delete stays a delete, even on a computer that hadn't synced since.
+        a.book.groups[0].links.remove(1);
+        a.sync(&addr, &auth, NOW + 4000);
+        b.sync(&addr, &auth, NOW + 4001);
+        a.sync(&addr, &auth, NOW + 4002);
+        assert_eq!((a.book.link_count(), b.book.link_count()), (2, 2));
+        // Nothing new: nothing comes back.
+        let back = a.sync(&addr, &auth, NOW + 5000);
+        assert_eq!((back["taken"].as_i64(), back["changes"].as_array().map(Vec::len)), (Some(0), Some(0)));
+    }
+
+    #[test]
+    fn a_clock_from_the_future_cant_keep_winning_and_bad_changes_are_refused() {
+        let (addr, code, _) = start_in("bookmarks-clock");
+        let auth = owner(&addr, &code);
+        let mut a = Device::new("a", sample());
+        a.sync(&addr, &auth, NOW);
+        let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        // A computer set a year ahead renames Mail…
+        let mut wrong = Device::new("wrong", Book::default());
+        wrong.sync(&addr, &auth, real);
+        wrong.book.groups[0].links[0].name = "From the future".into();
+        wrong.sync(&addr, &auth, real + 365 * 24 * 3600 * 1000);
+        // …and a later rename from a right clock still wins.
+        a.sync(&addr, &auth, real + 1);
+        a.book.groups[0].links[0].name = "Now".into();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let right = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        a.sync(&addr, &auth, right + 1000);
+        wrong.sync(&addr, &auth, real + 365 * 24 * 3600 * 1000 + 1);
+        assert_eq!(wrong.book.groups[0].links[0].name, "Now");
+
+        for bad in [
+            json!({ "record": "l:x", "field": "colour", "value": "red", "clock": "0000000000001.0000.a" }),
+            json!({ "record": "../x", "field": "name", "value": "x", "clock": "0000000000001.0000.a" }),
+            json!({ "record": "l:x", "field": "name", "value": "x", "clock": "soon" }),
+            json!({ "record": "l:x", "field": "name", "value": "two\nlines", "clock": "0000000000001.0000.a" }),
+        ] {
+            assert_eq!(call(&addr, "POST", "/api/v1/bookmarks/changes", &[("Authorization", &auth)], Some(json!({ "since": 0, "changes": [bad] }))).0, 400);
+        }
+        assert_eq!(call(&addr, "POST", "/api/v1/bookmarks/changes", &[], Some(json!({ "since": 0, "changes": [] }))).0, 401);
+    }
+
+    #[test]
+    fn the_start_page_and_its_links_and_each_persons_own() {
+        let (addr, code, data) = start_in("bookmarks-start");
+        let auth = owner(&addr, &code);
+        let mut a = Device::new("a", sample());
+        a.book.groups[1].links[0].name = "<b>Docs</b>".into();
+        a.book.groups[1].links.push(Link::new("Trap", "javascript:alert(1)"));
+        a.sync(&addr, &auth, NOW);
+
+        // A paired browser gets the page; another goes to the server's page to pair.
+        let (status, head, html) = get(&addr, "/start", Some(&auth));
+        assert_eq!(status, 200);
+        assert!(head.to_ascii_lowercase().contains("content-security-policy: default-src 'none'"));
+        assert!(html.contains("Mail") && html.contains("&lt;b&gt;Docs&lt;/b&gt;") && !html.contains("<b>Docs") && html.contains("href=\"#\""), "{html}");
+        assert!(html.contains("STAMP_URL=\"/start/stamp\"") && !html.contains("src=\"http"));
+        assert!(get(&addr, "/start?look=retro", Some(&auth)).2.contains("data-style=\"retro\""));
+        let (status, head, _) = get(&addr, "/start", None);
+        assert!(status == 303 && head.contains("location: /"), "{head}");
+        assert_eq!(get(&addr, "/start/stamp", Some(&auth)).2, a.version.to_string());
+
+        // The phone app's list.
+        let (_, _, list) = call(&addr, "GET", "/api/v1/bookmarks", &[("Authorization", &auth)], None);
+        assert_eq!(list["groups"][0]["links"][0]["url"], "https://mail.example.org");
+        assert_eq!(list["groups"][0]["links"][0]["id"], "a-2");
+        assert_eq!(list["version"].as_i64(), Some(a.version));
+        assert!(list["clock"].as_str().unwrap().ends_with(".a"));
+
+        // A start page link: made on a computer, shown once, opens the page read only, revoked.
+        let (_, _, p) = call(&addr, "POST", "/api/v1/pairings", &[("Authorization", &auth)], Some(json!({ "kind": "phone" })));
+        let (_, _, phone) = call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Pixel" })));
+        let phone = bearer(&phone["token"]);
+        assert_eq!(call(&addr, "POST", "/api/v1/start-links", &[("Authorization", &phone)], Some(json!({ "name": "Work laptop" }))).0, 403);
+        assert_eq!(call(&addr, "GET", "/api/v1/bookmarks", &[("Authorization", &phone)], None).0, 200, "a phone reads them");
+        let (status, _, made) = call(&addr, "POST", "/api/v1/start-links", &[("Authorization", &auth)], Some(json!({ "name": "Work laptop" })));
+        assert_eq!(status, 201);
+        let path = made["path"].as_str().unwrap().to_string();
+        let (_, _, listed) = call(&addr, "GET", "/api/v1/start-links", &[("Authorization", &auth)], None);
+        assert!(!listed.to_string().contains(path.trim_start_matches("/start/")), "the link is shown once");
+        let (status, _, html) = get(&addr, &path, None);
+        assert!(status == 200 && html.contains("Mail") && html.contains(&format!("STAMP_URL=\"{path}/stamp\"")));
+        assert_eq!(get(&addr, &format!("{path}/stamp"), None).0, 200);
+        assert_eq!(call(&addr, "POST", "/api/v1/bookmarks/changes", &[("Authorization", &format!("Bearer {}", path.trim_start_matches("/start/")))], Some(json!({ "changes": [] }))).0, 401, "a start link can't sync");
+        assert_eq!(get(&addr, "/start/0000", None).0, 404);
+        let id = made["id"].as_str().unwrap();
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/start-links/{id}"), &[("Authorization", &auth)], None).0, 204);
+        assert_eq!(get(&addr, &path, None).0, 404);
+
+        // Another person on the server has none of these.
+        let db = rusqlite::Connection::open(crate::store::db_path(&data)).unwrap();
+        db.execute("INSERT INTO people (id, name, role, instance, created) VALUES ('sam', 'Sam', 'teammate', 'sam-instance', 0)", []).unwrap();
+        db.execute("INSERT INTO devices (id, person, name, kind, scope, token, created, last_seen) VALUES ('sam-pc', 'sam', 'PC', 'computer', 'full', ?1, 0, 0)", [crate::auth::hash("sam-token")]).unwrap();
+        let (_, _, theirs) = call(&addr, "GET", "/api/v1/bookmarks", &[("Authorization", "Bearer sam-token")], None);
+        assert_eq!(theirs["groups"].as_array().map(Vec::len), Some(0));
+        let mut sam = Device::new("sam", Book::default());
+        sam.sync(&addr, "Bearer sam-token", NOW);
+        assert_eq!(sam.book.link_count(), 0);
+        assert!(get(&addr, "/start", Some("Bearer sam-token")).2.contains("No bookmarks yet"));
+    }
+}

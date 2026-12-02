@@ -490,8 +490,48 @@ impl Cloud {
         }
     }
 
+    /// Makes a link that opens the person's start page read only, for a browser that isn't paired
+    /// (a work computer's home page). The link is shown once. Only a computer may make one.
+    pub fn make_start_link(&mut self, by: &Session, name: &str, now: i64) -> Result<(Value, String), Error> {
+        if by.scope != Scope::Full {
+            return Err(Error::Forbidden("A phone can't make start page links. Make them from a computer.".into()));
+        }
+        let name = clean_name(name, "The link's name")?;
+        let (id, secret) = (self.id(), self.token());
+        self.db.execute("INSERT INTO start_links (id, person, name, digest, created) VALUES (?1, ?2, ?3, ?4, ?5)", params![id, by.person, name, hash(&secret), now])?;
+        self.audit(now, Some(&by.person), Some(&by.device), "made a start page link", &name);
+        Ok((json!({ "id": id, "name": name, "created": now, "last_used": 0 }), secret))
+    }
+
+    /// The person's start page links, newest first, without their secrets.
+    pub fn start_links(&self, by: &Session) -> Result<Value, Error> {
+        let mut stmt = self.db.prepare("SELECT id, name, created, last_used FROM start_links WHERE person = ?1 ORDER BY created DESC, id")?;
+        let rows = stmt.query_map([&by.person], |r| Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "created": r.get::<_, i64>(2)?, "last_used": r.get::<_, i64>(3)? })))?;
+        Ok(Value::Array(rows.collect::<Result<_, _>>()?))
+    }
+
+    /// Revokes a start page link: it stops opening the page at once.
+    pub fn revoke_start_link(&mut self, by: &Session, id: &str, now: i64) -> Result<(), Error> {
+        if by.scope != Scope::Full {
+            return Err(Error::Forbidden("A phone can't revoke start page links. Revoke them from a computer.".into()));
+        }
+        if self.db.execute("DELETE FROM start_links WHERE id = ?1 AND person = ?2", params![id, by.person])? == 0 {
+            return Err(Error::NotFound);
+        }
+        self.audit(now, Some(&by.person), Some(&by.device), "revoked a start page link", id);
+        Ok(())
+    }
+
+    /// The instance a start page link opens.
+    pub fn start_link_instance(&self, secret: &str, now: i64) -> Result<String, Error> {
+        let found: Option<(String, Option<String>)> = self.db.query_row("SELECT s.id, p.instance FROM start_links s JOIN people p ON p.id = s.person WHERE s.digest = ?1", [hash(secret)], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let (id, instance) = found.ok_or(Error::NotFound)?;
+        self.db.execute("UPDATE start_links SET last_used = ?1 WHERE id = ?2", params![now, id])?;
+        instance.ok_or(Error::NotFound)
+    }
+
     /// The database, for the parts of the server that keep their own bookkeeping in it (/dav's
-    /// sync journal).
+    /// sync journal, the bookmarks' fields).
     pub(crate) fn db(&self) -> &Connection {
         &self.db
     }

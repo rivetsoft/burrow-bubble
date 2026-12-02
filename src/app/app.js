@@ -1,7 +1,8 @@
 "use strict";
 // The Rivet app for phones. It pairs with a code, then shows the person's Rivets, rooms and board
-// through the same API and event stream as Riveting's window. Nothing is kept on the phone but
-// the look: chats come from the server each time, and a message is sent only while it answers.
+// through the same API and event stream as Riveting's window. Chats come from the server each
+// time, and a message is sent only while it answers. The phone keeps only the look and the
+// Bookmarks tab's last list, with any bookmark edits that are waiting for the server.
 
 const ICONS = {
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
@@ -21,11 +22,32 @@ const ICONS = {
   down: '<path d="M6 9l6 6 6-6"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   cal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
+  mark: '<path d="M6.5 4h11v16l-5.5-4-5.5 4z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
 };
 const I = (n, cls) => '<svg class="i' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[n] || "") + "</svg>";
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const $ = (sel) => document.querySelector(sel);
 const app = document.getElementById("app");
+
+// The Bookmarks tab's copy on this phone, so it works without a connection.
+const MARKS = "rivet-cloud-bookmarks";
+const WAITING = "rivet-cloud-bookmarks-waiting";
+const CLOCK = "rivet-cloud-bookmarks-clock";
+function remember(key, value) {
+  try {
+    if (value == null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {}
+}
+function recall(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key) || "null");
+  } catch (e) {
+    return null;
+  }
+}
 
 const S = {
   me: null, // { person, device }
@@ -44,6 +66,10 @@ const S = {
   sending: false,
   reg: null, // the service worker's registration, once it's registered
   push: null, // this phone's notifications: { key, state: on, off, blocked or unsupported }
+  marks: recall(MARKS), // the bookmarks last seen: { groups, version, clock }
+  waiting: recall(WAITING) || [], // bookmark edits not yet taken by the server
+  markQuery: "",
+  markEdit: null, // the bookmark being added or changed: { id, name, url, note, group }
 };
 
 // --- Talking to the server ---------------------------------------------------------------
@@ -87,6 +113,17 @@ async function boot() {
     return drawUnreachable();
   }
   await refresh();
+  // The share sheet sent a page: add it as a bookmark.
+  const shared = new URLSearchParams(location.search);
+  if (shared.has("url") || shared.has("text")) {
+    const url = shared.get("url") || ((shared.get("text") || "").match(/https?:\/\/\S+/) || [""])[0];
+    history.replaceState(null, "", location.pathname);
+    if (url) {
+      S.tab = "bookmarks";
+      await syncMarks().catch(() => {});
+      openMark("", { name: shared.get("title") || "", url });
+    }
+  }
   // A notification opened the app: show its conversation.
   const linked = location.hash.startsWith("#conv=") ? decodeURIComponent(location.hash.slice(6)) : "";
   if (linked) {
@@ -107,6 +144,7 @@ async function refresh() {
     if (S.conv) await loadConv(S.conv);
     if (S.tab === "board") await loadBoard();
     if (S.tab === "calendar") await loadCalendar();
+    if (S.tab === "bookmarks" || S.waiting.length) await syncMarks().catch((e) => { if (e.status !== 0) throw e; });
     follow(ov.event);
   } catch (e) {
     if (e.status === 401) return signedOut();
@@ -216,6 +254,24 @@ async function loadCalendar() {
   S.cal = await api("GET", "/api/v1/calendar?from=" + day + "&days=16");
 }
 
+// Sends the bookmark edits waiting here, then reads the list again. While the server can't be
+// reached the edits stay waiting and the list stays as this phone left it.
+async function syncMarks() {
+  if (S.waiting.length) {
+    const sending = S.waiting.slice();
+    try {
+      await api("POST", "/api/v1/bookmarks/changes", { since: (S.marks && S.marks.version) || 0, changes: sending });
+    } catch (e) {
+      if (e.status === 0 || e.status === 401) throw e;
+      toast(e.message);
+    }
+    S.waiting = S.waiting.slice(sending.length);
+    remember(WAITING, S.waiting.length ? S.waiting : null);
+  }
+  S.marks = await api("GET", "/api/v1/bookmarks");
+  remember(MARKS, S.marks);
+}
+
 async function loadBoard() {
   S.board = await api("GET", "/api/v1/riveting/board");
 }
@@ -223,7 +279,9 @@ async function loadBoard() {
 function signedOut() {
   if (S.events) S.events.close();
   S.events = null;
-  S.me = S.ov = null;
+  S.me = S.ov = S.marks = null;
+  S.waiting = [];
+  for (const k of [MARKS, WAITING, CLOCK]) remember(k, null);
   drawPair("This phone was signed out. Pair it again with a new code.");
 }
 
@@ -332,25 +390,30 @@ function draw() {
   const old = $(".scroll");
   const pinned = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 60;
   const keep = old ? old.scrollTop : 0;
-  const focused = document.activeElement && document.activeElement.id === "say";
-  const sel = focused ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
-  const sameView = app.dataset.view === (S.conv ? "c:" + S.conv : "t:" + S.tab);
+  const view = S.conv ? "c:" + S.conv : S.tab === "bookmarks" && S.markEdit ? "m:" + (S.markEdit.id || "new") : "t:" + S.tab;
+  // The bookmark form keeps what's typed in it: nothing redraws it until it's closed.
+  if (view.startsWith("m:") && app.dataset.view === view) return;
+  const active = document.activeElement;
+  const focused = active && (active.id === "say" || active.id === "mark-q") ? active.id : "";
+  const sel = focused ? [active.selectionStart, active.selectionEnd] : null;
+  const sameView = app.dataset.view === view;
 
   app.innerHTML = S.conv ? chatScreen() : '<div class="app"><div class="main">' + tabScreen() + "</div>" + tabBar() + "</div>";
-  app.dataset.view = S.conv ? "c:" + S.conv : "t:" + S.tab;
+  app.dataset.view = view;
   // Each calendar's color, set here since the page's policy allows no inline styles.
   for (const dot of app.querySelectorAll(".dot[data-color]")) if (dot.dataset.color) dot.style.background = dot.dataset.color;
 
   const scroll = $(".scroll");
   if (scroll) scroll.scrollTop = S.conv && (pinned || !sameView) ? scroll.scrollHeight : sameView ? keep : 0;
   const say = $("#say");
-  if (say) {
-    grow(say);
-    if (focused) {
-      say.focus();
-      say.setSelectionRange(sel[0], sel[1]);
-    }
+  if (say) grow(say);
+  const back = focused && document.getElementById(focused);
+  if (back) {
+    back.focus();
+    back.setSelectionRange(sel[0], sel[1]);
   }
+  const first = $("#m-name");
+  if (first && !sameView) first.focus();
 }
 
 function offlineBanner() {
@@ -360,7 +423,7 @@ function offlineBanner() {
 function tabBar() {
   const asks = rivets().filter((r) => askFor(r)).length;
   const tab = (id, icon, label, badge) => '<button role="tab" data-act="tab" data-tab="' + id + '" aria-selected="' + (S.tab === id) + '"><span class="ic">' + I(icon) + "</span>" + label + (badge ? '<span class="badge">' + badge + "</span>" : "") + "</button>";
-  return '<nav class="tabs" role="tablist">' + tab("rivets", "chat", "Rivets", asks) + tab("board", "board", "Board") + tab("calendar", "cal", "Calendar") + tab("server", "server", "Server") + "</nav>";
+  return '<nav class="tabs" role="tablist">' + tab("rivets", "chat", "Rivets", asks) + tab("board", "board", "Board") + tab("calendar", "cal", "Calendar") + tab("bookmarks", "mark", "Bookmarks") + tab("server", "server", "Server") + "</nav>";
 }
 
 function bar(title, sub, extra) {
@@ -370,6 +433,7 @@ function bar(title, sub, extra) {
 function tabScreen() {
   if (S.tab === "board") return bar("Board") + offlineBanner() + '<div class="scroll">' + boardList() + "</div>";
   if (S.tab === "calendar") return bar("Calendar") + offlineBanner() + '<div class="scroll">' + agenda() + "</div>";
+  if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
   if (S.tab === "server") return bar("Server") + offlineBanner() + '<div class="scroll">' + serverPage() + "</div>";
   return bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "") + offlineBanner() + '<div class="scroll">' + roster() + "</div>";
 }
@@ -465,6 +529,160 @@ function agenda() {
   }
   if (!h) return '<div class="empty"><div class="big-ic">' + I("cal") + '</div><div class="ttl">Nothing in the next two weeks</div><p class="muted">Events from Rivet Calendar\'s Rivet Cloud account, and from calendar apps signed in with an app password, show here.</p></div>';
   return h + '<p class="muted foot">Add and change events in Rivet Calendar or your phone\'s calendar app.</p><div class="gap"></div>';
+}
+
+const pad6 = (n) => String(n).padStart(6, "0");
+function hostOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch (e) {
+    return "";
+  }
+}
+// An address as typed, made whole: https unless it's this network's.
+function fullUrl(t) {
+  t = t.trim();
+  if (!t) return "";
+  if (/^(localhost|[\d.]+|[^/:]*\.(local|lan|home))(:\d+)?(\/|$)/i.test(t)) return "http://" + t;
+  return /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : "https://" + t;
+}
+function newId() {
+  const b = new Uint8Array(8);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+function findMark(id) {
+  for (const g of (S.marks && S.marks.groups) || []) for (const l of g.links) if (l.id === id) return { g, l };
+  return null;
+}
+
+// The next clock for an edit made here: after this phone's last one and after the newest the
+// server has, so an edit made now wins over what this phone saw. The server moves one from the
+// future back to its own time.
+function tick() {
+  const device = String((S.me && S.me.device && S.me.device.id) || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 32) || "phone";
+  const c = recall(CLOCK) || { ms: 0, n: 0 };
+  const seen = /^(\d{13})\.(\d{4})\./.exec((S.marks && S.marks.clock) || "");
+  if (seen && (+seen[1] > c.ms || (+seen[1] === c.ms && +seen[2] > c.n))) [c.ms, c.n] = [+seen[1], +seen[2]];
+  const now = Date.now();
+  if (now > c.ms) [c.ms, c.n] = [now, 0];
+  else if (c.n >= 9999) [c.ms, c.n] = [c.ms + 1, 0];
+  else c.n++;
+  remember(CLOCK, c);
+  return String(c.ms).padStart(13, "0") + "." + String(c.n).padStart(4, "0") + "." + device;
+}
+
+// Fields changed here, waiting to be sent, each as one change the way a computer sends it.
+function change(record, fields) {
+  for (const [field, value] of Object.entries(fields)) S.waiting.push({ record, field, value: String(value).replace(/[\r\n]+/g, " "), clock: tick() });
+  remember(WAITING, S.waiting);
+}
+
+function bookmarks() {
+  const n = S.marks ? S.marks.groups.reduce((t, g) => t + g.links.length, 0) : 0;
+  const add = '<button class="btn ghost icon tall" data-act="mark-new" aria-label="Add a Bookmark">' + I("plus") + "</button>";
+  const waiting = S.waiting.length ? '<div class="banner info" role="status">' + I("info") + '<div class="grow">' + (S.waiting.length === 1 ? "1 change waits" : S.waiting.length + " changes wait") + " for Rivet Cloud, and syncs when it answers.</div></div>" : "";
+  return (
+    bar("Bookmarks", S.marks ? n + (n === 1 ? " link" : " links") : "", add) +
+    offlineBanner() +
+    waiting +
+    '<div class="search"><input id="mark-q" class="input" type="search" placeholder="Search bookmarks" aria-label="Search bookmarks" autocomplete="off" value="' + esc(S.markQuery) + '"></div>' +
+    '<div class="scroll" id="marks">' + markList() + "</div>"
+  );
+}
+
+function markList() {
+  if (!S.marks) return '<div class="empty"><div class="spin"></div></div>';
+  const q = S.markQuery.trim().toLowerCase();
+  let h = "", shown = 0;
+  S.marks.groups.forEach((g, gi) => {
+    const links = g.links.filter((l) => !q || [l.title, l.url, l.note, (l.tags || []).join(" ")].join(" ").toLowerCase().includes(q));
+    if (!links.length) return;
+    shown += links.length;
+    h += '<div class="hd c' + (gi % 4) + '"><span class="t">' + esc((g.icon ? g.icon + " " : "") + (g.name || "Bookmarks")) + '</span><span class="sub">' + links.length + '</span></div><div class="boxed">';
+    for (const l of links) {
+      const title = l.title || l.url;
+      const inner = '<span class="tile c' + (gi % 4) + '">' + esc(([...title.trim()][0] || "?").toUpperCase()) + '</span><span class="grow"><span class="ttl ell block">' + esc(title) + '</span><span class="sub ell block">' + esc([l.host, l.note].filter(Boolean).join(" · ")) + "</span></span>";
+      const open = /^(https?|ftp):\/\//i.test(l.url) ? '<a class="go" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + inner + "</a>" : '<span class="go">' + inner + "</span>";
+      h += '<div class="item mark">' + open + '<button class="btn ghost icon" data-act="mark-edit" data-id="' + esc(l.id) + '" aria-label="Change ' + esc(title) + '">' + I("edit") + "</button></div>";
+    }
+    h += "</div>";
+  });
+  if (!shown && q) return '<div class="empty"><div class="ttl">No bookmarks match</div><p class="muted">Try other words, or clear the search.</p></div>';
+  if (!shown) return '<div class="empty"><div class="big-ic">' + I("mark") + '</div><div class="ttl">No bookmarks yet</div><p class="muted">Turn on Sync bookmarks in Rivet Bookmarks\' Preferences, or add one here.</p><button class="btn accent" data-act="mark-new">' + I("plus") + "Add a Bookmark</button></div>";
+  return h + '<p class="muted foot">Your start page with these bookmarks is at ' + esc(location.host) + '/start.</p><div class="gap"></div>';
+}
+
+function openMark(id, given) {
+  const found = id && findMark(id);
+  const first = S.marks && S.marks.groups[0];
+  S.markEdit = found ? { id, name: found.l.name, url: found.l.url, note: found.l.note, group: found.g.id } : Object.assign({ id: "", name: "", url: "", note: "", group: first ? first.id : "" }, given || {});
+  draw();
+}
+
+function markForm() {
+  const e = S.markEdit;
+  const groups = (S.marks && S.marks.groups) || [];
+  const field = (id, label, value, extra) => '<label class="field"><span>' + label + '</span><input class="input" id="' + id + '" value="' + esc(value) + '"' + (extra || "") + "></label>";
+  return (
+    bar(e.id ? "Change bookmark" : "New bookmark") +
+    offlineBanner() +
+    '<div class="scroll"><form class="mform" id="mark-form" novalidate>' +
+    field("m-name", "Name", e.name, ' placeholder="The page\'s address if empty"') +
+    field("m-url", "Address", e.url, ' type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="example.org"') +
+    field("m-note", "Note", e.note) +
+    (groups.length ? '<label class="field"><span>Group</span><select class="input" id="m-group">' + groups.map((g) => '<option value="' + esc(g.id) + '"' + (g.id === e.group ? " selected" : "") + ">" + esc(g.name || "Bookmarks") + "</option>").join("") + "</select></label>" : "") +
+    '<p class="err" id="m-err" role="alert" hidden></p>' +
+    '<div class="ends">' + (e.id ? '<button type="button" class="btn dangertext" data-act="mark-remove">Remove</button><span class="grow"></span>' : "") + '<button type="button" class="btn ghost" data-act="mark-cancel">Cancel</button><button class="btn accent">Save</button></div>' +
+    "</form></div>"
+  );
+}
+
+async function afterMarkEdit() {
+  S.markEdit = null;
+  remember(MARKS, S.marks);
+  draw();
+  await syncMarks().then(draw, (err) => (err.status === 0 ? draw() : toast(err.message)));
+}
+
+async function saveMark() {
+  const e = S.markEdit;
+  const name = $("#m-name").value.trim(), url = fullUrl($("#m-url").value), note = $("#m-note").value.trim();
+  if (!url) {
+    $("#m-err").textContent = "Type the page's address.";
+    $("#m-err").hidden = false;
+    return;
+  }
+  if (!S.marks) S.marks = { groups: [], version: 0, clock: "" };
+  let g = S.marks.groups.find((x) => x.id === ($("#m-group") ? $("#m-group").value : ""));
+  if (!g) {
+    g = { id: newId(), name: "Bookmarks", icon: "", links: [] };
+    S.marks.groups.push(g);
+    change("g:" + g.id, { name: g.name, order: pad6(S.marks.groups.length - 1) });
+  }
+  const found = e.id && findMark(e.id);
+  const l = found ? found.l : { id: newId(), name: "", url: "", note: "", tags: [] };
+  const fields = {};
+  if (!found || found.g !== g) {
+    fields.group = g.id;
+    fields.order = pad6(g.links.length);
+    if (found) found.g.links.splice(found.g.links.indexOf(l), 1);
+    g.links.push(l);
+  }
+  if (l.name !== name) fields.name = name;
+  if (l.url !== url) fields.url = url;
+  if (l.note !== note) fields.note = note;
+  Object.assign(l, { name, url, note, host: hostOf(url), title: name || hostOf(url) || url });
+  change("l:" + l.id, fields);
+  await afterMarkEdit();
+}
+
+async function removeMark() {
+  const found = S.markEdit && findMark(S.markEdit.id);
+  if (!found || !confirm("Remove " + (found.l.title || found.l.url) + "? It's removed from every device that syncs your bookmarks.")) return;
+  found.g.links.splice(found.g.links.indexOf(found.l), 1);
+  change("l:" + found.l.id, { deleted: "yes" });
+  await afterMarkEdit();
 }
 
 function serverPage() {
@@ -669,8 +887,15 @@ app.addEventListener("click", async (e) => {
     if (S.tab === "board") await loadBoard().then(draw, (err) => toast(err.message));
     if (S.tab === "server") await loadPush().then(draw, () => {});
     if (S.tab === "calendar") await loadCalendar().then(draw, (err) => toast(err.message));
+    if (S.tab === "bookmarks") await syncMarks().then(draw, (err) => (err.status === 0 && S.marks ? draw() : toast(err.message)));
     return;
   }
+  if (act === "mark-new" || act === "mark-edit") return openMark(act === "mark-edit" ? el.dataset.id : "");
+  if (act === "mark-cancel") {
+    S.markEdit = null;
+    return draw();
+  }
+  if (act === "mark-remove") return removeMark();
   if (act === "send") return send();
   if (act === "stop") return stopConv();
   if (act === "retry") return boot();
@@ -707,7 +932,18 @@ app.addEventListener("click", async (e) => {
   }
 });
 
+app.addEventListener("submit", (e) => {
+  if (e.target.id !== "mark-form") return;
+  e.preventDefault();
+  saveMark();
+});
+
 app.addEventListener("input", (e) => {
+  if (e.target.id === "mark-q") {
+    S.markQuery = e.target.value;
+    $("#marks").innerHTML = markList();
+    return;
+  }
   if (e.target.id !== "say") return;
   S.drafts[S.conv] = e.target.value;
   grow(e.target);
