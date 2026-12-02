@@ -72,7 +72,6 @@ const WEB = "rivet-cloud-web";
 // The apps, in the ribbon's and the tabs' order.
 const APPS = [
   { id: "rivets", icon: "chat", label: "Rivets", about: "Chat with your Rivets and your rooms." },
-  { id: "board", icon: "board", label: "Board", about: "The cards your Rivets put on the board." },
   { id: "notes", icon: "note", label: "Notes", about: "Read and change the vaults you sync." },
   { id: "calendar", icon: "cal", label: "Calendar", about: "The next two weeks from your calendars on the server." },
   { id: "bookmarks", icon: "mark", label: "Bookmarks", about: "The bookmarks Rivet Bookmarks syncs." },
@@ -379,7 +378,10 @@ async function setWeb(key, value) {
 
 const guest = () => S.me && S.me.person.role === "guest";
 const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" : S.web[a.id] !== "off"));
-const shown = (id) => id === "prefs" || appsShown().some((a) => a.id === id);
+// The board is part of Rivets: a view in a wide window, a screen of its own on a phone.
+const shown = (id) => id === "prefs" || appsShown().some((a) => a.id === (id === "board" ? "rivets" : id));
+// The app the ribbon and the tabs mark, which is Rivets while its board is open.
+const tabOf = () => (S.tab === "board" ? "rivets" : S.tab);
 
 // Whether this browser is the person's only device, as on the day the server was set up.
 async function firstDevice() {
@@ -567,12 +569,12 @@ const asking = () => rivets().filter((r) => askFor(r)).length;
 // The wide window's apps, down its left edge, with Preferences at the foot.
 function ribbon() {
   const item = (id, icon, label, badge, cls) =>
-    '<button class="' + (cls || "") + '" data-act="tab" data-tab="' + id + '" aria-current="' + (S.tab === id ? "page" : "false") + '" title="' + label + '" aria-label="' + label + '"><span class="ic">' + I(icon) + "</span>" + (cls ? "" : '<span class="lbl">' + label + "</span>") + (badge ? '<span class="badge">' + badge + "</span>" : "") + "</button>";
+    '<button class="' + (cls || "") + '" data-act="tab" data-tab="' + id + '" aria-current="' + (tabOf() === id ? "page" : "false") + '" title="' + label + '" aria-label="' + label + '"><span class="ic">' + I(icon) + "</span>" + (cls ? "" : '<span class="lbl">' + label + "</span>") + (badge ? '<span class="badge">' + badge + "</span>" : "") + "</button>";
   return '<nav class="ribbon" aria-label="Apps"><img class="logo" src="icon.svg" alt="">' + appsShown().map((a) => item(a.id, a.icon, a.label, a.id === "rivets" ? asking() : 0)).join("") + '<span class="grow"></span>' + item("prefs", "cog", "Preferences", 0, "cog") + "</nav>";
 }
 
 function tabBar() {
-  const tab = (id, icon, label, badge) => '<button role="tab" data-act="tab" data-tab="' + id + '" aria-selected="' + (S.tab === id) + '"><span class="ic">' + I(icon) + "</span>" + label + (badge ? '<span class="badge">' + badge + "</span>" : "") + "</button>";
+  const tab = (id, icon, label, badge) => '<button role="tab" data-act="tab" data-tab="' + id + '" aria-selected="' + (tabOf() === id) + '"><span class="ic">' + I(icon) + "</span>" + label + (badge ? '<span class="badge">' + badge + "</span>" : "") + "</button>";
   return '<nav class="tabs" role="tablist">' + appsShown().map((a) => tab(a.id, a.icon, a.label, a.id === "rivets" ? asking() : 0)).join("") + tab("prefs", "cog", "Preferences") + "</nav>";
 }
 
@@ -584,7 +586,8 @@ const emptyPane = (icon, title, text) => '<div class="scroll"><div class="empty"
 
 function appScreen() {
   if (!appsShown().length) return bar("Rivet Cloud") + '<div class="scroll"><div class="empty"><div class="big-ic">' + I("grid") + '</div><div class="ttl">Every app is off</div><p class="muted">Turn one on in Preferences, on the Apps page.</p><button class="btn accent" data-act="page" data-page="apps">' + I("cog") + "Open Apps</button></div></div>";
-  if (S.tab === "board") return bar("Board") + offlineBanner() + '<div class="scroll" id="board">' + boardList() + "</div>";
+  if (S.tab === "board" && S.wide) (S.tab = "rivets"), (RV.view = "board");
+  if (S.tab === "board") return bar("Board", "Cards move as your Rivets work on them.").replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="tab" data-tab="rivets" aria-label="Back to Rivets">' + I("back") + "</button>") + offlineBanner() + '<div class="scroll" id="board">' + boardList() + "</div>";
   if (S.tab === "calendar") return bar("Calendar", "The next two weeks") + offlineBanner() + '<div class="scroll" id="cal">' + agenda() + "</div>";
   if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
   if (S.tab === "notes") {
@@ -593,7 +596,7 @@ function appScreen() {
     const list = S.vault ? noteList() : S.notes.vaults && S.notes.vaults.length ? emptyPane("folder", "Choose a vault", "Its notes show here.") : "";
     return '<div class="split"><aside class="pane side narrow">' + vaultList() + '</aside><aside class="pane side">' + list + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", S.vault ? "It opens here, to read or to change." : "Choose a vault, then a note in it.")) + "</section></div>";
   }
-  const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
+  const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "", '<button class="btn ghost icon" data-act="tab" data-tab="board" title="Board" aria-label="Board">' + I("board") + "</button>") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
   return S.wide ? rivetingScreen() : head;
 }
 function lastLine(it) {
