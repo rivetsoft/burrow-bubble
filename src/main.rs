@@ -50,6 +50,11 @@ reset-owner-pairing
           ~/.local/share/rivet-cloud). Back up this folder.
 --listen  The address and port to listen on (RIVET_CLOUD_LISTEN; by default 127.0.0.1:8080).
           Put HTTPS in front of it: Coolify's proxy, Caddy, or tailscale serve.
+--trusted-proxies
+          How many proxies stand in front of the server (RIVET_CLOUD_TRUSTED_PROXIES; by
+          default 0). Wrong pairing, setup and invite codes lock out the address they came
+          from; with a proxy in front, set 1 so that address is read from X-Forwarded-For.
+          Never set it without a proxy, or a client could claim any address.
 ";
 
 fn main() {
@@ -57,7 +62,7 @@ fn main() {
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let listen = flag("--listen").or_else(|| std::env::var("RIVET_CLOUD_LISTEN").ok()).unwrap_or_else(|| DEFAULT_LISTEN.to_string());
     let result = match args.first().map(String::as_str) {
-        Some("serve") => serve(data_folder(flag("--data")), &listen),
+        Some("serve") => trusted_proxies(flag("--trusted-proxies")).and_then(|proxies| serve(data_folder(flag("--data")), &listen, proxies)),
         Some("health") => health(&listen),
         Some("reset-owner-pairing") => reset_owner_pairing(data_folder(flag("--data"))),
         Some("--version" | "-V") => {
@@ -84,8 +89,16 @@ fn data_folder(flag: Option<String>) -> PathBuf {
     share.join("rivet-cloud")
 }
 
-fn serve(data: PathBuf, listen: &str) -> Result<(), String> {
-    let cloud = auth::Cloud::open(data.clone(), http::now())?;
+fn trusted_proxies(flag: Option<String>) -> Result<usize, String> {
+    match flag.or_else(|| std::env::var("RIVET_CLOUD_TRUSTED_PROXIES").ok()).filter(|n| !n.is_empty()) {
+        None => Ok(0),
+        Some(n) => n.trim().parse().map_err(|_| format!("--trusted-proxies takes a number of proxies, such as 1, not {n}.")),
+    }
+}
+
+fn serve(data: PathBuf, listen: &str, proxies: usize) -> Result<(), String> {
+    let mut cloud = auth::Cloud::open(data.clone(), http::now())?;
+    cloud.proxies = proxies;
     let shared = Arc::new(Mutex::new(cloud));
     let push = push::Push::open(data.clone(), shared.clone())?;
     let rivetings = Arc::new(riveting::Rivetings::new(data.clone(), push));
@@ -105,7 +118,7 @@ fn serve(data: PathBuf, listen: &str) -> Result<(), String> {
                 }
             }
         });
-        axum::serve(listener, http::router(shared, rivetings.clone()))
+        axum::serve(listener, http::router(shared, rivetings.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>())
             .with_graceful_shutdown(async move {
                 stopped().await;
                 rivetings.stop();
