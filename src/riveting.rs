@@ -408,6 +408,8 @@ impl Place {
                     event
                 }
                 Notice::Refused(name, detail) => json!({ "type": "refused", "name": name, "detail": detail }),
+                // The phone app has no integration card yet; it hears that one was asked for.
+                Notice::Integration(rivet, conv, p) => json!({ "type": "integration", "rivet": rivet, "conv": conv.key(), "name": p.name, "why": p.why }),
             };
             self.events.send(event);
         }
