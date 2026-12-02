@@ -3,6 +3,11 @@
 ## Unreleased
 
 - **Pick a Rivet's model in the browser.** Under a Rivet's message field, a chip shows its model and reasoning level and opens the models of each provider installed on the server, with a search, Favorites at the top, Older models apart and a Reasoning slider for Claude and Codex models. It works at phone width too, from a browser paired as a computer.
+- **Add to home screen on every phone.** Preferences, Devices now shows how to add Rivet Cloud to
+  your home screen on an iPhone or iPad (Share, then Add to Home Screen), keeps the Install button
+  where the browser offers one, and otherwise points to the browser's menu. On a server reached
+  without https, it says to open its https address instead, since phones only install from there.
+
 - **Riveting in the browser.** In a wide window, Rivets is laid out like Riveting: a row of icons
   for the views, your Rivets and rooms, and your archived Rivets on the left, the chat in the middle, and the open
   Rivet's details on the right, saved as you change them. Chats show reasoning, messages between
