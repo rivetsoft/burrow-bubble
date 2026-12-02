@@ -182,7 +182,7 @@ impl Engines {
                         let mut s = lock(&said);
                         s.0.push_str(&plain(&String::from_utf8_lossy(&buf[..n])));
                         let found = prompt(&s.0);
-                        if found != s.1 {
+                        if found != s.1 && !found["url"].is_null() {
                             s.1 = found.clone();
                             let mut event = json!({ "type": "sign-in", "engine": id(p), "state": "waiting" });
                             event.as_object_mut().expect("an object").extend(found.as_object().cloned().unwrap_or_default());

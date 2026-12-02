@@ -5,9 +5,10 @@
 The Rivet server you host yourself, on a VPS, a box at home or a Coolify host. **Early alpha**:
 held back from release, and built from source.
 
-This first version is the base the rest is built on. It sets up the server's owner, pairs your
-computers and phones with a short code, and keeps a token for each device that you can forget at
-any time. It doesn't do anything for the apps yet: that comes next, starting with Riveting.
+It sets up the server's owner, pairs your computers and phones with a short code, and keeps a
+token for each device that you can forget at any time. Your Rivets can live on it: the server runs
+their engines, so they keep working with your laptop shut. For now you reach them through the API,
+with curl or `riveting say --server`; the Riveting window and the phone come next.
 
 No Rivet app needs Rivet Cloud, and none connects to one unless you add a server. Rivetsoft
 doesn't run Rivet Cloud for anyone; it's yours to run, free, with nothing held back.
@@ -29,10 +30,13 @@ Here now:
   rivet-cloud rivet-cloud reset-owner-pairing`). It prints a code that pairs a new computer as
   yours for 10 minutes, and your other devices stay paired.
 - **`/health`**, for Docker's health check and for you.
+- **Rivets on the server.** The same Rivets, chats, rooms, hand-offs, board and memory as Riveting
+  on your computer, run by the same code, with every change sent to your devices as it happens.
+  See [Rivets on the server](#rivets-on-the-server).
 
-Not yet, each in its own later version: Riveting on the server, the Rivet mobile app, push
-notifications, Rivet computers, calendars and contacts, bookmarks, Notes and settings sync,
-teammates and sharing.
+Not yet, each in its own later version: the Riveting window as a view of the server's Rivets
+(and moving your Rivets there), the Rivet mobile app, push notifications, Rivet computers on the
+server, calendars and contacts, bookmarks, Notes and settings sync, teammates and sharing.
 
 ## Running it in Coolify
 
@@ -83,6 +87,49 @@ The build has the same needs (about 4 GB of RAM, many minutes), so build it some
 the server, then copy the program over. `rivet-cloud --help` lists the commands. `RIVET_CLOUD_DATA`
 and `RIVET_CLOUD_LISTEN` do what `--data` and `--listen` do.
 
+## Rivets on the server
+
+The server runs each Rivet's engine, the `claude`, `codex` or `grok` command, the way Riveting
+does on your computer: each Rivet in a folder of its own, with none of your other MCP servers,
+plugins, hooks or memory, and every request to run something refused. Rivets have no computer
+on the server yet.
+
+**Engines.** None is in the image. The owner installs them from a paired computer, and the
+server fetches each one's Linux build from its maker's own package on the npm registry, checks
+it against the registry's SHA-512 and keeps it in `/data/tools`. Installing again updates it. All
+three take about 1 GB of the volume.
+
+**Signing in.** The server has no browser, so it runs each command's own sign-in and passes it
+to you: `claude auth login` gives a link to open and then waits for the code the page shows you,
+which you send back; `codex` and `grok` give a link and a code to confirm there. Sign in with your
+own Claude, ChatGPT or xAI account on any device. The command writes its sign-in file into your
+`signins` folder, every Rivet of yours uses it, and the server never reads it.
+
+**Memory.** Each open engine takes a few hundred MB. The compose file allows the server 2 GB and
+two processors, which fits a few Rivets answering at once. Set `RIVET_CLOUD_MEMORY` (such as `4G`)
+and `RIVET_CLOUD_CPUS` to change that; in Coolify they're under Environment Variables.
+
+**From a terminal.** Pair a computer to get a token (`POST /api/v1/pairings` from a paired one,
+then `POST /api/v1/pair`), then:
+
+```sh
+export RIVET_CLOUD_TOKEN=…   # the token /api/v1/pair answered with
+riveting say --server https://cloud.example.com --to Nova "Where should we go in May?"
+```
+
+The same with curl:
+
+```sh
+S=https://cloud.example.com; A="Authorization: Bearer $RIVET_CLOUD_TOKEN"
+curl -H "$A" -X POST $S/api/v1/riveting/engines/claude/install
+curl -H "$A" -X POST $S/api/v1/riveting/engines/claude/sign-in
+curl -H "$A" -N $S/api/v1/events        # the link to open; then send the code back:
+curl -H "$A" -H 'Content-Type: application/json' -d '{"code":"…"}' $S/api/v1/riveting/engines/claude/sign-in/code
+curl -H "$A" -H 'Content-Type: application/json' -d '{"name":"Nova","model":"claude"}' $S/api/v1/riveting/rivets
+curl -H "$A" -H 'Content-Type: application/json' -d '{"text":"Hello"}' $S/api/v1/riveting/chats/chat:nova/messages
+curl -H "$A" "$S/api/v1/riveting/chats/chat:nova/lines?from=0"
+```
+
 ## What it keeps
 
 Everything is in one folder, `/data` in the container:
@@ -91,7 +138,9 @@ Everything is in one folder, `/data` in the container:
   digests, pairings that are waiting, and a log of who set up, paired and forgot what. Never a
   person's notes, chats or calendars.
 - `instances/<id>/`: one folder per person's instance, for their data in plain files, the way the
-  desktop apps keep it. Empty for now.
+  desktop apps keep it. `riveting/` has the same files as Riveting on a computer (`rivets.conf`,
+  `chats/`, `rooms/`, `memory/`, each Rivet's engine folder), and `signins/` each engine's sign-in.
+- `tools/`: the engines the owner installed, one version each, and `tools/bin` linking to them.
 - `backups/`: a copy of the database from before each upgrade.
 
 To back up Rivet Cloud, stop it and copy that folder. A newer Rivet Cloud upgrades the database
@@ -112,6 +161,20 @@ its own script can't read.
 | `GET /api/v1/me` | Who this device is, and whose |
 | `GET /api/v1/devices` | Your devices |
 | `DELETE /api/v1/devices/ID` | Forgets a device; a phone may forget only itself |
+| `GET /api/v1/events` | Server-Sent Events: every change to your Rivets as it happens, each with an id. Send `Last-Event-ID` (or `?last=ID`) to get what you missed; `reload` means read everything again |
+| `GET /api/v1/riveting` | Your Rivets and rooms, the engines, and the newest event's id |
+| `POST /api/v1/riveting/rivets` | `{"name", "title", "soul", "model"}`, from a computer: adds a Rivet. `model` is `claude`, `codex`, `grok`, `claude:MODEL` or empty for the first installed |
+| `POST /api/v1/riveting/rooms` | `{"name", "members", "lead"}` by Rivet name, from a computer: makes a room |
+| `GET /api/v1/riveting/chats/CONV/lines` | A conversation's lines, `?from=N&limit=N`. `CONV` is `chat:ID`, `room:ID` or `side:ID` |
+| `POST /api/v1/riveting/chats/CONV/messages` | `{"text"}`: writes in a chat or a room; the answers come as events |
+| `POST /api/v1/riveting/chats/CONV/stop` | Stops every turn that conversation started |
+| `POST /api/v1/riveting/rivets/ID/token` | `{"token"}`, from a computer: answers a Rivet's `ask` event; empty to close it |
+| `GET /api/v1/riveting/board` | The board's cards |
+| `GET /api/v1/riveting/engines` | Each engine: installed, version, and whether you're signed in |
+| `POST /api/v1/riveting/engines/NAME/install` | The owner, from a computer: installs or updates `claude`, `codex` or `grok` |
+| `POST /api/v1/riveting/engines/NAME/sign-in` | From a computer: starts that engine's sign-in; `sign-in` events carry its link and code |
+| `POST /api/v1/riveting/engines/NAME/sign-in/code` | `{"code"}`: the code the sign-in page showed |
+| `DELETE /api/v1/riveting/engines/NAME/sign-in` | Signs you out of that engine |
 
 ## Building on it
 
