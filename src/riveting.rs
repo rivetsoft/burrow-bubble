@@ -134,14 +134,21 @@ impl Rivetings {
 
     pub fn instance(&self, s: &Session) -> Result<Arc<Instance>, Error> {
         let id = s.instance.clone().ok_or_else(|| Error::Forbidden("This person has no Rivets on this server.".into()))?;
+        self.open(&id, &s.person, &s.person_name)
+    }
+
+    /// An instance's Riveting, opened as its person's (`person` by id, `name` as the Rivets
+    /// call them), whoever asks first: a room shared with someone is reached through it too, and
+    /// still notifies and answers as its owner's.
+    fn open(&self, id: &str, person: &str, name: &str) -> Result<Arc<Instance>, Error> {
         let mut open = lock(&self.open);
-        if let Some(i) = open.get(&id) {
+        if let Some(i) = open.get(id) {
             return Ok(i.clone());
         }
-        let (push, person) = (self.push.clone(), s.person.clone());
+        let (push, person) = (self.push.clone(), person.to_string());
         let alert: Alert = Box::new(move |title, body, conv, tag, urgent| push.notify(crate::push::Note { person: person.clone(), title, body, conv, tag, urgent }));
-        let i = Arc::new(Instance::open(&crate::store::instance_dir(&self.data, &id), &s.person_name, self.engines.clone(), alert)?);
-        open.insert(id, i.clone());
+        let i = Arc::new(Instance::open(&crate::store::instance_dir(&self.data, id), name, self.engines.clone(), alert)?);
+        open.insert(id.to_string(), i.clone());
         Ok(i)
     }
 }
@@ -463,6 +470,38 @@ impl Place {
         if known { Ok(()) } else { Err(Error::NotFound) }
     }
 
+    /// A room as someone it's shared with sees it in their list: its name, its Rivets' names and
+    /// faces, how many lines it has, its last line and whether it's working. Null when it's gone.
+    fn shared_room(&self, id: &str, owner: &str) -> Value {
+        let Some(room) = self.desk.room(id) else { return Value::Null };
+        let members: Vec<Value> = self
+            .desk
+            .members(id)
+            .into_iter()
+            .map(|r| {
+                let [a, b, c] = r.face.color;
+                json!({ "name": r.name, "face": { "pose": r.face.pose, "color": format!("#{a:02x}{b:02x}{c:02x}") } })
+            })
+            .collect();
+        let lead = room.lead.as_deref().and_then(|l| self.desk.rivet(l)).map(|r| r.name.clone());
+        let last = room.lines.iter().rev().find(|l| !l.text.is_empty() || l.state == LineState::Working);
+        let last = last.map(|l| guest_line(json!({ "speaker": l.speaker, "text": rivet_team::desk::short(&l.text, 140), "at": l.at, "state": line_json(l)["state"] }), owner));
+        json!({ "name": room.name, "members": members, "lead": lead, "lines": room.lines.len(), "last": last, "busy": self.team.busy_in(&Conv::Room(id.to_string())) })
+    }
+
+    /// A message from someone a room is shared with, under their own name. A name the room
+    /// already uses, the owner's or a Rivet's, gets "(guest)" after it, so no one reads it as theirs.
+    fn send_as(&mut self, room: &str, who: &str, text: &str, pick: team::Pick) -> Result<Value, Error> {
+        let conv = Conv::Room(room.to_string());
+        self.known(&conv)?;
+        let taken = [rivet_team::desk::PERSON, self.desk.person.as_str()].iter().any(|n| n.eq_ignore_ascii_case(who)) || self.desk.rivets.iter().any(|r| r.name.eq_ignore_ascii_case(who));
+        let name = if taken { format!("{who} (guest)") } else { who.to_string() };
+        let index = self.desk.lines(&conv).len();
+        self.team.send_with(&mut self.desk, &conv, Line::said(&name, text), pick).map_err(Error::Conflict)?;
+        self.save();
+        Ok(json!({ "index": index }))
+    }
+
     fn send(&mut self, conv: &Conv, text: &str, pick: team::Pick) -> Result<Value, Error> {
         self.known(conv)?;
         match conv {
@@ -496,6 +535,47 @@ fn full(s: &Session, what: &str) -> Result<(), Error> {
     if s.scope == Scope::Full { Ok(()) } else { Err(Error::Forbidden(format!("Only a paired computer can {what}."))) }
 }
 
+/// A line as someone a room is shared with reads it: the owner's own lines under the owner's
+/// name, and nothing that leads outside the room, to a side conversation or a Rivet's memory.
+fn guest_line(mut v: Value, owner: &str) -> Value {
+    if v["speaker"] == rivet_team::desk::PERSON {
+        v["speaker"] = json!(owner);
+    }
+    if let Some(o) = v.as_object_mut() {
+        o.remove("aside");
+        o.remove("noted");
+    }
+    v
+}
+
+/// What a stream through a share carries of an event: the shared room's lines and whether it's
+/// working, under the share's key, and the word to read everything again. Nothing else.
+struct Through {
+    share: String,
+    room: String,
+    owner: String,
+}
+
+impl Through {
+    fn pass(&self, data: &str) -> Option<String> {
+        let mut v: Value = serde_json::from_str(data).ok()?;
+        match v["type"].as_str()? {
+            "reload" => {}
+            "line" | "ended" | "count" | "busy" | "idle" if v["conv"] == self.room.as_str() => {
+                v["conv"] = json!(format!("share:{}", self.share));
+                if v.get("line").is_some() {
+                    v["line"] = guest_line(v["line"].take(), &self.owner);
+                }
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("to");
+                }
+            }
+            _ => return None,
+        }
+        Some(v.to_string())
+    }
+}
+
 fn conv_of(key: &str) -> Result<Conv, Error> {
     Conv::parse(key).ok_or(Error::NotFound)
 }
@@ -508,6 +588,37 @@ async fn instance(app: &App, headers: &HeaderMap) -> Result<(Session, Arc<Instan
     let s = session(&app.cloud, headers)?;
     let i = app.rivetings.instance(&s)?;
     Ok((s, i))
+}
+
+/// A room shared with the person asking: the share, and the owner's Riveting the room is in.
+/// Someone else's share, or one that ended, is not found.
+fn shared(app: &App, headers: &HeaderMap, share: &str) -> Result<(Session, crate::shares::Grant, Arc<Instance>), Error> {
+    let s = session(&app.cloud, headers)?;
+    let g = lock_cloud(&app.cloud).granted(&s, share, "room")?;
+    let i = app.rivetings.open(&g.instance, &g.sharer, &g.by)?;
+    Ok((s, g, i))
+}
+
+/// The rooms shared with this person, as their lists show them. A room that's gone is left out.
+async fn shared_rooms(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    let s = session(&app.cloud, &headers)?;
+    let grants = lock_cloud(&app.cloud).rooms_shared_with(&s)?;
+    let mut out = Vec::new();
+    for (share, g) in grants {
+        let Ok(i) = app.rivetings.open(&g.instance, &g.sharer, &g.by) else { continue };
+        let (room, owner) = (g.thing.clone(), g.by.clone());
+        let mut v = i.call(move |p, _| Ok(p.shared_room(&room, &owner))).await?;
+        if v.is_null() {
+            continue;
+        }
+        v["share"] = json!(share);
+        v["conv"] = json!(format!("share:{share}"));
+        v["by"] = json!(g.by);
+        v["access"] = json!(if g.edit { "edit" } else { "read" });
+        v["event"] = json!(i.events.last());
+        out.push(v);
+    }
+    Ok(Json(json!({ "rooms": out })))
 }
 
 pub fn routes() -> Router<App> {
@@ -533,6 +644,10 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/riveting/engines/{engine}/sign-in", post(sign_in).delete(sign_out))
         .route("/api/v1/riveting/engines/{engine}/sign-in/code", post(sign_in_code))
         .route("/api/v1/events", get(events))
+        .route("/api/v1/shared-rooms", get(shared_rooms))
+        .route("/api/v1/shared-rooms/{share}/lines", get(shared_lines))
+        .route("/api/v1/shared-rooms/{share}/messages", post(shared_send))
+        .route("/api/v1/shared-rooms/{share}/events", get(shared_events))
 }
 
 async fn overview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
@@ -827,6 +942,42 @@ async fn send(State(app): State<App>, headers: HeaderMap, UrlPath(conv): UrlPath
     Ok((StatusCode::ACCEPTED, Json(v)).into_response())
 }
 
+/// A shared room's lines, as `lines` gives a chat's, with the owner's lines under their name.
+async fn shared_lines(State(app): State<App>, headers: HeaderMap, UrlPath(share): UrlPath<String>, RawQuery(q): RawQuery) -> Result<Json<Value>, Error> {
+    let (_, g, i) = shared(&app, &headers, &share)?;
+    let from = query(&q, "from").unwrap_or(0) as usize;
+    let limit = query(&q, "limit").unwrap_or(200).min(1000) as usize;
+    let (conv, owner, access) = (Conv::Room(g.thing), g.by.clone(), if g.edit { "edit" } else { "read" });
+    let mut v = i
+        .call(move |p, _| {
+            p.known(&conv)?;
+            let all = p.desk.lines(&conv);
+            let lines: Vec<Value> = all.iter().enumerate().skip(from).take(limit).map(|(n, l)| json!({ "index": n, "line": guest_line(line_json(l), &owner) })).collect();
+            Ok(json!({ "title": p.desk.title(&conv), "count": all.len(), "lines": lines }))
+        })
+        .await?;
+    v["conv"] = json!(format!("share:{share}"));
+    v["by"] = json!(g.by);
+    v["access"] = json!(access);
+    Ok(Json(v))
+}
+
+/// A message in a room shared to talk in. The room's Rivets answer it as they answer the owner,
+/// on the owner's provider sign-ins.
+async fn shared_send(State(app): State<App>, headers: HeaderMap, UrlPath(share): UrlPath<String>, Json(body): Json<Value>) -> Result<Response, Error> {
+    let (s, g, i) = shared(&app, &headers, &share)?;
+    if !g.edit {
+        return Err(Error::Forbidden(format!("{} shared this room with you to read. Ask them if you'd like to write in it.", g.by)));
+    }
+    let message = text(&body, "text");
+    if message.trim().is_empty() {
+        return Err(Error::BadRequest("Write a message first.".into()));
+    }
+    let mut v = i.call(move |p, pick| p.send_as(&g.thing, &s.person_name, &message, pick)).await?;
+    v["conv"] = json!(format!("share:{share}"));
+    Ok((StatusCode::ACCEPTED, Json(v)).into_response())
+}
+
 async fn stop(State(app): State<App>, headers: HeaderMap, UrlPath(conv): UrlPath<String>) -> Result<StatusCode, Error> {
     let (_, i) = instance(&app, &headers).await?;
     let conv = conv_of(&conv)?;
@@ -989,51 +1140,93 @@ async fn sign_out(State(app): State<App>, headers: HeaderMap, UrlPath(engine): U
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn last_of(headers: &HeaderMap, q: &Option<String>) -> Option<u64> {
+    headers.get("last-event-id").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).or(query(q, "last"))
+}
+
 /// The event stream: Server-Sent Events, each with an id. `Last-Event-ID` (or `?last=`) picks up
 /// where a client left off. The stream ends when the device is forgotten.
 async fn events(State(app): State<App>, headers: HeaderMap, RawQuery(q): RawQuery) -> Result<Response, Error> {
     let (_, i) = instance(&app, &headers).await?;
     let token = crate::http::token_of(&headers).ok_or(Error::Unauthorized)?;
-    let last = headers.get("last-event-id").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).or(query(&q, "last"));
     // Requests still waiting on the person come first, to every device as it connects, with no
     // id: they aren't part of the history a reconnecting device catches up on.
     let asks = i.call(|p, _| Ok(json!(p.asks.values().collect::<Vec<_>>()))).await?;
-    let mut missed: VecDeque<Bytes> = asks.as_array().into_iter().flatten().map(|a| Bytes::from(format!("data: {a}\n\n"))).collect();
-    let (old, rx) = i.events.follow(last);
+    let asks: VecDeque<Bytes> = asks.as_array().into_iter().flatten().map(|a| Bytes::from(format!("data: {a}\n\n"))).collect();
+    Ok(stream(&app, &i, token, asks, last_of(&headers, &q), None))
+}
+
+/// A shared room's event stream: the owner's, with only that room's lines and whether it's
+/// working in it. It ends at once when the share does.
+async fn shared_events(State(app): State<App>, headers: HeaderMap, UrlPath(share): UrlPath<String>, RawQuery(q): RawQuery) -> Result<Response, Error> {
+    let (_, g, i) = shared(&app, &headers, &share)?;
+    let token = crate::http::token_of(&headers).ok_or(Error::Unauthorized)?;
+    let through = Through { share, room: Conv::Room(g.thing).key(), owner: g.by };
+    Ok(stream(&app, &i, token, VecDeque::new(), last_of(&headers, &q), Some(through)))
+}
+
+/// Follows an instance's events from `last`, after `first`, for as long as the device stays
+/// paired and, through a share, the share lasts.
+fn stream(app: &App, i: &Instance, token: String, first: VecDeque<Bytes>, last: Option<u64>, through: Option<Through>) -> Response {
     let frame = |id: u64, data: &str| Bytes::from(format!("id: {id}\ndata: {data}\n\n"));
-    missed.extend(old.iter().map(|(id, data)| frame(*id, data)));
+    let (old, rx) = i.events.follow(last);
+    let mut missed = first;
+    missed.extend(old.iter().filter_map(|(id, data)| match &through {
+        Some(t) => t.pass(data).map(|d| frame(*id, &d)),
+        None => Some(frame(*id, data)),
+    }));
     let mut beat = tokio::time::interval(HEARTBEAT);
     beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let state = (missed, rx, beat, app.cloud.clone(), token, app.rivetings.stopping.subscribe());
-    let stream = futures_util::stream::unfold(state, move |(mut missed, mut rx, mut beat, cloud, token, mut stopping)| async move {
-        if *stopping.borrow_and_update() {
-            return None;
-        }
-        if let Some(chunk) = missed.pop_front() {
-            return Some((Ok::<_, std::convert::Infallible>(chunk), (missed, rx, beat, cloud, token, stopping)));
-        }
-        let chunk = tokio::select! {
-            _ = stopping.changed() => return None,
-            got = rx.recv() => match got {
-                Ok((id, data)) => frame(id, &data),
-                Err(broadcast::error::RecvError::Lagged(_)) => Bytes::from(format!("data: {}\n\n", json!({ "type": "reload" }))),
-                Err(broadcast::error::RecvError::Closed) => return None,
-            },
-            _ = beat.tick() => {
-                if lock_cloud(&cloud).session(&token, now()).is_err() {
-                    return None;
-                }
-                Bytes::from_static(b": still here\n\n")
+    let ended = lock_cloud(&app.cloud).shares_ended.subscribe();
+    // Whether the device is still paired and the share, if any, still there.
+    let still = |cloud: &crate::http::Shared, token: &str, through: &Option<Through>| {
+        let cloud = lock_cloud(cloud);
+        cloud.session(token, now()).is_ok_and(|s| through.as_ref().is_none_or(|t| cloud.granted(&s, &t.share, "room").is_ok()))
+    };
+    let state = (missed, rx, beat, app.cloud.clone(), token, app.rivetings.stopping.subscribe(), ended, through);
+    let stream = futures_util::stream::unfold(state, move |(mut missed, mut rx, mut beat, cloud, token, mut stopping, mut ended, through)| async move {
+        loop {
+            if *stopping.borrow_and_update() {
+                return None;
             }
-        };
-        Some((Ok(chunk), (missed, rx, beat, cloud, token, stopping)))
+            if let Some(chunk) = missed.pop_front() {
+                return Some((Ok::<_, std::convert::Infallible>(chunk), (missed, rx, beat, cloud, token, stopping, ended, through)));
+            }
+            let chunk = tokio::select! {
+                _ = stopping.changed() => return None,
+                got = rx.recv() => match got {
+                    Ok((id, data)) => match &through {
+                        Some(t) => match t.pass(&data) {
+                            Some(d) => frame(id, &d),
+                            None => continue,
+                        },
+                        None => frame(id, &data),
+                    },
+                    Err(broadcast::error::RecvError::Lagged(_)) => Bytes::from(format!("data: {}\n\n", json!({ "type": "reload" }))),
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                },
+                _ = beat.tick() => {
+                    if !still(&cloud, &token, &through) {
+                        return None;
+                    }
+                    Bytes::from_static(b": still here\n\n")
+                }
+                gone = ended.changed() => {
+                    if gone.is_err() || !still(&cloud, &token, &through) {
+                        return None;
+                    }
+                    continue;
+                }
+            };
+            return Some((Ok(chunk), (missed, rx, beat, cloud, token, stopping, ended, through)));
+        }
     });
     let mut res = Response::new(Body::from_stream(stream));
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("text/event-stream"));
     h.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-cache"));
     h.insert("x-accel-buffering", header::HeaderValue::from_static("no"));
-    Ok(res)
+    res
 }
 
 #[cfg(test)]
@@ -1068,10 +1261,14 @@ pub(crate) mod tests {
 
     /// The event stream, read a line at a time.
     fn follow(addr: &str, auth: &str, last: Option<u64>) -> BufReader<TcpStream> {
+        follow_at(addr, auth, "/api/v1/events", last)
+    }
+
+    fn follow_at(addr: &str, auth: &str, path: &str, last: Option<u64>) -> BufReader<TcpStream> {
         let mut s = TcpStream::connect(addr).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         let last = last.map(|l| format!("Last-Event-ID: {l}\r\n")).unwrap_or_default();
-        write!(s, "GET /api/v1/events HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {auth}\r\n{last}\r\n").unwrap();
+        write!(s, "GET {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {auth}\r\n{last}\r\n").unwrap();
         let mut r = BufReader::new(s);
         let mut line = String::new();
         r.read_line(&mut line).unwrap();
@@ -1101,6 +1298,163 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    /// Reads a stream until its body ends, the last chunk being empty.
+    fn ends(r: &mut BufReader<TcpStream>) {
+        let mut line = String::new();
+        while line != "0\r\n" {
+            line.clear();
+            assert!(r.read_line(&mut line).unwrap() > 0, "the connection closed instead");
+        }
+    }
+
+    fn rivet(addr: &str, auth: &str, name: &str) -> String {
+        let (s, _, made) = call(addr, "POST", "/api/v1/riveting/rivets", &[("Authorization", auth)], Some(json!({ "name": name, "title": "Travel", "model": "claude" })));
+        assert_eq!(s, 201, "{made}");
+        made["id"].as_str().unwrap().to_string()
+    }
+
+    fn room(addr: &str, auth: &str, name: &str, members: &[&str]) -> String {
+        let (s, _, made) = call(addr, "POST", "/api/v1/riveting/rooms", &[("Authorization", auth)], Some(json!({ "name": name, "members": members, "lead": members[0] })));
+        assert_eq!(s, 201, "{made}");
+        made["id"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn a_shared_room_is_read_or_talked_in_and_nothing_else_of_its_owners_is_reached() {
+        let (addr, code, data) = start_in("riveting-share");
+        let aaron = owner(&addr, &code);
+        let a = [("Authorization", aaron.as_str())];
+        fake_claude(&data, "On it");
+        // The stand-in answers one turn per Rivet, so each turn here is a different Rivet's.
+        let (nova, kai, ada) = (rivet(&addr, &aaron, "Nova"), rivet(&addr, &aaron, "Kai"), rivet(&addr, &aaron, "Ada"));
+        let (trip, plans) = (room(&addr, &aaron, "Trip", &[&nova, &kai, &ada]), room(&addr, &aaron, "Plans", &[&nova, &kai]));
+
+        // Aaron shares Trip to read with Sam, who joins with the invite as a guest.
+        let (s, _, inv) = call(&addr, "POST", "/api/v1/shares", &a, Some(json!({ "kind": "room", "thing": trip, "access": "read", "name": "Sam" })));
+        assert_eq!(s, 201, "{inv}");
+        let (_, _, look) = call(&addr, "POST", "/api/v1/join/look", &[], Some(json!({ "code": inv["code"] })));
+        assert_eq!((look["share"]["kind"].as_str(), look["share"]["name"].as_str()), (Some("room"), Some("Trip")));
+        let (_, _, joined) = call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": "Sam", "device": "Phone" })));
+        let sam = bearer(&joined["token"]);
+        let sa = [("Authorization", sam.as_str())];
+        let (_, _, list) = call(&addr, "GET", "/api/v1/shares", &sa, None);
+        assert_eq!((list["with_me"][0]["kind"].as_str(), list["with_me"][0]["name"].as_str(), list["with_me"][0]["by"].as_str()), (Some("room"), Some("Trip"), Some("Aaron")));
+        let id = list["with_me"][0]["id"].as_str().unwrap().to_string();
+        let key = format!("share:{id}");
+        let at = |rest: &str| format!("/api/v1/shared-rooms/{id}/{rest}");
+
+        // Aaron writes in Plans, then in Trip: Sam's stream carries Trip only, under the share.
+        let mut events = follow_at(&addr, &sam, &at("events"), None);
+        for (r, who) in [(&plans, "Kai"), (&trip, "Nova")] {
+            let (s, _, sent) = call(&addr, "POST", &format!("/api/v1/riveting/chats/room:{r}/messages"), &a, Some(json!({ "text": format!("@{who} where to?") })));
+            assert_eq!(s, 202, "{sent}");
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        let seen = until(&mut events, |e| e["type"] == "idle");
+        assert!(seen.iter().all(|(_, e)| e["conv"] == key.as_str()), "{seen:?}");
+        assert!(!format!("{seen:?}").contains(&plans));
+        let ended: Vec<&Value> = seen.iter().map(|(_, e)| e).filter(|e| e["type"] == "ended").collect();
+        assert_eq!((ended.last().unwrap()["line"]["speaker"].as_str(), ended.last().unwrap()["line"]["text"].as_str()), (Some("Nova"), Some("On it")));
+
+        // Sam reads the lines, Aaron's under his name, and sees the room in the list.
+        let (s, _, lines) = call(&addr, "GET", &at("lines"), &sa, None);
+        assert_eq!(s, 200, "{lines}");
+        assert_eq!((lines["conv"].as_str(), lines["access"].as_str(), lines["by"].as_str(), lines["count"].as_i64()), (Some(key.as_str()), Some("read"), Some("Aaron"), Some(2)));
+        assert_eq!(lines["lines"][0]["line"]["speaker"], "Aaron");
+        let (_, _, shared) = call(&addr, "GET", "/api/v1/shared-rooms", &sa, None);
+        let r0 = &shared["rooms"][0];
+        assert_eq!((r0["name"].as_str(), r0["by"].as_str(), r0["access"].as_str(), r0["conv"].as_str()), (Some("Trip"), Some("Aaron"), Some("read"), Some(key.as_str())));
+        assert_eq!(r0["members"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Nova", "Kai", "Ada"]);
+        assert_eq!(r0["last"]["text"], "On it");
+
+        // To read only: Sam can't write in it.
+        let (s, _, err) = call(&addr, "POST", &at("messages"), &sa, Some(json!({ "text": "Me too" })));
+        assert_eq!(s, 403);
+        assert!(err["error"].as_str().unwrap_or_default().contains("Aaron shared this room with you to read"), "{err}");
+
+        // Nothing else of Aaron's: not Plans, his Rivets' chats, their memory, his events or providers.
+        for path in [
+            "/api/v1/riveting".to_string(),
+            format!("/api/v1/riveting/chats/room:{plans}/lines"),
+            format!("/api/v1/riveting/chats/chat:{nova}/lines"),
+            format!("/api/v1/riveting/memory/rivet:{nova}"),
+            format!("/api/v1/riveting/memory/room:{trip}"),
+            "/api/v1/riveting/board".into(),
+            "/api/v1/riveting/engines".into(),
+            "/api/v1/events".into(),
+        ] {
+            assert!(matches!(call(&addr, "GET", &path, &sa, None).0, 403 | 404), "{path}");
+        }
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/room:{plans}/messages"), &sa, Some(json!({ "text": "hi" }))).0, 403);
+        assert_eq!(call(&addr, "GET", "/api/v1/shared-rooms/nope/lines", &sa, None).0, 404);
+        assert_eq!(call(&addr, "GET", &at("lines"), &a, None).0, 404, "a share is reached only by the one it's shared with");
+
+        // Aaron lets Sam talk: Sam's line goes in under Sam's name, and the room's Rivets answer.
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/shares/{id}"), &a, Some(json!({ "access": "edit" }))).0, 204);
+        let (s, _, sent) = call(&addr, "POST", &at("messages"), &sa, Some(json!({ "text": "@Ada and the hotel?" })));
+        assert_eq!((s, sent["conv"].as_str()), (202, Some(key.as_str())), "{sent}");
+        let seen = until(&mut events, |e| e["type"] == "idle");
+        assert!(seen.iter().any(|(_, e)| e["type"] == "line" && e["line"]["speaker"] == "Sam"), "{seen:?}");
+        let ended: Vec<&Value> = seen.iter().map(|(_, e)| e).filter(|e| e["type"] == "ended").collect();
+        assert_eq!((ended.last().unwrap()["line"]["speaker"].as_str(), ended.last().unwrap()["line"]["text"].as_str()), (Some("Ada"), Some("On it")));
+        let (_, _, theirs) = call(&addr, "GET", &format!("/api/v1/riveting/chats/room:{trip}/lines"), &a, None);
+        assert_eq!((theirs["lines"][2]["line"]["speaker"].as_str(), theirs["lines"][2]["line"]["text"].as_str()), (Some("Sam"), Some("@Ada and the hotel?")));
+
+        // Aaron stops sharing: Sam's stream ends at once, and the room is gone for Sam.
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/shares/{id}"), &a, None).0, 204);
+        ends(&mut events);
+        assert_eq!(call(&addr, "GET", &at("lines"), &sa, None).0, 404);
+        assert_eq!(call(&addr, "POST", &at("messages"), &sa, Some(json!({ "text": "Still here?" }))).0, 404);
+        assert_eq!(call(&addr, "GET", "/api/v1/shared-rooms", &sa, None).2["rooms"], json!([]));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn leaving_a_shared_room_or_its_owner_going_ends_it() {
+        let (addr, code, data) = start_in("riveting-share-end");
+        let aaron = owner(&addr, &code);
+        let a = [("Authorization", aaron.as_str())];
+        fake_claude(&data, "On it");
+        let (_, _, inv) = call(&addr, "POST", "/api/v1/invites", &a, Some(json!({ "name": "Kim", "limits": {} })));
+        let (_, _, kim) = call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": "Kim", "device": "Desk" })));
+        let kim = bearer(&kim["token"]);
+        let k = [("Authorization", kim.as_str())];
+        let (nova, kai) = (rivet(&addr, &kim, "Nova"), rivet(&addr, &kim, "Kai"));
+        let garden = room(&addr, &kim, "Garden", &[&nova, &kai]);
+
+        // Kim shares Garden with Aaron, who's on the server already, to talk in.
+        let (_, _, list) = call(&addr, "GET", "/api/v1/shares", &k, None);
+        let aaron_id = list["people"].as_array().unwrap().iter().find(|p| p["name"] == "Aaron").unwrap()["id"].as_str().unwrap().to_string();
+        let (s, _, made) = call(&addr, "POST", "/api/v1/shares", &k, Some(json!({ "kind": "room", "thing": garden, "access": "edit", "person": aaron_id })));
+        assert_eq!((s, made["name"].as_str()), (201, Some("Garden")), "{made}");
+        let id = made["id"].as_str().unwrap().to_string();
+        let (_, _, shared) = call(&addr, "GET", "/api/v1/shared-rooms", &a, None);
+        assert_eq!((shared["rooms"][0]["name"].as_str(), shared["rooms"][0]["by"].as_str(), shared["rooms"][0]["access"].as_str()), (Some("Garden"), Some("Kim"), Some("edit")));
+        assert_eq!(call(&addr, "GET", &format!("/api/v1/riveting/chats/room:{garden}/lines"), &a, None).0, 404, "the room isn't in Aaron's own Riveting");
+        assert_eq!(call(&addr, "GET", &format!("/api/v1/shared-rooms/{id}/lines"), &a, None).0, 200);
+
+        // Aaron leaves it: his stream through it ends, and it's gone.
+        let mut events = follow_at(&addr, &aaron, &format!("/api/v1/shared-rooms/{id}/events"), None);
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/shares/{id}"), &a, None).0, 204);
+        ends(&mut events);
+        assert_eq!(call(&addr, "GET", &format!("/api/v1/shared-rooms/{id}/lines"), &a, None).0, 404);
+
+        // Kim shares it with Sam, a guest; removing Kim ends the share.
+        let (_, _, inv) = call(&addr, "POST", "/api/v1/shares", &k, Some(json!({ "kind": "room", "thing": garden, "access": "edit", "name": "Sam" })));
+        let (_, _, joined) = call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": "Sam", "device": "Phone" })));
+        let sam = bearer(&joined["token"]);
+        let id = call(&addr, "GET", "/api/v1/shares", &[("Authorization", &sam)], None).2["with_me"][0]["id"].as_str().unwrap().to_string();
+        assert_eq!(call(&addr, "GET", &format!("/api/v1/shared-rooms/{id}/lines"), &[("Authorization", &sam)], None).0, 200);
+        let mut events = follow_at(&addr, &sam, &format!("/api/v1/shared-rooms/{id}/events"), None);
+        let (_, _, people) = call(&addr, "GET", "/api/v1/people", &a, None);
+        let kim_id = people["people"].as_array().unwrap().iter().find(|p| p["name"] == "Kim").unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/people/{kim_id}"), &a, None).0, 204);
+        ends(&mut events);
+        assert_eq!(call(&addr, "GET", &format!("/api/v1/shared-rooms/{id}/lines"), &[("Authorization", &sam)], None).0, 404);
+        assert_eq!(call(&addr, "GET", "/api/v1/shared-rooms", &[("Authorization", &sam)], None).2["rooms"], json!([]));
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

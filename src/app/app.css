@@ -232,6 +232,8 @@ a { color: var(--link); }
 [data-look="retro"] .composer { border-top: 2px solid var(--outline); }
 .composer textarea { flex: 1; min-height: 44px; max-height: 140px; resize: none; line-height: 1.4; }
 .composer .off { flex: 1; font-size: 14px; color: var(--weak); padding: 10px 2px; display: flex; gap: 8px; align-items: center; }
+.composer.ro { flex-wrap: wrap; }
+.composer .ro-note { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--weak); display: flex; gap: 6px; align-items: center; }
 .more { align-self: center; }
 
 /* Cards and the board */

@@ -167,12 +167,14 @@ pub struct Cloud {
     /// Wrong app passwords, per user name, so one client with an old password can't lock
     /// out everyone else.
     password_misses: std::collections::HashMap<String, Misses>,
+    /// Told whenever shares end, so event streams through a share can close at once.
+    pub(crate) shares_ended: tokio::sync::watch::Sender<()>,
 }
 
 impl Cloud {
     pub fn open(data: PathBuf, now: i64) -> Result<Cloud, String> {
         let db = store::open(&data, now)?;
-        let mut cloud = Cloud { data, db, random: SystemRandom::new(), setup: None, setup_misses: Misses::default(), pair_misses: Misses::default(), invite_misses: Misses::default(), password_misses: Default::default() };
+        let mut cloud = Cloud { data, db, random: SystemRandom::new(), setup: None, setup_misses: Misses::default(), pair_misses: Misses::default(), invite_misses: Misses::default(), password_misses: Default::default(), shares_ended: tokio::sync::watch::Sender::new(()) };
         if !cloud.has_owner().map_err(|e| format!("{e:?}"))? {
             cloud.new_setup_code(now, false);
         }
