@@ -98,6 +98,15 @@ device removes it too. A device's clock more than a minute ahead of the server's
 server's, so a wrong clock can't keep winning. The server writes your bookmarks out in Rivet
 Bookmarks' own file, `instances/ID/bookmarks/bookmarks`.
 
+Each bookmark in the web app shows its site's icon, or its first letter when there's none. The
+server fetches the icons itself, as Rivet Bookmarks does on a computer (the link's own icon address
+if it has one, else the icons the site's page names, else its `/favicon.ico`), and the web app
+loads them from the server, so your browser never asks another site for one. Rivet Bookmarks keeps
+its icons on each computer and doesn't sync them, which is why the server finds its own. It fetches
+from public addresses only: a bookmark on your own network gets its letter. Each request is http or
+https, takes at most 8 seconds and 512 KiB (1 MiB for the page), and only a picture is kept. Icons
+are kept in the data folder's `icons/` for 30 days; a site with none is asked again after a day.
+
 ## Notes
 
 - **Rivet Notes** on a computer: on the Vaults page of Preferences, pair the computer with a code
@@ -115,6 +124,16 @@ Bookmarks' own file, `instances/ID/bookmarks/bookmarks`.
   Sync with Rivet Cloud on. It keeps the last lists and notes it saw, and a save made with no
   connection waits until the server answers.
 
+- **Rivet memories**: once your Rivets run on the server, Notes lists a vault called Rivet
+  memories, with a note for each Rivet's and each room's memory (`rivets/ID.md`, `rooms/ID.md`).
+  It is the Rivets' own memory folder (`instances/ID/riveting/memory/`), not a copy, so a Rivet
+  reads a change on its next turn. A paired computer changes it, in the web app or by turning on
+  Sync with Rivet Cloud for a vault named Rivet memories in Rivet Notes; a phone reads it. The
+  server takes in what the Rivets wrote before every read, and makes each change on the thread
+  the Rivets keep their memories on, so a Rivet adding a line while you edit another is merged
+  like any note. A change past a memory's 4 KB is refused (keep it shorter and save again), and so
+  is a file that isn't a Rivet's or a room's memory. It can't be shared, and AI agents don't see it.
+
 Each vault is a plain folder in your instance, `instances/ID/notes/VAULT/`, so a backup is a copy
 of files. Each file has a version, its SHA-256 and its size in the database. A device sends a
 change with the version it last saw. If a note changed on the server since, the server merges the
@@ -124,7 +143,9 @@ nothing is written and the device keeps both copies: the server's stays as the n
 device's goes beside it as `Note (conflict, Laptop, 2026-12-01).md`, which then syncs like any note. A delete leaves a
 marker, and the file goes to `trash/` in the data folder for 30 days. An edit always wins over a
 delete. Everything starting with a dot (`.rivet`, `.git`, `.obsidian`) stays on the device.
-Merging two changes to different parts of one note comes in the next version.
+So two devices that change different lines of one note both keep their changes: the server saves
+the merged note, and the device that sent its change reads it back, as every other device does on
+its next sync.
 
 ## Settings
 
@@ -252,6 +273,15 @@ Devices, People, Shares, Activity, Look and About, and only Notes among the apps
 **Apps** has a switch for each app. One turned off leaves the ribbon and the tabs on every device
 you use, since the switch is kept with your settings on the server.
 
+**Look** sets the colors three ways. From Your Computer takes light or dark, the accent and the
+style your paired computers sync, so the web app looks like your Rivet apps; it's the choice until
+you make another, whenever one of your computers syncs its look. A Palette offers the color schemes
+every Rivet app has (One Dark, Nord, Gruvbox and the rest), each light or dark of its own. An Accent
+is light, dark or your device's setting with one of Rivet's accents. Modern or Retro goes with
+either of the last two. The palettes come from the same list as the apps', read when the server is
+built, so a new one shows here with the next server. Your wallpaper's colors aren't synced, so they
+aren't offered.
+
 **The first-run guide** opens after setup, or after joining as a teammate. It walks through
 pairing a computer (Riveting, Rivet Notes, Rivet Calendar or Rivet Bookmarks, each with what to turn
 on) and a phone (pairing, adding it to the home screen, notifications), with a code made right
@@ -267,8 +297,8 @@ It shows your Rivets and rooms with their last line, each chat as it happens, an
 You can write in a chat or a room and stop a Rivet that's answering. When a Rivet needs you, for
 example because its provider isn't signed in, the chat says so; you answer it in Riveting on a
 computer, because a phone can't sign in to providers or give them keys. The Preferences tab has the
-same pages as in a browser, so far as a phone may use them: Look picks Modern or Retro, light, dark
-or your phone's setting, and Devices can forget this phone.
+same pages as in a browser, so far as a phone may use them: Look picks your computer's look, a
+palette or an accent, and Devices can forget this phone.
 
 When the server can't be reached, the app still opens and shows what it last loaded, with sending
 off. It never keeps a message to send later, and it keeps none of your chats on the phone: only the
@@ -459,11 +489,12 @@ that its own script can't read.
 | `/dav/` | CalDAV and CardDAV: `Authorization: Bearer` with a device's token, or Basic with your name and an app password. The page's cookie isn't taken |
 | `/.well-known/caldav`, `/.well-known/carddav` | Lead to `/dav/` |
 | `GET /api/v1/bookmarks` | Your groups and bookmarks with their ids, the version and the newest clock |
+| `GET /api/v1/bookmarks/icons/ID` | A bookmark's site icon, fetched and kept by the server; 404 when it has none |
 | `POST /api/v1/bookmarks/changes` | `{"since", "changes": [{"record", "field", "value", "clock"}]}`: takes a device's changed fields and answers with every field changed since that version, and the new version |
 | `GET /api/v1/start-links` | Your start page links: name, when made and last used, never the link |
 | `POST /api/v1/start-links` | `{"name"}`, from a computer: makes a read-only start page link; the reply has its `path`, once |
 | `DELETE /api/v1/start-links/ID` | From a computer: revokes one at once |
-| `GET /api/v1/notes` | Your vaults on the server, each with how many notes and its version, and the vaults shared with you (`shared`) |
+| `GET /api/v1/notes` | Your vaults on the server, each with how many notes and its version, Rivet memories once Riveting has run (`memories`, and `read_only` on a phone), and the vaults shared with you (`shared`) |
 | `POST /api/v1/notes` | `{"name"}`, from a computer: adds a vault, or answers 200 if it's there |
 | `GET /api/v1/notes/VAULT/changes` | `?since=VERSION`: every file changed since, with its version, hash, size and whether it's deleted |
 | `GET /api/v1/notes/VAULT/notes` | For the phone: the notes with their titles, first lines, tags and open tasks; `?q=` keeps those with every word |
@@ -476,6 +507,7 @@ that its own script can't read.
 | `GET /api/v1/agents`, `POST /api/v1/agents`, `DELETE /api/v1/agents/ID` | The switch and the agents let in; a token made by hand (shown once); forgetting one |
 | `PUT /api/v1/agents/access` | `{"on"}`: Let AI agents use my data |
 | `GET /api/v1/settings` | From a computer: the apps whose settings sync, with how many settings each has |
+| `GET /api/v1/settings/look` | For any device: the look a computer synced last (`theme`, `accent`, `style`, and the `app` that synced it), or `{}` when none has |
 | `POST /api/v1/settings/APP/changes` | `{"since", "changes": [{"key", "value", "clock"}]}`: takes the newer changes and answers with every setting changed since, and the value kept for each one sent. From a computer, or for `rivet-cloud-web` (the web app's own) from a phone too |
 | `GET /start` | The start page, for a paired browser; `/start/LINK` through a start page link |
 | `GET /`, `/pair`, `/join`, `/approve` | The web app, for a browser |

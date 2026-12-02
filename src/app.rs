@@ -21,6 +21,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("prefs.js", "text/javascript; charset=utf-8", include_bytes!("app/prefs.js")),
     ("start.js", "text/javascript; charset=utf-8", include_bytes!("app/start.js")),
     ("riveting.js", "text/javascript; charset=utf-8", include_bytes!("app/riveting.js")),
+    ("schemes.js", "text/javascript; charset=utf-8", include_bytes!(concat!(env!("OUT_DIR"), "/schemes.js"))),
     ("qr.js", "text/javascript; charset=utf-8", include_bytes!("app/qr.js")),
     ("app.css", "text/css; charset=utf-8", include_bytes!("app/app.css")),
     ("sw.js", "text/javascript; charset=utf-8", include_bytes!("app/sw.js")),
@@ -161,12 +162,20 @@ mod tests {
                 assert_eq!(format!("{w}x{h}"), icon["sizes"].as_str().unwrap(), "{path}");
             }
         }
+        // What Android needs to offer to install it: a 192 and a 512 icon, and one it may crop.
+        let has = |sizes: &str, purpose: &str| manifest["icons"].as_array().unwrap().iter().any(|i| i["sizes"] == sizes && i["purpose"] == purpose);
+        assert!(has("192x192", "any") && has("512x512", "any") && has("512x512", "maskable"));
 
         let (status, head, worker) = get_raw(&addr, "/app/sw.js");
         let worker = String::from_utf8(worker).unwrap();
         assert_eq!((status, header(&head, "cache-control")), (200, Some("no-cache")));
         assert!(worker.contains(VERSION.as_str()) && !worker.contains("__VERSION__"));
         assert!(worker.contains("/api/"), "the worker leaves the API alone");
+        // The worker installs only if every file it keeps is there.
+        let shell = worker.lines().find_map(|l| l.strip_prefix("const SHELL = ")).unwrap().trim_end_matches(';');
+        for name in serde_json::from_str::<Vec<String>>(shell).unwrap() {
+            assert_eq!(get_raw(&addr, &format!("/app/{}", name.trim_start_matches("./"))).0, 200, "the worker keeps {name}");
+        }
 
         assert_eq!(get_raw(&addr, "/app/nothing.js").0, 404);
         assert_eq!(get_raw(&addr, "/app/../page.html").0, 404);

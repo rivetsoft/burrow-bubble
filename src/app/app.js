@@ -68,6 +68,9 @@ const NOTES_WAITING = "rivet-cloud-notes-waiting";
 // The web app's own settings, as the server last gave them: which apps show, and whether the
 // first-run guide was seen. Kept here so the right tabs show without a connection.
 const WEB = "rivet-cloud-web";
+// The look the person's computers sync (light or dark, the accent and the style), which Look's
+// From Your Computer follows; look.js reads it before the page draws.
+const SYNCED_LOOK = "rivet-cloud-synced-look";
 // The vault last open in Notes, to open again.
 const VAULT = "rivet-cloud-vault";
 
@@ -107,6 +110,7 @@ const S = {
   online: true,
   events: null,
   installer: null,
+  installed: false,
   sending: false,
   reg: null, // the service worker's registration, once it's registered
   push: null, // this phone's notifications: { key, state: on, off, blocked or unsupported }
@@ -114,6 +118,7 @@ const S = {
   waiting: recall(WAITING) || [], // bookmark edits not yet taken by the server
   markQuery: "",
   markEdit: null, // the bookmark being added or changed: { id, name, url, note, group }
+  favs: {}, // a link's id -> whether its icon loaded, once it has
   notes: recall(NOTES) || { vaults: null, lists: {}, texts: {} },
   notesWaiting: recall(NOTES_WAITING) || [], // saves not yet taken: { vault, path, base, text }
   vault: null, // the vault open in the Notes tab
@@ -180,6 +185,7 @@ async function boot() {
   if (S.me.device.scope === "phone" && !path.startsWith("/app/")) return location.replace("/app/");
   if (path === "/pair") history.replaceState(null, "", "/");
   await loadWeb();
+  loadLook();
   if (!shown(S.tab)) S.tab = (appsShown()[0] || { id: "prefs" }).id;
   await refresh();
   if (S.tab === "prefs" && S.wide) openPage(S.page || pages()[0][0]);
@@ -364,6 +370,16 @@ async function loadWeb() {
 }
 
 // Changes one of them here at once, and on the server for every device of this person's.
+// The look the person's computers sync, kept here for the next start, and the look drawn again
+// with it when it changed.
+async function loadLook() {
+  const got = await api("GET", "/api/v1/settings/look").catch(() => null);
+  if (!got || JSON.stringify(got) === JSON.stringify(recall(SYNCED_LOOK) || {})) return;
+  remember(SYNCED_LOOK, got);
+  RivetLook.apply();
+  if (S.tab === "prefs" && S.page === "look") showPage();
+}
+
 async function setWeb(key, value) {
   const was = S.web[key];
   S.web[key] = value;
@@ -1115,7 +1131,7 @@ function markList() {
     h += '<section class="group"><div class="hd c' + (gi % 4) + '"><span class="t">' + esc((g.icon ? g.icon + " " : "") + (g.name || "Bookmarks")) + '</span><span class="sub">' + links.length + '</span></div><div class="boxed">';
     for (const l of links) {
       const title = l.title || l.url;
-      const inner = '<span class="tile c' + (gi % 4) + '">' + esc(([...title.trim()][0] || "?").toUpperCase()) + '</span><span class="grow"><span class="ttl ell block">' + esc(title) + '</span><span class="sub ell block">' + esc([l.host, l.note].filter(Boolean).join(" · ")) + "</span></span>";
+      const inner = markTile(l, title, gi) + '<span class="grow"><span class="ttl ell block">' + esc(title) + '</span><span class="sub ell block">' + esc([l.host, l.note].filter(Boolean).join(" · ")) + "</span></span>";
       const open = /^(https?|ftp):\/\//i.test(l.url) ? '<a class="go" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + inner + "</a>" : '<span class="go">' + inner + "</span>";
       h += '<div class="item mark">' + open + '<button class="btn ghost icon" data-act="mark-edit" data-id="' + esc(l.id) + '" aria-label="Change ' + esc(title) + '">' + I("edit") + "</button></div>";
     }
@@ -1124,6 +1140,15 @@ function markList() {
   if (!shown && q) return '<div class="empty"><div class="ttl">No bookmarks match</div><p class="muted">Try other words, or clear the search.</p></div>';
   if (!shown) return '<div class="empty"><div class="big-ic">' + I("mark") + '</div><div class="ttl">No bookmarks yet</div><p class="muted">Turn on Sync bookmarks in Rivet Bookmarks\' Preferences, or add one here.</p><button class="btn accent" data-act="mark-new">' + I("plus") + "Add a Bookmark</button></div>";
   return '<div class="groups">' + h + '</div><p class="muted foot">Your start page with these bookmarks is at ' + esc(location.host) + '/start.</p><div class="gap"></div>';
+}
+
+// A link's tile: its site's icon, fetched and kept by the server so this browser never asks the site
+// itself, over its first letter, which shows while the icon loads and when there's none.
+function markTile(l, title, gi) {
+  const letter = esc(([...title.trim()][0] || "?").toUpperCase());
+  const fav = S.favs[l.id];
+  const img = l.id && /^https?:\/\//i.test(l.url) && fav !== false ? '<img class="fav" src="/api/v1/bookmarks/icons/' + encodeURIComponent(l.id) + '" alt="" loading="lazy" data-id="' + esc(l.id) + '">' : "";
+  return '<span class="tile c' + (gi % 4) + (fav ? " has-fav" : "") + '">' + letter + img + "</span>";
 }
 
 function openMark(id, given) {
@@ -1380,6 +1405,20 @@ function pushRow() {
   return row("When a Rivet answers or needs you.", '<button class="btn accent" data-act="push-on"' + attrs + ">Turn On</button>");
 }
 
+// Adding the app to the home screen: the browser's own prompt where it offers one, Share on an
+// iPhone or iPad, where Safari has no prompt, and the browser's menu on any other phone. Nothing
+// once it runs from the home screen.
+function installRow() {
+  if (S.installed || matchMedia("(display-mode: standalone)").matches || navigator.standalone) return "";
+  const row = (sub, button) => '<div class="setrow"><div class="grow"><div class="ttl">Add to home screen</div><div class="sub">' + sub + "</div></div>" + (button || "") + "</div>";
+  if (S.installer) return row("Opens full screen, with its own icon.", '<button class="btn accent" data-act="install">Install</button>');
+  const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (!apple && S.me.device.scope !== "phone") return "";
+  if (!isSecureContext) return row("Open this server at its https:// address to add it to your home screen.");
+  if (apple) return row("Tap Share, then Add to Home Screen.");
+  return row("In your browser's menu, choose Add to Home Screen or Install App.");
+}
+
 function grow(t) {
   t.style.height = "auto";
   t.style.height = Math.min(Math.ceil(t.scrollHeight + t.offsetHeight - t.clientHeight) + 1, 140) + "px";
@@ -1486,8 +1525,10 @@ app.addEventListener("click", async (e) => {
   if (act === "vault-new") return newVault();
   if (act === "push-on" || act === "push-off") return setPush(act === "push-on");
   if (act === "install" && S.installer) {
-    S.installer.prompt();
+    const prompt = S.installer;
     S.installer = null;
+    prompt.prompt();
+    prompt.userChoice.then((c) => ((S.installed = S.installed || c.outcome === "accepted"), showPage()), () => {});
     return showPage();
   }
   if (act === "page") return openPage(el.dataset.page);
@@ -1530,6 +1571,21 @@ app.addEventListener("click", async (e) => {
     return draw();
   }
 });
+
+// A bookmark's icon that loads covers its letter; one the server hasn't got is left out, and not
+// asked for again until the app opens again.
+for (const type of ["load", "error"])
+  app.addEventListener(
+    type,
+    (e) => {
+      const img = e.target;
+      if (!img.classList || !img.classList.contains("fav")) return;
+      S.favs[img.dataset.id] = type === "load";
+      if (type === "load") img.parentElement.classList.add("has-fav");
+      else img.remove();
+    },
+    true,
+  );
 
 app.addEventListener("submit", (e) => {
   if (e.target.id === "note-form") {
@@ -1624,6 +1680,11 @@ window.addEventListener("beforeinstallprompt", (e) => {
   S.installer = e;
   if (S.tab === "prefs") showPage();
 });
+window.addEventListener("appinstalled", () => {
+  S.installer = null;
+  S.installed = true;
+  if (S.tab === "prefs") showPage();
+});
 // A window made wide or narrow changes between the ribbon and the tabs.
 matchMedia("(min-width: 900px)").addEventListener("change", (m) => {
   S.wide = m.matches;
@@ -1644,15 +1705,11 @@ window.addEventListener("popstate", (e) => {
   draw();
   if (key) loadConv(key).then(draw, (err) => toast(err.message));
 });
-matchMedia("(prefers-color-scheme: light)").addEventListener("change", (m) => {
-  let saved = null;
-  try {
-    saved = localStorage.getItem("rivet-cloud-theme");
-  } catch (e) {}
-  if (!saved) {
-    document.documentElement.dataset.theme = m.matches ? "light" : "dark";
-    draw();
-  }
+// Light or dark left to the device follows it as it changes.
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
+  const was = document.documentElement.dataset.theme;
+  RivetLook.apply();
+  if (document.documentElement.dataset.theme !== was) draw();
 });
 
 boot();

@@ -177,7 +177,7 @@ struct Jobs {
 impl Jobs {
     fn job(&self, r: &Rivet) -> Result<Job, String> {
         let mut job = team::job_for(r, &self.providers, true, None, &self.data)?;
-        job.tools = None;
+        job.tools.clear();
         let engine = job.engine.take().or_else(|| self.engines.first_installed().map(Engine::new));
         job.engine = engine.map(|e| {
             let p = e.protocol();
@@ -756,6 +756,26 @@ async fn put_memory(State(app): State<App>, headers: HeaderMap, UrlPath(whose): 
     })
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Runs `f` on the instance's thread for a change to a Rivet's or a room's memory from a computer,
+/// once the Rivet or the room is known, so no Rivet writes the file between `f` reading and
+/// writing it. `f` has the instance's id and the device's name. Rivet memories in Notes uses it.
+pub(crate) async fn with_memory(app: &App, headers: &HeaderMap, whose: Whose, f: impl FnOnce(&str, &str) -> Result<Value, Error> + Send + 'static) -> Result<Value, Error> {
+    let (s, i) = instance(app, headers).await?;
+    full(&s, "change a memory")?;
+    let (instance, device) = (s.instance.clone().ok_or(Error::NotFound)?, s.device.clone());
+    i.call(move |p, _| {
+        let known = match &whose {
+            Whose::Rivet(id) => p.desk.rivet(id).is_some(),
+            Whose::Room(id) => p.desk.room(id).is_some(),
+        };
+        if !known {
+            return Err(Error::NotFound);
+        }
+        f(&instance, &device)
+    })
+    .await
 }
 
 /// Adds the reaction to a line, or takes it off when it's there.
@@ -1524,6 +1544,58 @@ pub(crate) mod tests {
         assert_eq!(overview()["rivets"].as_array().map(Vec::len), Some(1));
         let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().path();
         assert!(!instance.join("riveting").join(&memory).exists(), "its memory goes with it");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn rivet_memories_are_a_vault_a_rivet_and_a_computer_both_change() {
+        use crate::notes::tests::raw;
+        let (addr, code, data) = start_in("riveting-memories-vault");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Travel", "model": "claude" }))).2["id"].as_str().unwrap().to_string();
+        let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().path();
+        let file = instance.join(format!("riveting/memory/rivets/{nova}.md"));
+        let path = format!("rivets/{nova}.md");
+        let url = |base: i64| format!("/api/v1/notes/Rivet%20memories/file?path=rivets%2F{nova}.md&base={base}");
+        // Nova keeps what it remembers in its file, as on a computer.
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "# Nova's memory\n\n## Remembered\n\n- Sam is vegetarian.\n- Aaron likes trains.\n").unwrap();
+        let vaults = call(&addr, "GET", "/api/v1/notes", &a, None).2;
+        let mem = vaults["vaults"].as_array().unwrap().iter().find(|v| v["name"] == "Rivet memories").cloned().expect("Rivet memories is listed");
+        assert_eq!((mem["notes"].as_i64(), mem["read_only"].as_bool()), (Some(1), Some(false)));
+        let changes = call(&addr, "GET", "/api/v1/notes/Rivet%20memories/changes?since=0", &a, None).2;
+        assert_eq!(changes["files"][0]["path"], path.as_str());
+        let v = changes["files"][0]["version"].as_i64().unwrap();
+        let (status, _, text) = raw(&addr, "GET", &format!("/api/v1/notes/Rivet%20memories/file?path=rivets%2F{nova}.md"), &auth, b"");
+        assert_eq!((status, String::from_utf8(text).unwrap().contains("Sam is vegetarian.")), (200, true));
+
+        // Nova adds a line while a computer changes another one: both stay, merged.
+        std::fs::write(&file, "# Nova's memory\n\n## Remembered\n\n- Sam is vegetarian.\n- Aaron likes trains.\n- Kim visits in May.\n").unwrap();
+        let (status, _, back) = raw(&addr, "PUT", &url(v), &auth, b"# Nova's memory\n\n## Remembered\n\n- Sam is vegan now.\n- Aaron likes trains.\n");
+        let back: Value = serde_json::from_slice(&back).unwrap();
+        assert_eq!((status, back["merged"].as_bool()), (200, Some(true)), "{back}");
+        let kept = rivet_team::memory::Memories::at(instance.join("riveting/memory")).read(&rivet_team::memory::Whose::Rivet(nova.clone()));
+        let lines: Vec<&str> = kept.items.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(lines, ["Sam is vegan now.", "Aaron likes trains.", "Kim visits in May."], "what Nova reads next has both changes");
+        let now = back["version"].as_i64().unwrap();
+
+        // A change past a memory's size, a file that isn't a memory and a Rivet that isn't there are refused.
+        let long = format!("# Nova's memory\n\n{}", "- a line that goes on and on\n".repeat(200));
+        assert_eq!(raw(&addr, "PUT", &url(now), &auth, long.as_bytes()).0, 400);
+        assert!(std::fs::read_to_string(&file).unwrap().len() < rivet_team::memory::FILE_MAX, "the file is left as it was");
+        assert_eq!(raw(&addr, "PUT", "/api/v1/notes/Rivet%20memories/file?path=Ideas.md&base=0", &auth, b"x").0, 400);
+        assert_eq!(raw(&addr, "PUT", "/api/v1/notes/Rivet%20memories/file?path=rivets%2Fnobody.md&base=0", &auth, b"x").0, 404);
+        // It can't be made as a vault of its own, and it can't be shared.
+        assert_eq!(call(&addr, "POST", "/api/v1/notes", &a, Some(json!({ "name": "Rivet memories" }))).0, 200);
+        assert_eq!(call(&addr, "POST", "/api/v1/shares", &a, Some(json!({ "kind": "vault", "thing": "Rivet memories", "access": "read", "name": "Sam" }))).0, 404);
+
+        // A phone reads Rivet memories but doesn't change them.
+        let p = call(&addr, "POST", "/api/v1/pairings", &a, Some(json!({ "kind": "phone" }))).2;
+        let phone = bearer(&call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Pixel" }))).2["token"]);
+        let ph = [("Authorization", phone.as_str())];
+        assert_eq!(call(&addr, "GET", "/api/v1/notes/Rivet%20memories/changes?since=0", &ph, None).2["read_only"], true);
+        assert_eq!(raw(&addr, "PUT", &url(now), &phone, b"# Nova's memory\n").0, 403);
         let _ = std::fs::remove_dir_all(&data);
     }
 }
