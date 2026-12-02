@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Settings sync.** Rivet Notes, Rivet Edit and Rivet Terminal can keep their look, fonts and
+  keys the same on every paired computer, once their Sync settings switch is on. Each setting keeps
+  the later change, and the server keeps each app's synced settings as a plain file. Window sizes,
+  folders and paths are never sent.
 - **Notes vault sync.** Rivet Notes syncs each vault whose switch is on, as plain files in a folder
   per vault on the server. A note changed on two devices before they synced is merged when they
   changed different lines, from the version both started from. When they changed the same lines,

@@ -155,6 +155,16 @@ pub const MIGRATIONS: &[&str] = &[
         body BLOB NOT NULL,
         PRIMARY KEY (instance, vault, path, version)
     );",
+    // 8: Settings sync: each app's portable keys, with the clock each was written at.
+    "CREATE TABLE setting_keys (
+        instance TEXT NOT NULL,
+        app TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        clock TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        PRIMARY KEY (instance, app, key)
+    );",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {
