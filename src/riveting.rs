@@ -565,10 +565,15 @@ async fn token(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<
 }
 
 /// Bring Them Back, first step: every Riveting file, for the window to write on the computer.
-async fn export(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+/// With `?light=1`, only what the window reads to show the Rivets (no attachments and no
+/// Rivets' own folders), for its read cache; a phone may ask for that.
+async fn export(State(app): State<App>, headers: HeaderMap, RawQuery(q): RawQuery) -> Result<Json<Value>, Error> {
     let (s, i) = instance(&app, &headers).await?;
-    full(&s, "bring the Rivets back")?;
-    let files = i.call(|p, _| Ok(json!(p.files()?.into_iter().map(|(path, bytes)| json!({ "path": path, "base64": engines::base64(&bytes) })).collect::<Vec<_>>()))).await?;
+    let light = query(&q, "light") == Some(1);
+    if !light {
+        full(&s, "bring the Rivets back")?;
+    }
+    let files = i.call(move |p, _| Ok(json!(p.files()?.into_iter().filter(|(path, _)| !light || !(path.starts_with("files/") || path.starts_with("rivets/"))).map(|(path, bytes)| json!({ "path": path, "base64": engines::base64(&bytes) })).collect::<Vec<_>>()))).await?;
     Ok(Json(json!({ "files": files })))
 }
 
@@ -858,7 +863,6 @@ mod tests {
         assert_eq!(call(&addr, "POST", "/api/v1/riveting/engines/codex/sign-in/code", &a, Some(json!({ "code": "late" }))).0, 409);
         let _ = std::fs::remove_dir_all(&data);
     }
-
 
     #[test]
     fn rivets_move_to_the_server_and_back_without_two_copies() {
