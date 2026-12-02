@@ -50,6 +50,8 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .layer(DefaultBodyLimit::max(16 * 1024))
         // Calendar and contacts items are larger than the API's bodies, so /dav has its own limit.
         .merge(crate::dav::routes())
+        // So is a first sync of a few thousand bookmarks.
+        .merge(crate::bookmarks::routes())
         .with_state(App { cloud, rivetings })
 }
 

@@ -7,6 +7,7 @@
 
 mod app;
 mod auth;
+mod bookmarks;
 mod dav;
 mod engines;
 mod http;

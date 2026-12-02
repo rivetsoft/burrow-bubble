@@ -121,6 +121,8 @@
   .head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin: 0 0 16px; }
   .head > div { flex: 1; min-width: 220px; }
   .head .note { margin: 0; }
+  .head .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  a.btn { text-decoration: none; }
   .welcome { padding: 12px 14px; border-radius: var(--r-sm); background: var(--tint); margin: 0 0 16px; }
   html[data-look="retro"] .welcome { background: var(--yellow); color: var(--ink); border: 1.5px solid var(--outline); box-shadow: 3px 3px 0 var(--hard); }
 
@@ -190,6 +192,7 @@
   <symbol id="i-computer" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></symbol>
 </svg>
 <header class="top">
   <svg class="logo" aria-hidden="true"><use href="#logo"/></svg>
@@ -288,6 +291,28 @@
           <dt>Password</dt><dd id="pw-password" class="secret"></dd>
         </dl>
         <div class="acts-end"><button type="button" class="btn" id="pw-done">Done</button></div>
+      </div>
+    </div>
+    <div id="start">
+      <div class="head">
+        <div><h2>Start page</h2><p class="note" id="start-note"></p></div>
+        <span class="acts"><a class="btn" href="/start" target="_blank" rel="noopener">Open Start Page</a><button type="button" class="btn" id="sl-open"><svg class="i"><use href="#i-plus"/></svg>Make a Link</button></span>
+      </div>
+      <ul id="start-links" hidden></ul>
+      <form class="card" id="sl-make" hidden>
+        <h3>Make a start page link</h3>
+        <p class="note" style="margin:0">For a browser that isn't paired, such as one at work. Anyone with the link sees your bookmarks but can't change them.</p>
+        <label for="sl-name">Browser</label>
+        <input id="sl-name" placeholder="Work laptop" required>
+        <p class="error" role="alert"></p>
+        <div class="acts-end"><button type="button" class="btn ghost" id="sl-cancel">Cancel</button><button class="btn accent" id="sl-go">Make Link</button></div>
+      </form>
+      <div class="card" id="sl-made" hidden>
+        <span class="tag yellow">Start page link</span>
+        <h3 id="sl-made-title"></h3>
+        <p class="note" style="margin:0">Set it as that browser's home page. The link is shown this once.</p>
+        <p class="link secret" id="sl-link"></p>
+        <div class="acts-end"><button type="button" class="btn" id="sl-done">Done</button></div>
       </div>
     </div>
     <p class="error" role="alert"></p>
@@ -518,6 +543,7 @@ async function load() {
     list.append(li);
   }
   await passwords(me);
+  await startLinks(me);
   show("paired");
 }
 
@@ -526,10 +552,36 @@ async function passwords(me) {
   $("dav-note").textContent = "Phones' calendar and contacts apps, DAVx5 and Thunderbird sign in at " + location.origin + "/dav with your name and an app password. Rivet Calendar on a paired computer needs none: add a Rivet Cloud account in it.";
   $("pw-open").hidden = me.device.scope !== "full";
   const { app_passwords } = await api("GET", "/api/v1/app-passwords");
-  const list = $("app-passwords");
-  list.hidden = app_passwords.length === 0;
+  revocable(me, $("app-passwords"), app_passwords, {
+    icon: "key",
+    button: "Revoke Password",
+    ask: (p) => "Revoke the password for " + p.name + "?",
+    then: (p) => p.name + " is signed out at once and needs a new password to sync again.",
+    path: (p) => "/api/v1/app-passwords/" + p.id,
+    again: () => passwords(me),
+  });
+}
+
+// The start page: the bookmarks Rivet Bookmarks syncs, as a home page, and links for browsers that aren't paired.
+async function startLinks(me) {
+  $("start-note").textContent = "Rivet Bookmarks keeps your bookmarks here once its Sync bookmarks switch is on. A paired browser opens them at " + location.origin + "/start; any other needs a link.";
+  $("sl-open").hidden = me.device.scope !== "full";
+  const { start_links } = await api("GET", "/api/v1/start-links");
+  revocable(me, $("start-links"), start_links, {
+    icon: "link",
+    button: "Revoke Link",
+    ask: (p) => "Revoke the link for " + p.name + "?",
+    then: (p) => p.name + " stops showing your start page at once.",
+    path: (p) => "/api/v1/start-links/" + p.id,
+    again: () => startLinks(me),
+  });
+}
+
+// A list of things made for another app or browser, each revoked from a computer after a second click.
+function revocable(me, list, items, o) {
+  list.hidden = items.length === 0;
   list.replaceChildren();
-  for (const p of app_passwords) {
+  for (const p of items) {
     const li = document.createElement("li");
     const text = document.createElement("span");
     text.className = "text";
@@ -546,7 +598,7 @@ async function passwords(me) {
     keep.className = "btn ghost";
     keep.textContent = "Keep It";
     keep.hidden = true;
-    keep.onclick = () => passwords(me).catch((e) => fail($("paired"), e));
+    keep.onclick = () => o.again().catch((e) => fail($("paired"), e));
     const revoke = document.createElement("button");
     revoke.className = "btn";
     revoke.textContent = "Revoke";
@@ -554,24 +606,49 @@ async function passwords(me) {
     revoke.onclick = async () => {
       if (revoke.dataset.sure !== "yes") {
         revoke.dataset.sure = "yes";
-        revoke.textContent = "Revoke Password";
+        revoke.textContent = o.button;
         revoke.className = "btn danger";
         keep.hidden = false;
         li.classList.add("sure");
-        name.textContent = "Revoke the password for " + p.name + "?";
-        sub.textContent = p.name + " is signed out at once and needs a new password to sync again.";
+        name.textContent = o.ask(p);
+        sub.textContent = o.then(p);
         return;
       }
       try {
-        await api("DELETE", "/api/v1/app-passwords/" + p.id);
-        await passwords(me);
+        await api("DELETE", o.path(p));
+        await o.again();
       } catch (e) { fail($("paired"), e); }
     };
     acts.append(keep, revoke);
-    li.append(icon("key"), text, acts);
+    li.append(icon(o.icon), text, acts);
     list.append(li);
   }
 }
+
+$("sl-open").onclick = () => {
+  $("sl-made").hidden = true;
+  $("sl-make").hidden = false;
+  $("sl-name").value = "";
+  fail($("sl-make"), { message: "" });
+  $("sl-name").focus();
+};
+$("sl-cancel").onclick = () => { $("sl-make").hidden = true; };
+$("sl-make").onsubmit = async (ev) => {
+  ev.preventDefault();
+  $("sl-go").setAttribute("aria-busy", "true");
+  try {
+    const made = await api("POST", "/api/v1/start-links", { name: $("sl-name").value });
+    $("sl-make").hidden = true;
+    $("sl-made-title").textContent = "For " + made.name;
+    $("sl-link").textContent = location.origin + made.path;
+    $("sl-made").hidden = false;
+    await load();
+  } catch (e) { fail($("sl-make"), e); } finally { $("sl-go").removeAttribute("aria-busy"); }
+};
+$("sl-done").onclick = () => {
+  $("sl-made").hidden = true;
+  $("sl-link").textContent = "";
+};
 
 $("pw-open").onclick = () => {
   $("pw-made").hidden = true;

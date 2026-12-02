@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Bookmarks sync and a start page.** Rivet Bookmarks syncs your bookmarks through the server once
+  its Sync bookmarks switch is on, keeping each change to a bookmark's name, address, note, group
+  or place with when it was made, so changes from two devices both stay unless they change the
+  same thing. The server keeps a copy in Rivet Bookmarks' own file, and shows your bookmarks at
+  /start as a home page with a search box, in Modern or Retro, light or dark. A paired browser
+  opens it as it is; for any other, make a read-only start page link on the server's page, and
+  revoke it there.
+- **A Bookmarks tab in the phone app**: your groups, search, opening a link, and adding, changing
+  and removing bookmarks. It keeps the last list it saw, and changes made with no connection wait
+  and sync when the server answers. On Android, sharing a page to the installed app adds it as a
+  bookmark.
 - **Your calendars and contacts on your server.** Rivet Cloud is now a calendar and contacts server
   (CalDAV and CardDAV) at your server's address followed by /dav. Rivet Calendar adds it as a
   Rivet Cloud account with no password. Phones' calendar and contacts apps, DAVx5 and Thunderbird

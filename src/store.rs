@@ -103,6 +103,27 @@ pub const MIGRATIONS: &[&str] = &[
         deleted INTEGER NOT NULL
     );
     CREATE INDEX dav_changes_by_collection ON dav_changes (instance, collection, version);",
+    // 5: bookmarks. Each field of each group and link with the clock it was written at and the
+    // version it came in at, so a device asks for what changed since it last synced. A deleted
+    // one keeps its deleted field. Start page links open one person's start page read only.
+    "CREATE TABLE bookmark_fields (
+        instance TEXT NOT NULL,
+        record TEXT NOT NULL,
+        field TEXT NOT NULL,
+        value TEXT NOT NULL,
+        clock TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        PRIMARY KEY (instance, record, field)
+    );
+    CREATE INDEX bookmark_fields_by_version ON bookmark_fields (instance, version);
+    CREATE TABLE start_links (
+        id TEXT PRIMARY KEY,
+        person TEXT NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        digest TEXT NOT NULL UNIQUE,
+        created INTEGER NOT NULL,
+        last_used INTEGER NOT NULL DEFAULT 0
+    );",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {

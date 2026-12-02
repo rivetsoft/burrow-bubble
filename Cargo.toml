@@ -32,3 +32,5 @@ rivet-engine = { path = "../../crates/rivet-engine" }
 # Rivet Calendar keeps.
 rivet-cal = { path = "../../crates/rivet-cal" }
 chrono = "0.4.45"
+# Bookmarks: the same file as Rivet Bookmarks, synced field by field, and the start page.
+rivet-marks = { path = "../../crates/rivet-marks" }
