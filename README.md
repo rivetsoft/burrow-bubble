@@ -224,6 +224,22 @@ Notes, Calendar and Bookmarks) and, at its foot, a cog that opens Preferences. R
 Rivets and rooms beside the open chat; Notes shows the vaults, the notes and the open note side by
 side; the board's columns sit side by side. A narrower window gets the phone's tabs.
 
+**Rivets** in a wide window is laid out like Riveting's window. On the left are the views (Chat,
+Board and Memory), then your Rivets and rooms, each with a + to add one, and your archived Rivets
+in a list that folds open. Archive, or Restore and Delete for an archived Rivet, sit at the foot.
+The chat shows each Rivet's face and name, how long it thought (click to read its reasoning), the
+messages two Rivets sent each other folded under one line, attachments, reactions (add one from
+the smile beside a message), Undo on a line a Rivet noted, the Needs you card, where a computer
+can give a provider its key, and Stop. In a room, typing @ offers the Rivets in it. Search in the
+header finds messages in the open chat. From 1240 pixels wide, the open Rivet's details sit on the
+right: its color, name, title, provider, replies and soul, each saved as you change it, and
+Archive; the button in the header shows or hides them. Memory reads and changes the open Rivet's
+or room's memory (pin, forget, change or add a line), and Board shows the cards, from one
+conversation or all of them. Add a Rivet, New Room and Room Settings open as dialogs. Changing
+anything needs a browser paired as a computer; a phone's browser reads it all. Riveting's Files
+view isn't here yet, since the server doesn't offer a Rivet's files, and cards move only as the
+Rivets move them, as in Riveting.
+
 **Preferences** has a page for each part of the server: Apps, Devices, People, Shares, Providers,
 Calendars and contacts, Start page, AI agents, Activity, Look and About. The owner and admins see
 everyone on People with their limits; a teammate sees their own Rivet Cloud. A guest sees only
@@ -421,6 +437,7 @@ that its own script can't read.
 | `POST /api/v1/riveting/chats/CONV/stop` | Stops every turn that conversation started |
 | `POST /api/v1/riveting/rivets/ID/token` | `{"token"}`, from a computer: answers a Rivet's `ask` event; empty to close it |
 | `GET /api/v1/riveting/board` | The board's cards |
+| `GET /api/v1/riveting/memory/WHOSE` | A Rivet's (`rivet:ID`) or a room's (`room:ID`) memory: its lines with which are pinned, and how much of the 4 KB file it uses. `PUT` with `{"text"}`, from a computer, writes it |
 | `GET /api/v1/riveting/engines` | Each provider: installed, version, and whether you're signed in |
 | `POST /api/v1/riveting/engines/NAME/install` | The owner, from a computer: installs or updates `claude`, `codex` or `grok` |
 | `POST /api/v1/riveting/engines/NAME/sign-in` | From a computer: starts that provider's sign-in; `sign-in` events carry its link and code |

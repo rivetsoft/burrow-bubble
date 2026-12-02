@@ -5,8 +5,8 @@
 // a cog at its foot; a phone has tabs. Chats come from the server each time, and a message is
 // sent only while it answers. The device keeps only the look, which apps show, the Bookmarks
 // app's last list, and the Notes app's last lists and the notes last read, with any edits to
-// either that are waiting for the server. Setup, pairing and joining are in start.js, and
-// Preferences in prefs.js.
+// either that are waiting for the server. Setup, pairing and joining are in start.js,
+// Preferences in prefs.js, and the Rivets app in a wide window in riveting.js.
 
 const ICONS = {
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
@@ -44,6 +44,13 @@ const ICONS = {
   share: '<circle cx="6.5" cy="12" r="2.5"/><circle cx="17.5" cy="6" r="2.5"/><circle cx="17.5" cy="18" r="2.5"/><path d="M8.7 10.8l6.6-3.6M8.7 13.2l6.6 3.6"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   next: '<path d="M9 5l7 7-7 7"/>',
+  brain: '<path d="M9 4.5a3 3 0 00-3 3 3 3 0 00-1.5 5.6A3 3 0 008 17.5a2.5 2.5 0 004 1V5.5a2.5 2.5 0 00-3-1z"/><path d="M15 4.5a3 3 0 013 3 3 3 0 011.5 5.6 3 3 0 01-3.5 4.4 2.5 2.5 0 01-4 1"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',
+  sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/>',
+  archive: '<rect x="3.5" y="4.5" width="17" height="4" rx="1"/><path d="M5 8.5v11h14v-11M10 12.5h4"/>',
+  trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
+  clip: '<path d="M19 11.5l-7.4 7.4a4.5 4.5 0 01-6.4-6.4l7.8-7.8a3 3 0 014.2 4.2l-7.8 7.8a1.5 1.5 0 01-2.1-2.1l7-7"/>',
+  smile: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14a4.5 4.5 0 007 0M9 9.5h.01M15 9.5h.01"/>',
 };
 const I = (n, cls) => '<svg class="i' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[n] || "") + "</svg>";
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -203,7 +210,7 @@ async function refresh() {
     for (const a of ov.asks || []) S.asks[a.rivet] = { sentence: a.sentence, kind: a.type === "ask" ? "token" : "missing" };
     for (const key of Object.keys(S.convs)) if (key !== S.conv) delete S.convs[key];
     if (S.conv) await loadConv(S.conv);
-    if (S.tab === "board") await loadBoard();
+    if (S.tab === "board" || (S.tab === "rivets" && S.wide && RV.view === "board")) await loadBoard();
     if (S.tab === "calendar") await loadCalendar();
     if (S.tab === "bookmarks" || S.waiting.length) await syncMarks().catch((e) => { if (e.status !== 0) throw e; });
     if (S.tab === "notes" || S.notesWaiting.length) await loadNotes().catch((e) => { if (e.status !== 0) throw e; });
@@ -490,7 +497,7 @@ function drawUnreachable() {
 function viewKey() {
   if (!S.wide && S.conv) return "c:" + S.conv;
   if (S.tab === "prefs") return "p:" + (S.page || "");
-  if (S.wide && S.tab === "rivets" && S.conv) return "c:" + S.conv;
+  if (S.wide && S.tab === "rivets") return "r:" + RV.view + ":" + (S.conv || "");
   if (S.tab === "bookmarks" && S.markEdit) return "m:" + (S.markEdit.id || "new");
   if (S.tab === "notes" && S.note) return (S.note.editing ? "e:" : "n:") + S.note.vault + "/" + S.note.path + "|" + (S.vault || "");
   if (S.tab === "notes") return "t:notes/" + (S.vault || "");
@@ -498,7 +505,7 @@ function viewKey() {
 }
 
 // Lists that keep their place when what's beside them changes.
-const KEEP = ["roster", "vaults", "notes", "prefs-nav"];
+const KEEP = ["roster", "vaults", "notes", "prefs-nav", "rv-details"];
 
 // Draws the whole app from the state. Each list keeps its scroll, a chat stays at the bottom if it
 // was there, and what's in the composer survives because the draft is kept as it's typed. A form
@@ -511,13 +518,14 @@ function draw() {
   const scrolls = {};
   for (const el of app.querySelectorAll(".scroll[id]")) scrolls[el.id] = [el.scrollTop, el.scrollHeight - el.scrollTop - el.clientHeight < 60];
   const active = document.activeElement;
-  const focused = active && (active.id === "say" || active.id === "mark-q" || active.id === "note-q") ? active.id : "";
-  const sel = focused ? [active.selectionStart, active.selectionEnd] : null;
+  const focused = active && (active.id === "say" || active.id === "mark-q" || active.id === "note-q" || active.id.startsWith("rv-")) ? active.id : "";
+  const sel = focused && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
 
   app.innerHTML = layout();
   app.dataset.view = view;
   // Each calendar's color, set here since the page's policy allows no inline styles.
   for (const dot of app.querySelectorAll(".dot[data-color]")) if (dot.dataset.color) dot.style.background = dot.dataset.color;
+  rvPaint();
 
   for (const el of app.querySelectorAll(".scroll[id]")) {
     const was = scrolls[el.id];
@@ -529,7 +537,8 @@ function draw() {
   const back = focused && document.getElementById(focused);
   if (back) {
     back.focus();
-    back.setSelectionRange(sel[0], sel[1]);
+    if (sel) try { back.setSelectionRange(sel[0], sel[1]); } catch (e) {}
+    if (focused === "say" && S.wide) mentions(back);
   }
   const first = $("#m-name") || $("#note-title") || $("#note-text");
   if (first && !same) first.focus();
@@ -585,8 +594,7 @@ function appScreen() {
     return '<div class="split"><aside class="pane side narrow">' + vaultList() + '</aside><aside class="pane side">' + list + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", S.vault ? "It opens here, to read or to change." : "Choose a vault, then a note in it.")) + "</section></div>";
   }
   const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
-  if (!S.wide) return head;
-  return '<div class="split"><aside class="pane side">' + head + '</aside><section class="pane">' + (S.conv ? chatPane() : emptyPane("chat", "Choose a chat", "Pick a Rivet or a room to read the chat and write to it.")) + "</section></div>";
+  return S.wide ? rivetingScreen() : head;
 }
 function lastLine(it) {
   const l = it.last;
@@ -624,12 +632,16 @@ function roster() {
   return h + '<div class="gap"></div>';
 }
 
-function boardList() {
+// The cards in columns, from one conversation (its key) or from every one.
+function boardList(only) {
   if (!S.board) return '<div class="empty"><div class="spin"></div></div>';
-  const tasks = S.board.tasks || [];
+  const tasks = (S.board.tasks || []).filter((t) => !only || t.conv === only);
   if (!tasks.length) return '<div class="empty"><div class="big-ic">' + I("board") + '</div><div class="ttl">No cards yet</div><p class="muted">Cards appear here when a Rivet puts one on the board.</p></div>';
+  // The columns in the board's own order, as the desktop shows them.
+  const rank = ["todo", "working", "needs", "done"];
   const order = [];
   for (const t of tasks) if (!order.some((c) => c.column === t.column)) order.push({ column: t.column, state: t.state });
+  order.sort((a, b) => (rank.indexOf(a.state) + 5) % 5 - (rank.indexOf(b.state) + 5) % 5);
   let h = '<div class="cols">';
   order.forEach((col, n) => {
     const these = tasks.filter((t) => t.column === col.column);
@@ -1212,7 +1224,7 @@ function lineHtml(key, i, l) {
 
 function composer(key, side, working, r) {
   if (side) return '<div class="composer"><div class="off">' + I("lock", "sm") + "Only the two Rivets write here.</div></div>";
-  if (r && r.archived) return '<div class="composer"><div class="off">' + I("lock", "sm") + "This Rivet is archived. Restore it in Riveting to write to it.</div></div>";
+  if (r && r.archived) return '<div class="composer"><div class="off">' + I("lock", "sm") + "This Rivet is archived. Restore it to write to it.</div></div>";
   if (!S.online) return '<div class="composer"><div class="off">' + I("off", "sm") + "Sending is off while Rivet Cloud isn't reachable.</div>" + (working ? "" : "") + "</div>";
   const draft = S.drafts[key] || "";
   const button = working && !draft.trim()
@@ -1288,7 +1300,7 @@ function pushRow() {
 
 function grow(t) {
   t.style.height = "auto";
-  t.style.height = Math.min(t.scrollHeight + t.offsetHeight - t.clientHeight, 140) + "px";
+  t.style.height = Math.min(Math.ceil(t.scrollHeight + t.offsetHeight - t.clientHeight) + 1, 140) + "px";
 }
 
 // --- Doing things ------------------------------------------------------------------------
@@ -1296,7 +1308,7 @@ function grow(t) {
 async function openConv(key) {
   if (S.conv !== key) history.pushState({ conv: key }, "");
   S.conv = key;
-  if (S.wide) S.tab = "rivets";
+  if (S.wide) S.tab = "rivets", rvOpened();
   looking();
   draw();
   try {
@@ -1335,6 +1347,7 @@ app.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-act]");
   if (!el || el.disabled) return;
   const act = el.dataset.act;
+  if (act.startsWith("rv-")) return rvClick(act, el);
   if (act === "open") return openConv(el.dataset.conv);
   if (act === "back") return history.back();
   if (act === "tab") {

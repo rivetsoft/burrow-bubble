@@ -18,7 +18,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::{Json, Path as UrlPath, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post, put};
+use axum::routing::{get, patch, post};
 use rivet_engine::{Engine, Token};
 use rivet_team::desk::{Conv, Desk, Edit, Line, LineState, NewRivet, Replies, Rivet, RoomEdit};
 use rivet_team::memory::{Memories, Memory, Whose};
@@ -441,7 +441,7 @@ impl Place {
             .map(|r| {
                 let [a, b, c] = r.face.color;
                 let lines = self.desk.lines(&Conv::Chat(r.id.clone()));
-                json!({ "id": r.id, "name": r.name, "title": r.title, "soul": r.soul, "model": r.model, "archived": r.archived, "conv": Conv::Chat(r.id.clone()).key(), "lines": lines.len(), "last": last(lines), "face": { "pose": r.face.pose, "color": format!("#{a:02x}{b:02x}{c:02x}") } })
+                json!({ "id": r.id, "name": r.name, "title": r.title, "soul": r.soul, "model": r.model, "replies": r.replies.name(), "archived": r.archived, "conv": Conv::Chat(r.id.clone()).key(), "lines": lines.len(), "last": last(lines), "face": { "pose": r.face.pose, "color": format!("#{a:02x}{b:02x}{c:02x}") } })
             })
             .collect();
         let rooms: Vec<Value> = self.desk.rooms.iter().map(|r| json!({ "id": r.id, "name": r.name, "members": r.members, "lead": r.lead, "conv": Conv::Room(r.id.clone()).key(), "lines": r.lines.len(), "last": last(&r.lines) })).collect();
@@ -517,7 +517,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/riveting/rooms", post(add_room))
         .route("/api/v1/riveting/rivets/{id}", patch(edit_rivet).delete(delete_rivet))
         .route("/api/v1/riveting/rooms/{id}", patch(edit_room).delete(delete_room))
-        .route("/api/v1/riveting/memory/{whose}", put(put_memory))
+        .route("/api/v1/riveting/memory/{whose}", get(get_memory).put(put_memory))
         .route("/api/v1/riveting/chats/{conv}/lines/{index}/reactions", post(react))
         .route("/api/v1/riveting/chats/{conv}/lines/{index}/undo-note", post(undo_note))
         .route("/api/v1/riveting/board", get(board))
@@ -683,6 +683,26 @@ async fn delete_room(State(app): State<App>, headers: HeaderMap, UrlPath(id): Ur
     })
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A Rivet's or a room's memory: its lines in the file's order, with which are pinned, and how
+/// much of [`rivet_team::memory::FILE_MAX`] the file uses. Any device may read it.
+async fn get_memory(State(app): State<App>, headers: HeaderMap, UrlPath(whose): UrlPath<String>) -> Result<Json<Value>, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let whose = Whose::parse(&whose).ok_or(Error::NotFound)?;
+    Ok(Json(
+        i.call(move |p, _| {
+            let name = match &whose {
+                Whose::Rivet(id) => p.desk.rivet(id).map(|r| r.name.clone()),
+                Whose::Room(id) => p.desk.room(id).map(|r| r.name.clone()),
+            }
+            .ok_or(Error::NotFound)?;
+            let memory = Memories::at(p.data.join("memory")).read(&whose);
+            let items: Vec<Value> = memory.items.iter().map(|it| json!({ "text": it.text, "pinned": it.pinned })).collect();
+            Ok(json!({ "items": items, "used": memory.text(&rivet_team::memory::title(&whose, &name)).len(), "max": rivet_team::memory::FILE_MAX }))
+        })
+        .await?,
+    ))
 }
 
 /// A Rivet's or a room's memory as edited on a computer, in its file's own text.
@@ -1278,6 +1298,14 @@ pub(crate) mod tests {
         let file = back["files"].as_array().unwrap().iter().find(|f| f["path"] == memory.as_str()).expect("the memory file");
         assert!(String::from_utf8(crate::engines::unbase64(file["base64"].as_str().unwrap()).unwrap()).unwrap().contains("Aaron likes trains."));
         assert_eq!(call(&addr, "PUT", "/api/v1/riveting/memory/rivet:nobody", &a, Some(json!({ "text": "x" }))).0, 404);
+        assert_eq!(call(&addr, "PUT", &format!("/api/v1/riveting/memory/rivet:{nova}"), &a, Some(json!({ "text": "## Pinned\n- Sam is vegetarian.\n## Remembered\n- Aaron likes trains.\n" }))).0, 204);
+        let (status, _, read) = call(&addr, "GET", &format!("/api/v1/riveting/memory/rivet:{nova}"), &a, None);
+        assert_eq!(status, 200);
+        assert_eq!(read["items"], json!([{ "text": "Sam is vegetarian.", "pinned": true }, { "text": "Aaron likes trains.", "pinned": false }]));
+        assert!(read["used"].as_u64().unwrap() > 0 && read["max"] == 4096, "{read}");
+        assert_eq!(call(&addr, "GET", "/api/v1/riveting/memory/rivet:nobody", &a, None).0, 404);
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{nova}"), &a, Some(json!({ "replies": "wait" }))).0, 204);
+        assert_eq!(overview()["rivets"][0]["replies"], "wait");
 
         let conv = format!("chat:{nova}");
         call(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/messages"), &a, Some(json!({ "text": "Hi" })));

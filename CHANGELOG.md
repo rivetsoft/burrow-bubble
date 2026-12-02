@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Riveting in the browser.** In a wide window, Rivets is laid out like Riveting: the views,
+  your Rivets and rooms, and your archived Rivets on the left, the chat in the middle, and the open
+  Rivet's details on the right, saved as you change them. Chats show reasoning, messages between
+  Rivets, attachments and reactions; rooms offer @names; search finds messages in a chat. Add
+  Rivets, make and change rooms, archive and restore Rivets, and read and change a Rivet's or a
+  room's memory, from a browser paired as a computer.
 - **A web app in your browser.** Your server's address opens Rivet Cloud as an app: in a wide
   window, a ribbon down the left edge holds Rivets, Board, Notes, Calendar and Bookmarks, and each
   uses the width. Rivets shows your chats beside the open one, Notes shows the vaults, the notes
