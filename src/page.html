@@ -285,6 +285,27 @@ async function api(method, path, body) {
 
 const serverNow = () => Date.now() / 1000 + skew;
 
+// Turns a device's notifications on (this browser only, through the Rivet app's worker) or off.
+async function notifications(d, on) {
+  const reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration("/app/") : null;
+  const old = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+  if (!on) {
+    if (d.this_device && old) await old.unsubscribe();
+    return api("DELETE", "/api/v1/devices/" + d.id + "/push");
+  }
+  if ((await Notification.requestPermission()) !== "granted") throw new Error("Notifications are blocked for this site. Allow them in your browser's settings, then try again.");
+  const worker = reg || (await navigator.serviceWorker.register("/app/sw.js", { scope: "/app/" }));
+  if (!worker.active) {
+    const w = worker.installing || worker.waiting;
+    await new Promise((done) => w.addEventListener("statechange", () => w.state === "activated" && done()));
+  }
+  const { key } = await api("GET", "/api/v1/push");
+  if (old) await old.unsubscribe();
+  const bytes = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((key.length + 3) % 4)), (c) => c.charCodeAt(0));
+  const sub = await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+  await api("PUT", "/api/v1/push", sub.toJSON());
+}
+
 function show(id) {
   for (const s of ["setup", "pair", "paired"]) $(s).hidden = s !== id;
   $("main").classList.toggle("wide", id === "paired");
@@ -364,7 +385,7 @@ async function load() {
     }
     const sub = document.createElement("span");
     sub.className = "sub";
-    sub.textContent = (d.kind === "phone" ? "Phone" : "Computer") + " · seen " + ago(d.last_seen);
+    sub.textContent = (d.kind === "phone" ? "Phone" : "Computer") + " · seen " + ago(d.last_seen) + (d.push ? " · notifications on" : "");
     text.append(name, sub);
     const acts = document.createElement("span");
     acts.className = "acts";
@@ -377,6 +398,21 @@ async function load() {
     forget.textContent = "Forget";
     forget.hidden = me.device.scope !== "full" && !d.this_device;
     keep.onclick = () => load().catch((e) => fail($("paired"), e));
+    // Any device's notifications can be turned off here; only this browser's can be turned on.
+    const bell = document.createElement("button");
+    bell.className = "btn ghost";
+    bell.textContent = d.push ? "Turn Off Notifications" : "Turn On Notifications";
+    bell.hidden = d.push ? me.device.scope !== "full" && !d.this_device : !(d.this_device && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window);
+    bell.onclick = async () => {
+      bell.disabled = true;
+      try {
+        await notifications(d, !d.push);
+        load();
+      } catch (e) {
+        bell.disabled = false;
+        fail($("paired"), e);
+      }
+    };
     forget.onclick = async () => {
       if (forget.dataset.sure !== "yes") {
         forget.dataset.sure = "yes";
@@ -384,6 +420,7 @@ async function load() {
         forget.className = "btn danger";
         keep.hidden = false;
         rename.hidden = true;
+        bell.hidden = true;
         li.classList.add("sure");
         name.textContent = d.this_device ? "Forget this device?" : "Forget " + d.name + "?";
         sub.textContent = d.this_device ? "This device will need a new code to connect again." : d.name + " will need a new code to connect again.";
@@ -444,7 +481,7 @@ async function load() {
         } catch (e) { fail(edit, e); }
       };
     }
-    acts.append(keep, rename, forget);
+    acts.append(keep, bell, rename, forget);
     li.append(icon(d.kind === "phone" ? "phone" : "computer"), text, acts, edit);
     list.append(li);
   }

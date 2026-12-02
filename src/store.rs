@@ -63,6 +63,17 @@ pub const MIGRATIONS: &[&str] = &[
     INSERT INTO pairings_2 SELECT id, person, device, secret, code, kind, expires FROM pairings;
     DROP TABLE pairings;
     ALTER TABLE pairings_2 RENAME TO pairings;",
+    // 3: where to send a device's notifications (its browser's push subscription), one per
+    // device. Forgetting the device drops it.
+    "CREATE TABLE push (
+        device TEXT PRIMARY KEY REFERENCES devices (id) ON DELETE CASCADE,
+        endpoint TEXT NOT NULL,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        -- The server's address as the device saw it, the contact the push service is given.
+        origin TEXT NOT NULL DEFAULT '',
+        created INTEGER NOT NULL
+    );",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {

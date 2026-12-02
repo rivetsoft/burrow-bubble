@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Notifications on your phone.** Turn them on in the app's Server tab, and your phone shows one
+  when a Rivet answers you or needs you, even with the app closed. A notification names the Rivet
+  and says what happened, never what it wrote. None arrives for the chat you have open. The
+  server's page turns any device's notifications off, and this browser's on. The server makes its
+  own notification key, so no account anywhere is needed. On iPhone, add the app to your home screen
+  first; it needs the server on HTTPS.
+- **A Rivet that needs you stays asking.** A request a Rivet made while no device was open is shown
+  on every device that connects, until someone answers it.
 - **The Rivet app for phones.** Open the server's address followed by /app/ on your phone and pair
   it with a code. It shows your Rivets and rooms, each chat as it happens and the board; you can
   write to them, stop an answer, and see when a Rivet needs you. Add it to your home screen to open

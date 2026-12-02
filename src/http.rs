@@ -44,6 +44,7 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .route("/api/v1/devices/{id}", delete(forget).patch(change_device))
         .merge(crate::riveting::routes())
         .merge(crate::app::routes())
+        .merge(crate::push::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
         .with_state(App { cloud, rivetings })
 }
@@ -190,10 +191,10 @@ pub(crate) mod tests {
     pub(crate) fn start_in(name: &str) -> (String, String, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("rivet-cloud-http-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let rivetings = Arc::new(crate::riveting::Rivetings::new(dir.clone()));
         let cloud = Cloud::open(dir.clone(), now()).unwrap();
         let code = cloud.setup_code().unwrap().to_string();
         let cloud = Arc::new(Mutex::new(cloud));
+        let rivetings = Arc::new(crate::riveting::Rivetings::new(dir.clone(), crate::push::Push::open(dir.clone(), cloud.clone()).unwrap()));
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         listener.set_nonblocking(true).unwrap();
