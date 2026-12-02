@@ -7,7 +7,7 @@ held back from release, and built from source.
 
 It sets up the server's owner, pairs your computers and phones with a short code, and keeps a
 token for each device that you can forget at any time. Your Rivets can live on it: the server runs
-their engines, so they keep working with your laptop shut. Riveting moves your Rivets there from
+their providers, so they keep working with your laptop shut. Riveting moves your Rivets there from
 Preferences, Rivet Cloud, and shows them from the server; `riveting say --server` and the API reach
 them too. On your phone, the Rivet app at `/app/` reads and writes to them.
 
@@ -134,8 +134,8 @@ screen with its own icon. It's an early alpha.
 
 It shows your Rivets and rooms with their last line, each chat as it happens, and the board.
 You can write in a chat or a room and stop a Rivet that's answering. When a Rivet needs you, for
-example because its engine isn't signed in, the chat says so; you answer it in Riveting on a
-computer, because a phone can't sign in engines or give them keys. The Server tab picks Modern or
+example because its provider isn't signed in, the chat says so; you answer it in Riveting on a
+computer, because a phone can't sign in to providers or give them keys. The Server tab picks Modern or
 Retro, light, dark or your phone's setting, and can forget this phone.
 
 When the server can't be reached, the app still opens and shows what it last loaded, with sending
@@ -208,23 +208,24 @@ and `RIVET_CLOUD_LISTEN` do what `--data` and `--listen` do.
 
 ## Rivets on the server
 
-The server runs each Rivet's engine, the `claude`, `codex` or `grok` command, the way Riveting
+The server runs each Rivet's provider, the `claude`, `codex` or `grok` command, the way Riveting
 does on your computer: each Rivet in a folder of its own, with none of your other MCP servers,
 plugins, hooks or memory, and every request to run something refused. Rivets have no computer
 on the server yet.
 
-**Engines.** None is in the image. The owner installs them from a paired computer, and the
+**Providers.** None is in the image. The owner installs them from a paired computer, under
+Providers on the server's page or on Riveting's Rivet Cloud page, and the
 server fetches each one's Linux build from its maker's own package on the npm registry, checks
 it against the registry's SHA-512 and keeps it in `/data/tools`. Installing again updates it. All
 three take about 1 GB of the volume.
 
 **Signing in.** The server has no browser, so it runs each command's own sign-in and passes it
-to you: `claude auth login` gives a link to open and then waits for the code the page shows you,
+to you, on the server's page and in Riveting: `claude auth login` gives a link to open and then waits for the code the page shows you,
 which you send back; `codex` and `grok` give a link and a code to confirm there. Sign in with your
 own Claude, ChatGPT or xAI account on any device. The command writes its sign-in file into your
 `signins` folder, every Rivet of yours uses it, and the server never reads it.
 
-**Memory.** Each open engine takes a few hundred MB. The compose file allows the server 2 GB and
+**Memory.** Each open provider takes a few hundred MB. The compose file allows the server 2 GB and
 two processors, which fits a few Rivets answering at once. Set `RIVET_CLOUD_MEMORY` (such as `4G`)
 and `RIVET_CLOUD_CPUS` to change that; in Coolify they're under Environment Variables.
 
@@ -258,8 +259,8 @@ Everything is in one folder, `/data` in the container:
   person's notes, chats or calendars.
 - `instances/<id>/`: one folder per person's instance, for their data in plain files, the way the
   desktop apps keep it. `riveting/` has the same files as Riveting on a computer (`rivets.conf`,
-  `chats/`, `rooms/`, `memory/`, each Rivet's engine folder), and `signins/` each engine's sign-in.
-- `tools/`: the engines the owner installed, one version each, and `tools/bin` linking to them.
+  `chats/`, `rooms/`, `memory/`, each Rivet's provider folder), and `signins/` each provider's sign-in.
+- `tools/`: the providers the owner installed, one version each, and `tools/bin` linking to them.
 - `backups/`: a copy of the database from before each upgrade.
 
 To back up Rivet Cloud, stop it and copy that folder. A newer Rivet Cloud upgrades the database
@@ -282,7 +283,7 @@ its own script can't read.
 | `DELETE /api/v1/devices/ID` | Forgets a device; a phone may forget only itself |
 | `PATCH /api/v1/devices/ID` | From a computer: renames a device (`name`), or makes a computer a phone (`kind: "phone"`), which narrows its token at once. A phone can't become a computer; pair it again instead. Your last computer can't become a phone |
 | `GET /api/v1/events` | Server-Sent Events: every change to your Rivets as it happens, each with an id. Send `Last-Event-ID` (or `?last=ID`) to get what you missed; `reload` means read everything again. Each request still waiting on you (`ask`, `missing`) comes first, with no id; `answered` closes one |
-| `GET /api/v1/riveting` | Your Rivets and rooms with each one's last line (and each Rivet's face), the engines, and the newest event's id. `me` is the name on your own lines; `asks` holds each request still waiting on you |
+| `GET /api/v1/riveting` | Your Rivets and rooms with each one's last line (and each Rivet's face), the providers (`engines`), and the newest event's id. `me` is the name on your own lines; `asks` holds each request still waiting on you |
 | `POST /api/v1/riveting/rivets` | `{"name", "title", "soul", "model"}`, from a computer: adds a Rivet. `model` is `claude`, `codex`, `grok`, `claude:MODEL` or empty for the first installed |
 | `POST /api/v1/riveting/rooms` | `{"name", "members", "lead"}` by Rivet name, from a computer: makes a room |
 | `GET /api/v1/riveting/chats/CONV/lines` | A conversation's lines, `?from=N&limit=N`. `CONV` is `chat:ID`, `room:ID` or `side:ID` |
@@ -290,11 +291,11 @@ its own script can't read.
 | `POST /api/v1/riveting/chats/CONV/stop` | Stops every turn that conversation started |
 | `POST /api/v1/riveting/rivets/ID/token` | `{"token"}`, from a computer: answers a Rivet's `ask` event; empty to close it |
 | `GET /api/v1/riveting/board` | The board's cards |
-| `GET /api/v1/riveting/engines` | Each engine: installed, version, and whether you're signed in |
+| `GET /api/v1/riveting/engines` | Each provider: installed, version, and whether you're signed in |
 | `POST /api/v1/riveting/engines/NAME/install` | The owner, from a computer: installs or updates `claude`, `codex` or `grok` |
-| `POST /api/v1/riveting/engines/NAME/sign-in` | From a computer: starts that engine's sign-in; `sign-in` events carry its link and code |
+| `POST /api/v1/riveting/engines/NAME/sign-in` | From a computer: starts that provider's sign-in; `sign-in` events carry its link and code |
 | `POST /api/v1/riveting/engines/NAME/sign-in/code` | `{"code"}`: the code the sign-in page showed |
-| `DELETE /api/v1/riveting/engines/NAME/sign-in` | Signs you out of that engine |
+| `DELETE /api/v1/riveting/engines/NAME/sign-in` | Signs you out of that provider |
 | `GET /api/v1/push` | This device's notifications: `on`, and the server's public `key` to subscribe with |
 | `PUT /api/v1/push` | A browser's push subscription (`endpoint`, `keys.p256dh`, `keys.auth`): this device's notifications go there |
 | `DELETE /api/v1/push` | Turns this device's notifications off |

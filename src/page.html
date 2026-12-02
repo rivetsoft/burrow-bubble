@@ -169,7 +169,9 @@
   #pairing.expired .code { opacity: .4; text-decoration: line-through; }
   #pairing.expired .qr, #pairing.expired .link { display: none; }
   #pairing.expired .timer { color: var(--bad); font-weight: 600; }
-  #dav { margin-top: 32px; }
+  #dav, #providers { margin-top: 32px; }
+  .signin p { margin: 6px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+  .signin b { font: 700 16px/1.3 var(--mono); letter-spacing: .06em; color: var(--strong); }
   .creds { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; margin: 18px 0 0; align-items: baseline; }
   .creds dt { font-size: 13px; color: var(--weak); }
   .creds dd { margin: 0; font: 14px/1.4 var(--mono); color: var(--strong); overflow-wrap: anywhere; user-select: all; }
@@ -192,6 +194,7 @@
   <symbol id="i-computer" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></symbol>
 </svg>
 <header class="top">
@@ -266,6 +269,12 @@
       <p class="timer" id="pairing-timer" role="status"></p>
       <p class="link" id="pairing-link"></p>
       <div class="acts-end"><button type="button" class="btn" id="pairing-done">Done</button></div>
+    </div>
+    <div id="providers" hidden>
+      <div class="head">
+        <div><h2>Providers</h2><p class="note">Your Rivets answer through Claude, Codex or Grok on this server. Install one and sign in to it before you move your Rivets here.</p></div>
+      </div>
+      <ul id="provider-list"></ul>
     </div>
     <div id="dav">
       <div class="head">
@@ -542,9 +551,150 @@ async function load() {
     li.append(icon(d.kind === "phone" ? "phone" : "computer"), text, acts, edit);
     list.append(li);
   }
+  await providers(me);
   await passwords(me);
   await startLinks(me);
   show("paired");
+}
+
+// Providers: the claude, codex and grok commands the Rivets answer through. The owner installs them, each person signs in, and only from a computer.
+// What each sign-in last asked for, from the event stream: the page to open, a code to confirm there, whether it waits for a code pasted back.
+const signing = {};
+let heard = null;
+async function providers(me) {
+  $("providers").hidden = me.device.scope !== "full";
+  if (me.device.scope !== "full") return;
+  const { engines } = await api("GET", "/api/v1/riveting/engines");
+  drawProviders(me, engines);
+  if (heard) return;
+  heard = new EventSource("/api/v1/events");
+  heard.onmessage = (m) => {
+    let ev;
+    try {
+      ev = JSON.parse(m.data);
+    } catch (e) {
+      return;
+    }
+    if (ev.type !== "engine" && ev.type !== "sign-in") return;
+    const name = (engines.find((p) => p.id === ev.engine) || { name: ev.engine }).name;
+    if (ev.type === "engine" && ev.error) fail($("paired"), { message: name + " couldn't be installed on the server. Its log has the details." });
+    if (ev.type === "sign-in" && (ev.state === "starting" || ev.state === "waiting")) signing[ev.engine] = { ...signing[ev.engine], ...ev };
+    else if (ev.type === "sign-in") {
+      delete signing[ev.engine];
+      if (ev.state === "failed") fail($("paired"), { message: "Signing in to " + name + " didn't finish. " + (ev.text || "").split("\n").pop() });
+    }
+    providers(me).catch((e) => fail($("paired"), e));
+  };
+}
+
+function drawProviders(me, list) {
+  const owner = me.person.role === "owner";
+  const ul = $("provider-list");
+  ul.replaceChildren();
+  for (const p of list) {
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    text.className = "text";
+    const name = document.createElement("span");
+    name.className = "ttl";
+    name.textContent = p.name;
+    const asked = signing[p.id];
+    const busy = p.signing_in || asked;
+    if (p.installed && p.signed_in && !busy) {
+      const chip = document.createElement("span");
+      chip.className = "chip ok";
+      chip.textContent = "Signed in";
+      name.append(chip);
+    }
+    const sub = document.createElement("span");
+    sub.className = "sub";
+    const version = p.version ? "Version " + p.version + " · " : "";
+    sub.textContent = p.installing ? "Installing…"
+      : !p.installed ? (owner ? "Not installed. Install it to use it here." : "Not installed. The server's owner installs it.")
+      : busy ? version + "signing in…"
+      : version + (p.signed_in ? "your Rivets can use it" : "not signed in");
+    text.append(name, sub);
+    const acts = document.createElement("span");
+    acts.className = "acts";
+    const button = (label, cls, method, path, body) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = cls;
+      b.textContent = label;
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          if (method === "DELETE") delete signing[p.id];
+          await api(method, "/api/v1/riveting/engines/" + p.id + path, body);
+          await providers(me);
+        } catch (e) {
+          b.disabled = false;
+          fail($("paired"), e);
+        }
+      };
+      acts.append(b);
+      return b;
+    };
+    if (p.installing) {
+    } else if (!p.installed) {
+      if (owner) button("Install", "btn accent", "POST", "/install");
+    } else {
+      if (owner && !busy) button("Update", "btn ghost", "POST", "/install");
+      if (busy) button("Cancel", "btn ghost", "DELETE", "/sign-in");
+      else if (p.signed_in) button("Sign Out", "btn", "DELETE", "/sign-in");
+      else button("Sign In", "btn accent", "POST", "/sign-in");
+    }
+    li.append(icon("spark"), text, acts);
+    if (asked && (asked.url || asked.code || asked.needs_code)) {
+      li.classList.add("editing");
+      const box = document.createElement("form");
+      box.className = "edit signin";
+      if (asked.url) {
+        const line = document.createElement("p");
+        const a = document.createElement("a");
+        a.href = asked.url;
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.textContent = asked.url;
+        line.append("Open ", a, " and sign in with your account.");
+        box.append(line);
+      }
+      if (asked.code) {
+        const line = document.createElement("p");
+        const b = document.createElement("b");
+        b.textContent = asked.code;
+        line.append("Then enter this code there: ", b);
+        box.append(line);
+      }
+      if (asked.needs_code) {
+        const row = document.createElement("span");
+        row.className = "row";
+        const field = document.createElement("input");
+        field.placeholder = "The code the page shows";
+        field.autocomplete = "off";
+        field.required = true;
+        const send = document.createElement("button");
+        send.className = "btn accent";
+        send.textContent = "Send Code";
+        row.append(field, send);
+        box.append(row);
+        box.onsubmit = async (ev) => {
+          ev.preventDefault();
+          send.disabled = true;
+          try {
+            await api("POST", "/api/v1/riveting/engines/" + p.id + "/sign-in/code", { code: field.value.trim() });
+            signing[p.id] = { ...asked, needs_code: false };
+            await providers(me);
+          } catch (e) {
+            send.disabled = false;
+            fail($("paired"), e);
+          }
+        };
+      } else box.onsubmit = (ev) => ev.preventDefault();
+      li.append(box);
+    }
+    ul.append(li);
+  }
 }
 
 // Calendars and contacts: where other apps sign in, and their app passwords. Rivet Calendar on a paired computer needs none.
