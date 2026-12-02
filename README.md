@@ -161,6 +161,7 @@ its own script can't read.
 | `GET /api/v1/me` | Who this device is, and whose |
 | `GET /api/v1/devices` | Your devices |
 | `DELETE /api/v1/devices/ID` | Forgets a device; a phone may forget only itself |
+| `PATCH /api/v1/devices/ID` | From a computer: renames a device (`name`), or makes a computer a phone (`kind: "phone"`), which narrows its token at once. A phone can't become a computer; pair it again instead. Your last computer can't become a phone |
 | `GET /api/v1/events` | Server-Sent Events: every change to your Rivets as it happens, each with an id. Send `Last-Event-ID` (or `?last=ID`) to get what you missed; `reload` means read everything again |
 | `GET /api/v1/riveting` | Your Rivets and rooms, the engines, and the newest event's id |
 | `POST /api/v1/riveting/rivets` | `{"name", "title", "soul", "model"}`, from a computer: adds a Rivet. `model` is `claude`, `codex`, `grok`, `claude:MODEL` or empty for the first installed |
