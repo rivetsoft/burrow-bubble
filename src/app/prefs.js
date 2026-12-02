@@ -620,26 +620,77 @@ PAGES.activity = async (box) => {
 };
 
 PAGES.look = async (box) => {
-  const html = document.documentElement;
-  let saved = null;
-  try {
-    saved = localStorage.getItem("rivet-cloud-theme");
-  } catch (e) {}
-  const set = (what, value) => {
+  const ch = RivetLook.choice();
+  const keep = (k, v) => {
     try {
-      if (value) localStorage.setItem("rivet-cloud-" + what, value);
-      else localStorage.removeItem("rivet-cloud-" + what);
+      if (v == null || v === "") localStorage.removeItem(k);
+      else localStorage.setItem(k, typeof v === "string" ? v : JSON.stringify(v));
     } catch (e) {}
-    if (what === "look") html.dataset.look = value;
-    else html.dataset.theme = value || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    RivetLook.apply();
     showPage();
   };
-  const seg = (what, opts, on) => h("div", { class: "seg", role: "group" }, opts.map(([value, label]) => h("button", { type: "button", "aria-pressed": String(on === value), text: label, onclick: () => set(what, value) })));
+  const colors = (change) => keep("rivet-cloud-colors", Object.assign({ source: ch.source, palette: ch.palette, accent: ch.accent }, change));
+  const read = (k) => {
+    try {
+      return localStorage.getItem(k) || "";
+    } catch (e) {
+      return "";
+    }
+  };
+  const seg = (label, opts, on, go) => h("div", { class: "seg", role: "group", "aria-label": label }, opts.map(([value, text]) => h("button", { type: "button", "aria-pressed": String(on === value), text, onclick: () => go(value) })));
+  const setrow = (title, control, cls) => h("div", { class: "setrow " + (cls || "") }, [h("div", { class: "grow ttl", text: title }), control]);
+  const accentName = (c) => (RIVET_ACCENTS.find((a) => a.color === (c || "").toLowerCase()) || { name: "" }).name;
+
+  // Where the colors come from, and a line on what that gives.
+  const APP = { "rivet-notes": "Rivet Notes", "rivet-edit": "Rivet Edit", "rivet-terminal": "Rivet Terminal" };
+  const s = ch.synced;
+  const parts = [s.theme === "light" ? "light" : s.theme === "dark" ? "dark" : "", s.style === "retro" ? "Retro" : s.style === "modern" ? "Modern" : "", s.accent ? (accentName(s.accent) ? "a " + accentName(s.accent).toLowerCase() + " accent" : "its own accent") : ""].filter(Boolean);
+  const note = {
+    computer: ch.has ? "As " + (APP[s.app] || "Rivet") + " on your computer: " + parts.join(", ") + "." : "Turn on Sync settings with Rivet Cloud in Rivet Notes, Rivet Edit or Rivet Terminal to use their look here.",
+    palette: "The color schemes every Rivet app offers. Each sets light or dark too.",
+    accent: "Light or dark, and an accent.",
+  }[ch.source];
   box.append(intro("", "How Rivet Cloud looks on this device."));
-  box.append(h("div", { class: "boxed" }, [
-    h("div", { class: "setrow" }, [h("div", { class: "grow ttl", text: "Style" }), seg("look", [["modern", "Modern"], ["retro", "Retro"]], html.dataset.look)]),
-    h("div", { class: "setrow" }, [h("div", { class: "grow ttl", text: "Theme" }), seg("theme", [["", "Auto"], ["light", "Light"], ["dark", "Dark"]], saved || "")]),
-  ]));
+  const rows = [
+    h("div", { class: "setrow stack-row" }, [h("div", { class: "ttl", text: "Colors" }), seg("Colors", [["computer", "From Your Computer"], ["palette", "A Palette"], ["accent", "An Accent"]], ch.source, (v) => colors({ source: v, palette: v === "palette" ? ch.palette || { name: RIVET_SCHEMES[0].name, dark: RIVET_SCHEMES[0].dark, colors: RIVET_SCHEMES[0].colors } : ch.palette })), h("p", { class: "pnote", text: note })]),
+  ];
+  if (ch.source === "accent" || (ch.source === "computer" && !s.theme)) rows.push(setrow("Light or dark", seg("Light or dark", [["", "Auto"], ["light", "Light"], ["dark", "Dark"]], read("rivet-cloud-theme"), (v) => keep("rivet-cloud-theme", v))));
+  if (ch.source === "accent") {
+    const on = ch.accent || "#d53f8c";
+    rows.push(
+      setrow(
+        "Accent",
+        h("div", { class: "swatches", role: "radiogroup", "aria-label": "Accent" }, RIVET_ACCENTS.map((a) => {
+          const b = h("button", { type: "button", class: "swatch", role: "radio", "aria-checked": String(a.color === on), "aria-label": a.name, title: a.name, onclick: () => colors({ accent: a.color }) });
+          b.style.setProperty("--c", a.color);
+          return b;
+        })),
+        "wrap",
+      ),
+    );
+  }
+  if (!(ch.source === "computer" && s.style)) rows.push(setrow("Style", seg("Style", [["modern", "Modern"], ["retro", "Retro"]], document.documentElement.dataset.look, (v) => keep("rivet-cloud-look", v))));
+  box.append(h("div", { class: "boxed" }, rows));
+
+  // The palettes, as tiles in their own colors, under a filter.
+  if (ch.source !== "palette") return;
+  const show = P.palettes || "all";
+  box.append(intro("Palettes", "", seg("Show", [["all", "All"], ["dark", "Dark"], ["light", "Light"]], show, (v) => ((P.palettes = v), showPage()))));
+  box.append(h("div", { class: "ptiles", role: "radiogroup", "aria-label": "Palettes" }, RIVET_SCHEMES.filter((p) => show === "all" || p.dark === (show === "dark")).map((p) => {
+    const [bg, fg, , keyword, string, , fn, type] = p.colors;
+    const t = h("button", { type: "button", class: "ptile", role: "radio", "aria-checked": String(Boolean(ch.palette && ch.palette.name === p.name)), onclick: () => colors({ palette: { name: p.name, dark: p.dark, colors: p.colors } }) }, [
+      h("span", { class: "ell", text: p.name }),
+      h("span", { class: "dots" }, [keyword, string, fn, type].map((c) => {
+        const d = h("i");
+        d.style.background = c;
+        return d;
+      })),
+    ]);
+    t.style.background = bg;
+    t.style.color = fg;
+    t.style.setProperty("--edge", RivetLook.mix(bg, fg, 0.16));
+    return t;
+  })));
 };
 
 PAGES.about = async (box) => {
