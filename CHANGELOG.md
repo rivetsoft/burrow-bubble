@@ -6,6 +6,10 @@
   Notes does: grouped by when they're due, their priority or their note, with filters for
   progress, dates and tags, or as a board of To do, In progress and Done. Tick one, or drag its
   card to another column, and the note changes on every device.
+- **Rivet memories in Notes.** Once your Rivets run on the server, Notes has a vault called Rivet
+  memories with a note for each Rivet's and each room's memory. A Rivet reads what you change on
+  its next turn, and a line it adds while you edit another is merged with your change. Change it
+  from a paired computer, in the web app or in Rivet Notes; a phone reads it.
 - **Your computer's colors, or any Rivet palette.** Preferences, Look can match the look your
   paired computers sync, which it does by default once one has synced, or use one of the color
   schemes every Rivet app offers, such as Nord or Gruvbox, or an accent in light or dark. Modern or
