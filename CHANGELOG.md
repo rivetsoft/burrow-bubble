@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Notes vault sync.** Rivet Notes syncs each vault whose switch is on, as plain files in a folder
+  per vault on the server. A note changed on two devices before they synced is never merged or
+  lost: the first change stays as the note, and the other device saves its copy beside it as a
+  conflict copy. A deleted note goes to the server's trash for 30 days. Merging changes to
+  different parts of one note is coming next.
+- **A Notes tab in the phone app**: your vaults, search, reading a note, ticking its tasks, quick
+  edits and new notes. It keeps the last lists and notes it saw, and a save made with no
+  connection waits and syncs when the server answers.
 - **Bookmarks sync and a start page.** Rivet Bookmarks syncs your bookmarks through the server once
   its Sync bookmarks switch is on, keeping each change to a bookmark's name, address, note, group
   or place with when it was made, so changes from two devices both stay unless they change the

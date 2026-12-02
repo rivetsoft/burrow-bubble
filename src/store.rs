@@ -124,6 +124,27 @@ pub const MIGRATIONS: &[&str] = &[
         created INTEGER NOT NULL,
         last_used INTEGER NOT NULL DEFAULT 0
     );",
+    // 6: Notes vaults. Each file's version (counted per vault), hash and size, and whether it
+    // was deleted, so a device asks for what changed since it last synced.
+    "CREATE TABLE note_vaults (
+        instance TEXT NOT NULL,
+        name TEXT NOT NULL,
+        created INTEGER NOT NULL,
+        PRIMARY KEY (instance, name)
+    );
+    CREATE TABLE note_files (
+        instance TEXT NOT NULL,
+        vault TEXT NOT NULL,
+        path TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        modified INTEGER NOT NULL,
+        device TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (instance, vault, path)
+    );
+    CREATE INDEX note_files_by_version ON note_files (instance, vault, version);",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {
