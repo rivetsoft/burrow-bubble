@@ -158,7 +158,7 @@ struct Jobs {
 impl Jobs {
     fn job(&self, r: &Rivet) -> Result<Job, String> {
         let mut job = team::job_for(r, &self.providers, true, None, &self.data)?;
-        job.tools = None;
+        job.tools.clear();
         let engine = job.engine.take().or_else(|| self.engines.first_installed().map(Engine::new));
         job.engine = engine.map(|e| {
             let p = e.protocol();
