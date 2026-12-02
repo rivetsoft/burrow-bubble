@@ -7,6 +7,10 @@
 //! version both started from, kept in note_past; when they changed the same lines, the answer
 //! is 409 and the device keeps both copies, the server's as the note and its own beside it as a
 //! conflict copy. A deleted file leaves a marker and goes to the server's trash for 30 days.
+//!
+//! A vault shared with someone is reached through the share, at /api/v1/shared-notes/<share>/,
+//! with the same calls; the files stay in the sharer's instance, and a share to read refuses
+//! every change.
 
 use crate::auth::{Error, Scope};
 use crate::http::{App, lock_cloud, now, session};
@@ -37,7 +41,15 @@ const PAST_KEPT: i64 = 20;
 const FENCE: &str = "\x60\x60\x60";
 
 pub fn routes() -> Router<App> {
-    Router::new().route("/api/v1/notes", get(vaults).post(make_vault)).route("/api/v1/notes/{vault}/changes", get(changes)).route("/api/v1/notes/{vault}/notes", get(list)).route("/api/v1/notes/{vault}/file", get(read).put(write).delete(remove)).layer(DefaultBodyLimit::max(MAX_FILE))
+    Router::new()
+        .route("/api/v1/notes", get(vaults).post(make_vault))
+        .route("/api/v1/notes/{vault}/changes", get(changes))
+        .route("/api/v1/notes/{vault}/notes", get(list))
+        .route("/api/v1/notes/{vault}/file", get(read).put(write).delete(remove))
+        .route("/api/v1/shared-notes/{share}/changes", get(changes))
+        .route("/api/v1/shared-notes/{share}/notes", get(list))
+        .route("/api/v1/shared-notes/{share}/file", get(read).put(write).delete(remove))
+        .layer(DefaultBodyLimit::max(MAX_FILE))
 }
 
 /// A vault's name: one folder name, not hidden.
@@ -63,6 +75,35 @@ fn instance_of(app: &App, headers: &HeaderMap) -> Result<(String, crate::auth::S
     Ok((who.instance.clone().ok_or(Error::NotFound)?, who))
 }
 
+/// The vault a request is for: one of the person's own, by name, or one shared with them, by
+/// the share's id. With whether they may change it, and who shared it.
+struct Target {
+    instance: String,
+    vault: String,
+    edit: Option<String>,
+    who: crate::auth::Session,
+}
+
+fn target(app: &App, headers: &HeaderMap, at: &HashMap<String, String>) -> Result<Target, Error> {
+    let who = session(&app.cloud, headers)?;
+    if let Some(id) = at.get("share") {
+        let g = lock_cloud(&app.cloud).granted(&who, id, "vault")?;
+        return Ok(Target { instance: g.instance, vault: g.thing, edit: if g.edit { None } else { Some(g.by) }, who });
+    }
+    let instance = who.instance.clone().ok_or(Error::NotFound)?;
+    Ok(Target { instance, vault: at.get("vault").cloned().unwrap_or_default(), edit: None, who })
+}
+
+impl Target {
+    /// Refuses a change to a vault shared to read only.
+    fn may_change(&self) -> Result<(), Error> {
+        match &self.edit {
+            Some(by) => Err(Error::Forbidden(format!("{by} shared this vault with you to read. Ask them if you need to change it."))),
+            None => Ok(()),
+        }
+    }
+}
+
 pub(crate) fn has_vault(db: &Connection, instance: &str, vault: &str) -> Result<(), Error> {
     if !vault_ok(vault) {
         return Err(Error::NotFound);
@@ -84,7 +125,8 @@ fn conflict(current: i64) -> Response {
 }
 
 async fn vaults(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
-    let (instance, _) = instance_of(&app, &headers)?;
+    let who = session(&app.cloud, &headers)?;
+    let instance = who.instance.clone().unwrap_or_default();
     let cloud = lock_cloud(&app.cloud);
     let db = cloud.db();
     let mut stmt = db.prepare(
@@ -93,7 +135,13 @@ async fn vaults(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value
          FROM note_vaults v WHERE v.instance = ?1 ORDER BY v.name COLLATE NOCASE",
     )?;
     let list: Vec<Value> = stmt.query_map([&instance], |r| Ok(json!({ "name": r.get::<_, String>(0)?, "notes": r.get::<_, i64>(1)?, "version": r.get::<_, i64>(2)? })))?.collect::<Result<_, _>>()?;
-    Ok(Json(json!({ "vaults": list })))
+    let mut stmt = db.prepare(
+        "SELECT s.id, s.thing, s.access, p.name, (SELECT COUNT(*) FROM note_files f WHERE f.instance = s.instance AND f.vault = s.thing AND f.deleted = 0 AND f.path LIKE '%.md'),
+                (SELECT COALESCE(MAX(version), 0) FROM note_files f WHERE f.instance = s.instance AND f.vault = s.thing)
+         FROM shares s JOIN people p ON p.id = s.by_person WHERE s.person = ?1 AND s.kind = 'vault' ORDER BY s.thing COLLATE NOCASE, p.name COLLATE NOCASE",
+    )?;
+    let shared: Vec<Value> = stmt.query_map([&who.person], |r| Ok(json!({ "share": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "access": r.get::<_, String>(2)?, "by": r.get::<_, String>(3)?, "notes": r.get::<_, i64>(4)?, "version": r.get::<_, i64>(5)? })))?.collect::<Result<_, _>>()?;
+    Ok(Json(json!({ "vaults": list, "shared": shared })))
 }
 
 /// Makes a vault on the server, or says it's there. Only a computer adds vaults.
@@ -115,8 +163,8 @@ async fn make_vault(State(app): State<App>, headers: HeaderMap, Json(body): Json
 
 /// Every file changed since a version: what a device takes on each pass. From 0, deleted files
 /// are left out.
-async fn changes(State(app): State<App>, headers: HeaderMap, Path(vault): Path<String>, uri: Uri) -> Result<Json<Value>, Error> {
-    let (instance, _) = instance_of(&app, &headers)?;
+async fn changes(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, uri: Uri) -> Result<Json<Value>, Error> {
+    let Target { instance, vault, edit, .. } = target(&app, &headers, &at)?;
     let q = query(&uri);
     let since: i64 = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
     let cloud = lock_cloud(&app.cloud);
@@ -125,7 +173,7 @@ async fn changes(State(app): State<App>, headers: HeaderMap, Path(vault): Path<S
     let mut stmt = db.prepare("SELECT path, version, hash, size, modified, deleted FROM note_files WHERE instance = ?1 AND vault = ?2 AND version > ?3 AND (?3 > 0 OR deleted = 0) ORDER BY version")?;
     let files: Vec<Value> =
         stmt.query_map(params![instance, vault, since], |r| Ok(json!({ "path": r.get::<_, String>(0)?, "version": r.get::<_, i64>(1)?, "hash": r.get::<_, String>(2)?, "size": r.get::<_, i64>(3)?, "modified": r.get::<_, i64>(4)?, "deleted": r.get::<_, i64>(5)? != 0 })))?.collect::<Result<_, _>>()?;
-    Ok(Json(json!({ "version": version(db, &instance, &vault)?, "files": files })))
+    Ok(Json(json!({ "version": version(db, &instance, &vault)?, "files": files, "read_only": edit.is_some() })))
 }
 
 /// A note's title, its first lines and its tags, for the phone's list: the frontmatter's title,
@@ -180,8 +228,8 @@ fn plain(line: &str) -> String {
 
 /// The vault's notes for the phone, newest first, each with its title, first lines and tags.
 /// With ?q=, only the notes whose title, tags or text has every word.
-async fn list(State(app): State<App>, headers: HeaderMap, Path(vault): Path<String>, uri: Uri) -> Result<Json<Value>, Error> {
-    let (instance, _) = instance_of(&app, &headers)?;
+async fn list(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, uri: Uri) -> Result<Json<Value>, Error> {
+    let Target { instance, vault, .. } = target(&app, &headers, &at)?;
     let q = query(&uri);
     let words: Vec<String> = q.get("q").map(|s| s.to_lowercase().split_whitespace().map(String::from).collect()).unwrap_or_default();
     let cloud = lock_cloud(&app.cloud);
@@ -218,8 +266,8 @@ fn path_of(q: &HashMap<String, String>) -> Result<String, Error> {
 
 /// A file's bytes. A note comes as plain text; anything else as a download, so a file in a vault
 /// can never run as a page of this server.
-async fn read(State(app): State<App>, headers: HeaderMap, Path(vault): Path<String>, uri: Uri) -> Result<Response, Error> {
-    let (instance, _) = instance_of(&app, &headers)?;
+async fn read(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, uri: Uri) -> Result<Response, Error> {
+    let Target { instance, vault, .. } = target(&app, &headers, &at)?;
     let q = query(&uri);
     let path = path_of(&q)?;
     let cloud = lock_cloud(&app.cloud);
@@ -262,13 +310,17 @@ fn merged(db: &Connection, instance: &str, vault: &str, path: &str, base: i64, n
 /// changed different lines (the answer says `merged`, and the device reads the note again);
 /// otherwise nothing is written and the answer is 409. A file deleted on the server can always
 /// be written again: an edit wins over a delete.
-async fn write(State(app): State<App>, headers: HeaderMap, Path(vault): Path<String>, uri: Uri, bytes: Bytes) -> Result<Response, Error> {
-    let (instance, who) = instance_of(&app, &headers)?;
+async fn write(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, uri: Uri, bytes: Bytes) -> Result<Response, Error> {
+    let t = target(&app, &headers, &at)?;
+    t.may_change()?;
+    let Target { instance, vault, who, .. } = t;
     let q = query(&uri);
     let path = path_of(&q)?;
     let base = base_of(&q)?;
     let cloud = lock_cloud(&app.cloud);
     has_vault(cloud.db(), &instance, &vault)?;
+    // A vault shared with someone fills the sharer's instance, so its limit is the sharer's.
+    cloud.has_room(&instance)?;
     Ok(match put_file(&cloud, &instance, &vault, &path, base, bytes.to_vec(), &who.device)? {
         Put::Saved { version, hash, merged } => Json(json!({ "version": version, "hash": hash, "merged": merged })).into_response(),
         Put::Conflict(v) => conflict(v),
@@ -321,8 +373,10 @@ pub(crate) fn put_file(cloud: &crate::auth::Cloud, instance: &str, vault: &str, 
 
 /// Deletes a file deleted on a device, if it hasn't changed on the server since (else 409: an
 /// edit wins over a delete). The file goes to the server's trash for 30 days.
-async fn remove(State(app): State<App>, headers: HeaderMap, Path(vault): Path<String>, uri: Uri) -> Result<Response, Error> {
-    let (instance, who) = instance_of(&app, &headers)?;
+async fn remove(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, uri: Uri) -> Result<Response, Error> {
+    let t = target(&app, &headers, &at)?;
+    t.may_change()?;
+    let Target { instance, vault, who, .. } = t;
     let q = query(&uri);
     let path = path_of(&q)?;
     let base = base_of(&q)?;
@@ -366,13 +420,13 @@ pub(crate) fn delete_file(cloud: &crate::auth::Cloud, instance: &str, vault: &st
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::http::tests::{bearer, call, start_in};
     use serde_json::{Value, json};
     use std::io::{Read, Write};
 
     /// One request with a raw body: status, head and body.
-    fn raw(addr: &str, method: &str, path: &str, auth: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
+    pub(crate) fn raw(addr: &str, method: &str, path: &str, auth: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
         let mut s = std::net::TcpStream::connect(addr).unwrap();
         s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nAuthorization: {auth}\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes()).unwrap();
         s.write_all(body).unwrap();

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Share a vault.** Under Shares on the server's page, share a Notes vault with someone on your
+  server, or with anyone through an invite, to read or to read and change. Someone who joins
+  through a share is a guest: they see only what's shared with them and get no Rivet Cloud of
+  their own. The vault stays in your Rivet Cloud and counts toward your storage. Change what they
+  may do or stop sharing at any time, and their access ends at once; they can leave a share too.
+  Rooms, calendars, address books and bookmarks groups can't be shared yet.
 - **Teammates.** Invite someone with a link, a QR code or an eight-letter code, and they get a
   Rivet Cloud of their own on your server: their own Rivets, notes, calendars and bookmarks, kept
   apart from yours, with their own provider sign-ins. The server's page lists everyone with how

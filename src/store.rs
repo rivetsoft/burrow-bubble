@@ -216,6 +216,21 @@ pub const MIGRATIONS: &[&str] = &[
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
     );",
+    // 11: shares. Each grant of one thing in someone's instance to one person, read or edit, and
+    // what an invite to a share is for (JSON: kind, thing, access); NULL for a teammate's invite.
+    "CREATE TABLE shares (
+        id TEXT PRIMARY KEY,
+        by_person TEXT NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+        instance TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('vault', 'room', 'calendar', 'contacts', 'bookmarks')),
+        thing TEXT NOT NULL,
+        person TEXT NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+        access TEXT NOT NULL CHECK (access IN ('read', 'edit')),
+        created INTEGER NOT NULL,
+        UNIQUE (instance, kind, thing, person)
+    );
+    CREATE INDEX shares_person ON shares (person);
+    ALTER TABLE invites ADD COLUMN share TEXT;",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {

@@ -1,0 +1,327 @@
+//! Shares: one thing in someone's instance, so far a Notes vault, given to one other person to
+//! read or to edit.
+//!
+//! The thing stays in the sharer's instance. A share is a row (thing, person, access) checked on
+//! every request that reaches the thing through it, so ending a share ends the access at once
+//! and nothing is left in anyone else's instance. Someone already on the server gets the share
+//! straight away; anyone else gets an invite, and joining with it makes them a guest: a person
+//! with devices and shares and no instance of their own.
+
+use crate::auth::{Cloud, Error, Scope, Session};
+use crate::http::{Shared, lock_cloud, now, session};
+use axum::Router;
+use axum::extract::{Json, Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get};
+use rusqlite::{OptionalExtension, params};
+use serde_json::{Value, json};
+
+/// What can be shared so far. Rooms, calendars, address books and bookmarks groups follow.
+const KINDS: [&str; 1] = ["vault"];
+
+/// A share someone was given: where the thing is, what it is, whether they may change it, and
+/// who gave it.
+pub struct Grant {
+    pub instance: String,
+    pub thing: String,
+    pub edit: bool,
+    pub by: String,
+}
+
+fn access_ok(access: &str) -> Result<(), Error> {
+    if matches!(access, "read" | "edit") { Ok(()) } else { Err(Error::BadRequest("Choose read or edit.".into())) }
+}
+
+impl Cloud {
+    /// A share given to this person, of this kind, by its id. Anything else, someone else's
+    /// share included, is not found.
+    pub fn granted(&self, by: &Session, id: &str, kind: &str) -> Result<Grant, Error> {
+        self.db()
+            .query_row("SELECT s.instance, s.thing, s.access, p.name FROM shares s JOIN people p ON p.id = s.by_person WHERE s.id = ?1 AND s.person = ?2 AND s.kind = ?3", params![id, by.person, kind], |r| {
+                Ok(Grant { instance: r.get(0)?, thing: r.get(1)?, edit: r.get::<_, String>(2)? == "edit", by: r.get(3)? })
+            })
+            .optional()?
+            .ok_or(Error::NotFound)
+    }
+
+    /// Checks that a thing can be shared from a person's instance and gives where it is, its
+    /// kind, the thing and the access: what a share invite holds, checked again when it's used.
+    pub(crate) fn shareable(&self, person: &str, share: &Value) -> Result<(String, String, String, String), Error> {
+        let (kind, thing, access) = (share["kind"].as_str().unwrap_or_default(), share["thing"].as_str().unwrap_or_default(), share["access"].as_str().unwrap_or_default());
+        if !KINDS.contains(&kind) {
+            return Err(Error::BadRequest("Only Notes vaults can be shared so far.".into()));
+        }
+        access_ok(access)?;
+        let instance: Option<Option<String>> = self.db().query_row("SELECT instance FROM people WHERE id = ?1 AND left_at IS NULL", [person], |r| r.get(0)).optional()?;
+        let instance = instance.flatten().ok_or_else(|| Error::Forbidden("Only someone with their own Rivet Cloud on this server can share things.".into()))?;
+        crate::notes::has_vault(self.db(), &instance, thing).map_err(|_| Error::NotFound)?;
+        Ok((instance, kind.to_string(), thing.to_string(), access.to_string()))
+    }
+
+    /// What this person shares and what's shared with them, their invites to shares still
+    /// open, and who on the server they can share with.
+    pub fn shares(&self, by: &Session, now: i64) -> Result<Value, Error> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT s.id, s.kind, s.thing, s.access, s.created, p.id, p.name FROM shares s JOIN people p ON p.id = s.person WHERE s.by_person = ?1 ORDER BY s.thing COLLATE NOCASE, p.name COLLATE NOCASE")?;
+        let mine: Vec<Value> = stmt
+            .query_map([&by.person], |r| Ok(json!({ "id": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "thing": r.get::<_, String>(2)?, "access": r.get::<_, String>(3)?, "created": r.get::<_, i64>(4)?, "person": { "id": r.get::<_, String>(5)?, "name": r.get::<_, String>(6)? } })))?
+            .collect::<Result<_, _>>()?;
+        let mut stmt = db.prepare("SELECT s.id, s.kind, s.thing, s.access, s.created, p.name FROM shares s JOIN people p ON p.id = s.by_person WHERE s.person = ?1 ORDER BY s.thing COLLATE NOCASE, p.name COLLATE NOCASE")?;
+        let with_me: Vec<Value> =
+            stmt.query_map([&by.person], |r| Ok(json!({ "id": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "thing": r.get::<_, String>(2)?, "access": r.get::<_, String>(3)?, "created": r.get::<_, i64>(4)?, "by": r.get::<_, String>(5)? })))?.collect::<Result<_, _>>()?;
+        let mut stmt = db.prepare("SELECT id, name, share, created, expires FROM invites WHERE by_person = ?1 AND share IS NOT NULL AND expires > ?2 ORDER BY created DESC, id")?;
+        let invites: Vec<Value> = stmt
+            .query_map(params![by.person, now], |r| {
+                let share: Value = serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default();
+                Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "share": share, "created": r.get::<_, i64>(3)?, "expires": r.get::<_, i64>(4)? }))
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut stmt = db.prepare("SELECT id, name FROM people WHERE id != ?1 AND left_at IS NULL ORDER BY name COLLATE NOCASE")?;
+        let people: Vec<Value> = stmt.query_map([&by.person], |r| Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)? })))?.collect::<Result<_, _>>()?;
+        Ok(json!({ "mine": mine, "with_me": with_me, "invites": invites, "people": people, "can_share": by.instance.is_some() && by.scope == Scope::Full }))
+    }
+
+    /// Shares a thing with someone already on the server, or changes what they may do with it
+    /// if it's shared with them already.
+    pub fn share(&mut self, by: &Session, share: &Value, person: &str, now: i64) -> Result<Value, Error> {
+        if by.scope != Scope::Full {
+            return Err(Error::Forbidden("Share things from a computer.".into()));
+        }
+        let (instance, kind, thing, access) = self.shareable(&by.person, share)?;
+        if person == by.person {
+            return Err(Error::BadRequest("Choose someone else to share it with.".into()));
+        }
+        let name: Option<String> = self.db().query_row("SELECT name FROM people WHERE id = ?1 AND left_at IS NULL", [person], |r| r.get(0)).optional()?;
+        let name = name.ok_or(Error::NotFound)?;
+        let id = self.id();
+        self.db().execute(
+            "INSERT INTO shares (id, by_person, instance, kind, thing, person, access, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (instance, kind, thing, person) DO UPDATE SET access = excluded.access",
+            params![id, by.person, instance, kind, thing, person, access, now],
+        )?;
+        let id: String = self.db().query_row("SELECT id FROM shares WHERE instance = ?1 AND kind = ?2 AND thing = ?3 AND person = ?4", params![instance, kind, thing, person], |r| r.get(0))?;
+        self.audit(now, Some(&by.person), Some(&by.device), &format!("shared a {kind} to {access}"), person);
+        Ok(json!({ "id": id, "kind": kind, "thing": thing, "access": access, "person": { "id": person, "name": name } }))
+    }
+
+    /// An invite to a share, for someone not on the server yet. Joining with it makes them a
+    /// guest with this share.
+    pub fn invite_to_share(&mut self, by: &Session, share: &Value, name: &str, hours: i64, now: i64) -> Result<(Value, String, String), Error> {
+        if by.scope != Scope::Full {
+            return Err(Error::Forbidden("Share things from a computer.".into()));
+        }
+        let (_, kind, thing, access) = self.shareable(&by.person, share)?;
+        let share = json!({ "kind": kind, "thing": thing, "access": access });
+        let (mut made, code, secret) = self.make_invite(by, name, hours, "{}", Some(&share.to_string()), now)?;
+        made["share"] = share;
+        Ok((made, code, secret))
+    }
+
+    /// Changes what someone may do with a thing this person shared with them.
+    pub fn change_share(&mut self, by: &Session, id: &str, access: &str, now: i64) -> Result<(), Error> {
+        access_ok(access)?;
+        let person: Option<String> = self.db().query_row("SELECT person FROM shares WHERE id = ?1 AND by_person = ?2", params![id, by.person], |r| r.get(0)).optional()?;
+        let person = person.ok_or(Error::NotFound)?;
+        self.db().execute("UPDATE shares SET access = ?1 WHERE id = ?2", params![access, id])?;
+        self.audit(now, Some(&by.person), Some(&by.device), &format!("changed a share to {access}"), &person);
+        Ok(())
+    }
+
+    /// Ends a share: the person who shared it stops sharing, or the person it was shared with
+    /// leaves it. Either way the access ends with the row.
+    pub fn end_share(&mut self, by: &Session, id: &str, now: i64) -> Result<(), Error> {
+        let row: Option<(String, String)> = self.db().query_row("SELECT by_person, person FROM shares WHERE id = ?1 AND (by_person = ?2 OR person = ?2)", params![id, by.person], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let (sharer, person) = row.ok_or(Error::NotFound)?;
+        self.db().execute("DELETE FROM shares WHERE id = ?1", [id])?;
+        if sharer == by.person {
+            self.audit(now, Some(&by.person), Some(&by.device), "stopped sharing", &person);
+        } else {
+            self.audit(now, Some(&by.person), Some(&by.device), "left a share", &sharer);
+        }
+        Ok(())
+    }
+}
+
+pub fn routes() -> Router<crate::http::App> {
+    Router::new().route("/api/v1/shares", get(list).post(make)).route("/api/v1/shares/{id}", delete(end).patch(change))
+}
+
+async fn list(State(cloud): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    let by = session(&cloud, &headers)?;
+    Ok(Json(lock_cloud(&cloud).shares(&by, now())?))
+}
+
+/// Shares a thing ("kind", "thing", "access") with someone on the server ("person"), or makes
+/// an invite to it ("name", "hours"), whose code and link are in this reply only.
+async fn make(State(cloud): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
+    let by = session(&cloud, &headers)?;
+    let mut cloud = lock_cloud(&cloud);
+    if let Some(person) = body.get("person").and_then(Value::as_str) {
+        return Ok((StatusCode::CREATED, Json(cloud.share(&by, &body, person, now())?)).into_response());
+    }
+    let name = body.get("name").and_then(Value::as_str).unwrap_or_default();
+    let (mut made, code, secret) = cloud.invite_to_share(&by, &body, name, body["hours"].as_i64().unwrap_or(0), now())?;
+    made["code"] = Value::String(code);
+    made["path"] = Value::String(format!("/join#{secret}"));
+    Ok((StatusCode::CREATED, [(header::CACHE_CONTROL, "no-store")], Json(made)).into_response())
+}
+
+async fn change(State(cloud): State<Shared>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let by = session(&cloud, &headers)?;
+    lock_cloud(&cloud).change_share(&by, &id, body.get("access").and_then(Value::as_str).unwrap_or_default(), now())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn end(State(cloud): State<Shared>, headers: HeaderMap, Path(id): Path<String>) -> Result<StatusCode, Error> {
+    let by = session(&cloud, &headers)?;
+    lock_cloud(&cloud).end_share(&by, &id, now())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::http::tests::{bearer, call, start_in};
+    use crate::notes::tests::raw;
+    use serde_json::{Value, json};
+
+    fn owner(addr: &str, code: &str) -> String {
+        let (_, _, owner) = call(addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Latitude" })));
+        bearer(&owner["token"])
+    }
+
+    /// Makes an invite to a share of the vault and joins with it as a guest.
+    fn guest(addr: &str, by: &str, vault: &str, access: &str, name: &str) -> (String, Value) {
+        let (s, _, inv) = call(addr, "POST", "/api/v1/shares", &[("Authorization", by)], Some(json!({ "kind": "vault", "thing": vault, "access": access, "name": name })));
+        assert_eq!(s, 201, "{inv}");
+        let (_, _, look) = call(addr, "POST", "/api/v1/join/look", &[], Some(json!({ "code": inv["code"] })));
+        assert_eq!(look["role"], "guest");
+        assert_eq!(look["share"], json!({ "kind": "vault", "thing": vault, "access": access }));
+        let (s, _, joined) = call(addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": name, "device": "Phone" })));
+        assert_eq!(s, 201, "{joined}");
+        let auth = bearer(&joined["token"]);
+        let (_, _, shares) = call(addr, "GET", "/api/v1/shares", &[("Authorization", &auth)], None);
+        (auth, shares["with_me"][0].clone())
+    }
+
+    #[test]
+    fn a_guest_reaches_only_the_vault_shared_with_them_and_only_as_allowed() {
+        let (addr, code, data) = start_in("shares-guest");
+        let aaron = owner(&addr, &code);
+        for v in ["Recipes", "Diary"] {
+            call(&addr, "POST", "/api/v1/notes", &[("Authorization", &aaron)], Some(json!({ "name": v })));
+            assert_eq!(raw(&addr, "PUT", &format!("/api/v1/notes/{v}/file?path=a.md&base=0"), &aaron, b"# A\n").0, 200);
+        }
+        let (sam, share) = guest(&addr, &aaron, "Recipes", "read", "Sam");
+        assert_eq!((share["thing"].as_str(), share["by"].as_str(), share["access"].as_str()), (Some("Recipes"), Some("Aaron"), Some("read")));
+        let id = share["id"].as_str().unwrap().to_string();
+        let file = |base: i64| format!("/api/v1/shared-notes/{id}/file?path=a.md&base={base}");
+
+        // Sam is a guest with no instance of their own: the vault is listed as shared with them.
+        let (_, _, me) = call(&addr, "GET", "/api/v1/me", &[("Authorization", &sam)], None);
+        assert_eq!(me["person"]["role"], "guest");
+        let (_, _, vaults) = call(&addr, "GET", "/api/v1/notes", &[("Authorization", &sam)], None);
+        assert_eq!(vaults["vaults"], json!([]));
+        assert_eq!((vaults["shared"][0]["name"].as_str(), vaults["shared"][0]["notes"].as_i64(), vaults["shared"][0]["by"].as_str()), (Some("Recipes"), Some(1), Some("Aaron")));
+
+        // Read: the files and changes, not a change.
+        assert_eq!(raw(&addr, "GET", &file(0), &sam, b"").2, b"# A\n");
+        let (_, _, ch) = call(&addr, "GET", &format!("/api/v1/shared-notes/{id}/changes?since=0"), &[("Authorization", &sam)], None);
+        assert_eq!(ch["files"][0]["path"], "a.md");
+        let (s, _, b) = raw(&addr, "PUT", &file(1), &sam, b"# Mine\n");
+        assert_eq!(s, 403);
+        assert!(String::from_utf8_lossy(&b).contains("Aaron shared this vault with you to read"));
+        assert_eq!(raw(&addr, "DELETE", &file(1), &sam, b"").0, 403);
+
+        // Nothing else of Aaron's: not by name, not his Rivets, not another vault, not sharing.
+        assert_eq!(raw(&addr, "GET", "/api/v1/notes/Diary/file?path=a.md", &sam, b"").0, 404);
+        assert_eq!(raw(&addr, "GET", "/api/v1/notes/Recipes/file?path=a.md", &sam, b"").0, 404);
+        assert_eq!(raw(&addr, "GET", "/api/v1/shared-notes/nope/file?path=a.md", &sam, b"").0, 404);
+        assert!(matches!(call(&addr, "GET", "/api/v1/riveting", &[("Authorization", &sam)], None).0, 403 | 404));
+        assert!(matches!(call(&addr, "GET", "/api/v1/bookmarks", &[("Authorization", &sam)], None).0, 404));
+        let (s, _, _) = call(&addr, "POST", "/api/v1/shares", &[("Authorization", &sam)], Some(json!({ "kind": "vault", "thing": "Recipes", "access": "read", "name": "Lee" })));
+        assert_eq!(s, 403);
+        assert_eq!(call(&addr, "POST", "/api/v1/invites", &[("Authorization", &sam)], Some(json!({ "name": "Lee" }))).0, 403);
+
+        // Another guest can't use Sam's share.
+        let (lee, _) = guest(&addr, &aaron, "Diary", "edit", "Lee");
+        assert_eq!(raw(&addr, "GET", &file(0), &lee, b"").0, 404);
+
+        // Aaron lets Sam change it: the change lands in Aaron's vault.
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/shares/{id}"), &[("Authorization", &aaron)], Some(json!({ "access": "edit" }))).0, 204);
+        assert_eq!(raw(&addr, "PUT", &file(1), &sam, b"# Sam's\n").0, 200);
+        assert_eq!(raw(&addr, "GET", "/api/v1/notes/Recipes/file?path=a.md", &aaron, b"").2, b"# Sam's\n");
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/shares/{id}"), &[("Authorization", &sam)], Some(json!({ "access": "read" }))).0, 404, "only the sharer changes access");
+
+        // Sam leaves it, and it's gone at once.
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/shares/{id}"), &[("Authorization", &sam)], None).0, 204);
+        assert_eq!(raw(&addr, "GET", &file(0), &sam, b"").0, 404);
+
+        // Now Sam is on the server, Aaron shares with them directly, then stops.
+        let (_, _, list) = call(&addr, "GET", "/api/v1/shares", &[("Authorization", &aaron)], None);
+        let sam_id = list["people"].as_array().unwrap().iter().find(|p| p["name"] == "Sam").unwrap()["id"].as_str().unwrap().to_string();
+        let (s, _, made) = call(&addr, "POST", "/api/v1/shares", &[("Authorization", &aaron)], Some(json!({ "kind": "vault", "thing": "Recipes", "access": "read", "person": sam_id })));
+        assert_eq!(s, 201, "{made}");
+        let again = made["id"].as_str().unwrap();
+        assert_eq!(raw(&addr, "GET", &format!("/api/v1/shared-notes/{again}/file?path=a.md"), &sam, b"").0, 200);
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/shares/{again}"), &[("Authorization", &aaron)], None).0, 204);
+        assert_eq!(raw(&addr, "GET", &format!("/api/v1/shared-notes/{again}/file?path=a.md"), &sam, b"").0, 404);
+        let (_, _, vaults) = call(&addr, "GET", "/api/v1/notes", &[("Authorization", &sam)], None);
+        assert_eq!(vaults["shared"], json!([]));
+
+        // The log says who shared with whom, never what.
+        let (_, _, audit) = call(&addr, "GET", "/api/v1/audit", &[("Authorization", &aaron)], None);
+        let lines: Vec<String> = audit["audit"].as_array().unwrap().iter().map(|a| format!("{} {}: {}", a["person"].as_str().unwrap_or("?"), a["action"].as_str().unwrap(), a["detail"].as_str().unwrap())).collect();
+        assert!(lines.contains(&"Aaron stopped sharing: Sam".to_string()), "{lines:?}");
+        assert!(lines.contains(&"Sam left a share: Aaron".to_string()), "{lines:?}");
+        assert!(lines.contains(&"Sam joined as a guest: invited by Aaron".to_string()), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("Recipes") || l.contains("Diary")), "{lines:?}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn only_your_own_vaults_can_be_shared_and_removing_someone_ends_their_shares() {
+        let (addr, code, data) = start_in("shares-rules");
+        let aaron = owner(&addr, &code);
+        call(&addr, "POST", "/api/v1/notes", &[("Authorization", &aaron)], Some(json!({ "name": "Recipes" })));
+        let share = |by: &str, body: Value| call(&addr, "POST", "/api/v1/shares", &[("Authorization", by)], Some(body)).0;
+        assert_eq!(share(&aaron, json!({ "kind": "vault", "thing": "Nope", "access": "read", "name": "x" })), 404);
+        assert_eq!(share(&aaron, json!({ "kind": "room", "thing": "Recipes", "access": "read", "name": "x" })), 400);
+        assert_eq!(share(&aaron, json!({ "kind": "vault", "thing": "Recipes", "access": "own", "name": "x" })), 400);
+
+        // A teammate can share their own vault, and only theirs.
+        let (_, _, inv) = call(&addr, "POST", "/api/v1/invites", &[("Authorization", &aaron)], Some(json!({ "name": "Kim", "limits": {} })));
+        let (_, _, kim) = call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": "Kim", "device": "Desk" })));
+        let kim = bearer(&kim["token"]);
+        assert_eq!(share(&kim, json!({ "kind": "vault", "thing": "Recipes", "access": "read", "name": "x" })), 404);
+        call(&addr, "POST", "/api/v1/notes", &[("Authorization", &kim)], Some(json!({ "name": "Garden" })));
+        let (sam, got) = guest(&addr, &kim, "Garden", "edit", "Sam");
+        assert_eq!(got["by"], "Kim");
+        let id = got["id"].as_str().unwrap().to_string();
+        assert_eq!(raw(&addr, "PUT", &format!("/api/v1/shared-notes/{id}/file?path=b.md&base=0"), &sam, b"seeds").0, 200);
+        assert_eq!(raw(&addr, "GET", &format!("/api/v1/shared-notes/{id}/file?path=b.md"), &aaron, b"").0, 404, "the owner can't reach a teammate's vault");
+
+        // An invite to a share is cancelled by the one who made it.
+        let (_, _, inv) = call(&addr, "POST", "/api/v1/shares", &[("Authorization", &kim)], Some(json!({ "kind": "vault", "thing": "Garden", "access": "read", "name": "Lee" })));
+        let (_, _, list) = call(&addr, "GET", "/api/v1/shares", &[("Authorization", &kim)], None);
+        assert_eq!(list["invites"][0]["share"]["thing"], "Garden");
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/invites/{}", inv["id"].as_str().unwrap()), &[("Authorization", &sam)], None).0, 404);
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/invites/{}", inv["id"].as_str().unwrap()), &[("Authorization", &kim)], None).0, 204);
+
+        // Removing Kim ends what Kim shared.
+        let (_, _, people) = call(&addr, "GET", "/api/v1/people", &[("Authorization", &aaron)], None);
+        let kim_id = people["people"].as_array().unwrap().iter().find(|p| p["name"] == "Kim").unwrap()["id"].as_str().unwrap().to_string();
+        assert!(people["people"].as_array().unwrap().iter().any(|p| p["name"] == "Sam" && p["role"] == "guest"));
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/people/{kim_id}"), &[("Authorization", &aaron)], None).0, 204);
+        assert_eq!(raw(&addr, "GET", &format!("/api/v1/shared-notes/{id}/file?path=b.md"), &sam, b"").0, 404);
+
+        // A guest has no role or limits to change, and removing one leaves nothing to keep.
+        let sam_id = people["people"].as_array().unwrap().iter().find(|p| p["name"] == "Sam").unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/people/{sam_id}"), &[("Authorization", &aaron)], Some(json!({ "role": "admin" }))).0, 403);
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/people/{sam_id}"), &[("Authorization", &aaron)], None).0, 204);
+        let (_, _, people) = call(&addr, "GET", "/api/v1/people", &[("Authorization", &aaron)], None);
+        assert!(!people["people"].as_array().unwrap().iter().any(|p| p["name"] == "Sam"));
+        assert_eq!(call(&addr, "GET", "/api/v1/me", &[("Authorization", &sam)], None).0, 401);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+}

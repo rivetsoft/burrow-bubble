@@ -50,6 +50,7 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .merge(crate::app::routes())
         .merge(crate::push::routes())
         .merge(crate::people::routes())
+        .merge(crate::shares::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
         // Calendar and contacts items are larger than the API's bodies, so /dav has its own limit.
         .merge(crate::dav::routes())

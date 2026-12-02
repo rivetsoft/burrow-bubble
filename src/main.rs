@@ -19,6 +19,7 @@ mod people;
 mod push;
 mod riveting;
 mod settings;
+mod shares;
 mod store;
 
 use std::io::{Read, Write};
