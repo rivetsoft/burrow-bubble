@@ -1,52 +1,215 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-look="modern">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <title>Rivet Cloud</title>
+<script>
+  // The look is picked before the page draws, so it never flashes the other one.
+  try { const l = new URLSearchParams(location.search).get("look") || localStorage.getItem("rivet-cloud-look"); if (l === "retro" || l === "modern") document.documentElement.dataset.look = l; } catch (e) {}
+</script>
 <style>
-  :root { --ink: #24121b; --paper: #e9dee5; --white: #f7f2f4; --mauve: #b09aa2; --pink: #d53f8c; color-scheme: light dark; }
-  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: var(--paper); color: var(--ink); }
-  main { max-width: 30rem; margin: 3rem auto; padding: 0 1rem; }
-  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
-  .card { background: var(--white); border: 3px solid var(--ink); border-radius: 10px; box-shadow: 5px 5px 0 var(--ink); padding: 1.25rem; margin: 1.25rem 0; }
-  label { display: block; font-weight: 600; margin-top: .75rem; }
-  input { box-sizing: border-box; width: 100%; font: inherit; padding: .5rem; border: 2px solid var(--ink); border-radius: 6px; background: var(--white); color: var(--ink); }
-  button { font: inherit; font-weight: 600; margin-top: 1rem; margin-right: .5rem; padding: .5rem 1rem; border: 2px solid var(--ink); border-radius: 6px; background: var(--pink); color: var(--white); cursor: pointer; }
-  button.quiet { background: transparent; color: var(--ink); }
-  .note { color: #5c4651; margin: .25rem 0 0; }
-  .error { color: #b3261e; font-weight: 600; }
-  .code { font: 700 2.25rem/1.2 ui-monospace, monospace; letter-spacing: .15em; margin: .5rem 0; }
-  .link { word-break: break-all; font-family: ui-monospace, monospace; font-size: .85rem; }
-  ul { list-style: none; padding: 0; margin: 0; }
-  li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .5rem 0; border-top: 1px solid var(--mauve); }
-  li:first-child { border-top: 0; }
-  li button { margin: 0; }
-  [hidden] { display: none !important; }
-  @media (prefers-color-scheme: dark) {
-    :root { --ink: #e9dee5; --paper: #1a0d14; --white: #24121b; }
-    .card { box-shadow: 5px 5px 0 #000; }
-    .note { color: var(--mauve); }
-    .error { color: #ff8a80; }
+  /* Two looks, as in the apps: Modern (rivet-look's own surfaces) and Retro (the website's stickers: ink outlines, hard shadows). Each follows the system's light or dark. */
+  :root {
+    --font: "Inter", "Cantarell", "Noto Sans", system-ui, sans-serif;
+    --mono: "Space Mono", "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+    --ink: #24121b; --pink: #d53f8c; --blue: #0084b8; --yellow: #fff270; --green: #3ecf9a;
+    --accent: #d53f8c; --on-accent: #fff; --link: #b8306f; --danger: #c01c28; --bad: #c01c28;
+    --r-xs: 4px; --r-sm: 6px; --r-md: 10px; --line-w: 1px; --lift: 0px; --lift-sm: 0px;
   }
+  html[data-look="modern"] {
+    --view: #ffffff; --chrome: #eaeaec; --card: #ffffff; --field: #f2f2f4;
+    --fg: #2a2a2a; --strong: #111; --weak: #727272; --line: #dcdce0; --btn: #e2e2e5; --btn-h: #d6d6db;
+    --tint: rgba(213, 63, 140, .10); --outline: #dcdce0; --hard: transparent; --qr-edge: #dcdce0;
+    color-scheme: light;
+  }
+  html[data-look="retro"] {
+    --font: "Space Grotesk", "Inter", "Cantarell", system-ui, sans-serif;
+    --r-sm: 4px; --r-md: 4px; --line-w: 1.5px; --lift: 6px; --lift-sm: 3px;
+    --view: #f7f2f4; --chrome: #e9dee5; --card: #fff; --field: #fff;
+    --fg: #24121b; --strong: #24121b; --weak: #656264; --line: #cdbcc5; --btn: #fff; --btn-h: #f0bcd6;
+    --tint: rgba(213, 63, 140, .14); --outline: #24121b; --hard: #24121b; --qr-edge: #24121b;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --link: #f08fbd; --bad: #f0626a; --danger: #e01b24; }
+    html[data-look="modern"] {
+      --view: #242424; --chrome: #303030; --card: #303030; --field: #2d2d2d;
+      --fg: #d6d6d6; --strong: #f2f2f2; --weak: #8e8e8e; --line: #3d3d3d; --btn: #3e3e3e; --btn-h: #4a4a4a;
+      --tint: rgba(213, 63, 140, .16); --outline: #3d3d3d; --qr-edge: #3d3d3d;
+      color-scheme: dark;
+    }
+    html[data-look="retro"] {
+      --view: #24121b; --chrome: #2c1822; --card: #2c1822; --field: #301c26;
+      --fg: #e9dee5; --strong: #fff; --weak: #b09aa2; --line: #4a3540; --btn: #3a2530; --btn-h: #5e2c46;
+      --tint: rgba(213, 63, 140, .2); --outline: #8a7c83; --hard: #000; --qr-edge: #8a7c83;
+      color-scheme: dark;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; min-height: 100vh; font: 15px/1.45 var(--font); background: var(--view); color: var(--fg); -webkit-font-smoothing: antialiased; }
+  button, input { font: inherit; color: inherit; }
+  a { color: var(--link); }
+  .i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+  .top { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 16px; background: var(--chrome); border-bottom: var(--line-w) solid var(--line); }
+  html[data-look="retro"] .top { border-bottom: 2px solid var(--outline); }
+  .top .logo { width: 32px; height: 32px; flex: none; }
+  .top .name { flex: 1; font-weight: 650; font-size: 17px; color: var(--strong); }
+  html[data-look="retro"] .top .name { font-family: var(--mono); font-size: 16px; letter-spacing: -.02em; }
+  .looks { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-sm); background: var(--btn); }
+  .looks button { border: 0; background: none; padding: 4px 10px; border-radius: calc(var(--r-sm) - 2px); font-size: 13px; color: var(--weak); cursor: pointer; }
+  .looks button[aria-pressed="true"] { background: var(--card); color: var(--strong); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+  html[data-look="retro"] .looks { border: 1.5px solid var(--outline); background: var(--card); }
+  html[data-look="retro"] .looks button { font-family: var(--mono); font-size: 12px; }
+  html[data-look="retro"] .looks button[aria-pressed="true"] { background: var(--pink); color: #fff; box-shadow: none; }
+
+  main { max-width: 440px; margin: 0 auto; padding: 28px 16px 48px; }
+  main.wide { max-width: 680px; }
+  #who { margin: 0 0 16px; color: var(--weak); }
+  #who:empty { display: none; }
+
+  .card { background: var(--card); border: var(--line-w) solid var(--line); border-radius: var(--r-md); padding: 20px; margin: 0 0 20px; }
+  html[data-look="retro"] .card { border: 2px solid var(--outline); box-shadow: var(--lift) var(--lift) 0 var(--hard); }
+  h2 { font-size: 22px; line-height: 1.2; margin: 0 0 6px; color: var(--strong); font-weight: 650; }
+  h3 { font-size: 17px; margin: 0 0 6px; color: var(--strong); font-weight: 650; }
+  html[data-look="retro"] h2 { font-family: var(--mono); font-size: 20px; letter-spacing: -.02em; }
+  html[data-look="retro"] h3 { font-family: var(--mono); font-size: 16px; }
+  .note { color: var(--weak); margin: 0 0 16px; }
+  .hint { font-size: 13px; color: var(--weak); margin: 6px 0 0; }
+
+  /* A small label over a step: quiet in Modern, a crooked mono sticker in Retro. */
+  .tag { display: inline-block; font-size: 13px; font-weight: 600; color: var(--weak); margin: 0 0 10px; }
+  html[data-look="retro"] .tag { font: 700 12px/1 var(--mono); text-transform: lowercase; color: #fff; background: var(--pink); border: 1.5px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); padding: 5px 9px; border-radius: var(--r-xs); transform: rotate(-1.5deg); margin-bottom: 14px; }
+  html[data-look="retro"] .tag.blue { background: var(--blue); transform: rotate(1deg); }
+  html[data-look="retro"] .tag.yellow { background: var(--yellow); color: var(--ink); transform: rotate(-1deg); }
+  @media (prefers-color-scheme: dark) { html[data-look="retro"] .tag { box-shadow: 3px 3px 0 #000; } }
+
+  .steps { display: flex; gap: 6px; margin: 0 0 18px; }
+  .steps i { height: 4px; flex: 1; border-radius: 2px; background: var(--btn); }
+  .steps i.on { background: var(--accent); }
+  html[data-look="retro"] .steps i { height: 8px; border: 1.5px solid var(--outline); }
+
+  label { display: block; font-size: 13px; color: var(--weak); margin: 14px 0 6px; }
+  input { width: 100%; min-height: 44px; padding: 10px 12px; border-radius: var(--r-sm); border: var(--line-w) solid var(--line); background: var(--field); color: var(--fg); outline: none; }
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  html[data-look="retro"] input { border-color: var(--outline); }
+  input.code { font: 600 28px/1 var(--mono); letter-spacing: .18em; text-align: center; }
+
+  button { cursor: pointer; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 14px; border-radius: var(--r-sm); border: var(--line-w) solid transparent; background: var(--btn); color: var(--fg); font-weight: 500; white-space: nowrap; }
+  .btn:hover { background: var(--btn-h); }
+  .btn.accent { background: var(--accent); color: var(--on-accent); }
+  .btn.accent:hover { filter: brightness(1.08); }
+  .btn.ghost { background: none; }
+  .btn.ghost:hover { background: var(--btn); }
+  .btn.danger { background: var(--danger); color: #fff; }
+  .btn.big { min-height: 46px; font-size: 16px; padding: 0 20px; }
+  .btn.wide { width: 100%; }
+  .btn.wide + .btn.wide { margin-top: 8px; }
+  form .btn.big { margin-top: 20px; }
+  .btn[aria-busy="true"] { opacity: .8; cursor: progress; }
+  html[data-look="retro"] .btn:not(.ghost) { border-color: var(--outline); box-shadow: var(--lift-sm) var(--lift-sm) 0 var(--hard); }
+  html[data-look="retro"] .btn:not(.ghost):active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--hard); }
+
+  .error { color: var(--bad); font-weight: 600; font-size: 14px; margin: 12px 0 0; }
+  .error:empty { display: none; }
+
+  .head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin: 0 0 16px; }
+  .head > div { flex: 1; min-width: 220px; }
+  .head .note { margin: 0; }
+  .welcome { padding: 12px 14px; border-radius: var(--r-sm); background: var(--tint); margin: 0 0 16px; }
+  html[data-look="retro"] .welcome { background: var(--yellow); color: var(--ink); border: 1.5px solid var(--outline); box-shadow: 3px 3px 0 var(--hard); }
+
+  ul { list-style: none; padding: 0; margin: 0 0 20px; background: var(--card); border: var(--line-w) solid var(--line); border-radius: var(--r-md); overflow: hidden; }
+  html[data-look="retro"] ul { border: 2px solid var(--outline); box-shadow: var(--lift-sm) var(--lift-sm) 0 var(--hard); }
+  li { display: flex; align-items: center; gap: 14px; padding: 12px 14px 12px 16px; }
+  li + li { border-top: var(--line-w) solid var(--line); }
+  li > .i { color: var(--weak); }
+  li .text { flex: 1; min-width: 0; }
+  li .ttl { display: block; font-weight: 500; color: var(--strong); overflow-wrap: anywhere; }
+  li .sub { display: block; font-size: 13px; color: var(--weak); }
+  li .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  li.sure { background: var(--tint); }
+  li.sure .ttl { font-weight: 600; }
+  .chip { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; margin-left: 6px; border-radius: 10px; font-size: 12px; font-weight: 500; background: var(--tint); color: var(--link); vertical-align: 1px; }
+  .chip.ok { background: rgba(38, 162, 105, .18); color: #1c7d50; }
+  html[data-look="retro"] .chip { border-radius: var(--r-xs); border: 1.5px solid var(--outline); font-family: var(--mono); font-size: 11px; background: var(--pink); color: #fff; }
+  html[data-look="retro"] .chip.ok { background: var(--green); color: var(--ink); }
+  @media (prefers-color-scheme: dark) { .chip.ok { color: #3fbf83; } }
+
+  .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 16px 0 0; }
+  .kind { border: var(--line-w) solid var(--line); border-radius: var(--r-md); background: var(--field); padding: 16px 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; text-align: left; color: var(--fg); }
+  .kind:hover { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--tint); }
+  .kind .i { width: 26px; height: 26px; color: var(--accent); }
+  .kind b { color: var(--strong); }
+  .kind span { font-size: 13px; color: var(--weak); }
+  html[data-look="retro"] .kind { border: 2px solid var(--outline); }
+  html[data-look="retro"] .kind:hover { box-shadow: 3px 3px 0 var(--hard); background: var(--yellow); color: var(--ink); }
+  html[data-look="retro"] .kind:hover .i, html[data-look="retro"] .kind:hover span, html[data-look="retro"] .kind:hover b { color: var(--ink); }
+  .acts-end { display: flex; justify-content: flex-end; gap: 8px; margin: 18px 0 0; }
+
+  .qr { display: block; width: 216px; height: 216px; margin: 18px auto 0; background: #fff; border-radius: var(--r-md); border: var(--line-w) solid var(--qr-edge); }
+  html[data-look="retro"] .qr { border: 2px solid var(--outline); box-shadow: 4px 4px 0 var(--hard); }
+  .code { font: 700 34px/1 var(--mono); letter-spacing: .12em; text-align: center; color: var(--strong); margin: 18px 0 6px; }
+  .timer { text-align: center; font-size: 14px; color: var(--weak); margin: 0; font-variant-numeric: tabular-nums; }
+  .link { font: 12.5px/1.5 var(--mono); background: var(--view); border: var(--line-w) solid var(--line); border-radius: var(--r-sm); padding: 10px 12px; margin: 16px 0 0; overflow-wrap: anywhere; user-select: all; }
+  #pairing.expired .code { opacity: .4; text-decoration: line-through; }
+  #pairing.expired .qr, #pairing.expired .link { display: none; }
+  #pairing.expired .timer { color: var(--bad); font-weight: 600; }
+
+  @media (max-width: 420px) {
+    .top .name { font-size: 16px; }
+    .kinds { grid-template-columns: 1fr; }
+    li.sure { flex-wrap: wrap; }
+    li.sure .acts { width: 100%; padding-left: 34px; justify-content: flex-start; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
-<main>
-  <h1>Rivet Cloud</h1>
-  <p class="note" id="who"></p>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 128 128"><defs><pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><circle cx="3" cy="3" r="1.3" fill="#24121b" fill-opacity="0.35"/></pattern><g id="front"><path d="M30 100h72a20 20 0 0 0 0-40H30a20 20 0 0 0 0 40z"/><circle cx="50" cy="62" r="22"/></g></defs><g transform="translate(5 5)" fill="#24121b" stroke="#24121b" stroke-width="4" stroke-linejoin="round"><circle cx="80" cy="52" r="26"/><use href="#front"/></g><g stroke="#24121b" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"><circle cx="80" cy="52" r="26" fill="#992f64"/><circle cx="80" cy="52" r="26" fill="url(#dots)" stroke="none"/><use href="#front" fill="#d53f8c" stroke-width="8"/><use href="#front" fill="#d53f8c" stroke="none"/><path d="M36 66a16 16 0 0 1 14-14" fill="none" stroke="#e07aab" stroke-width="4"/><circle cx="40" cy="84" r="6" fill="#fff270"/><circle cx="64" cy="84" r="6" fill="#fff270"/><circle cx="88" cy="84" r="6" fill="#fff270"/></g></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></symbol>
+  <symbol id="i-computer" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+</svg>
+<header class="top">
+  <svg class="logo" aria-hidden="true"><use href="#logo"/></svg>
+  <span class="name">Rivet Cloud</span>
+  <span class="looks" role="group" aria-label="Look">
+    <button type="button" data-look="modern">Modern</button>
+    <button type="button" data-look="retro">Retro</button>
+  </span>
+</header>
+<main id="main">
+  <p id="who"></p>
 
-  <form class="card" id="setup" hidden>
-    <h2>Set up this server</h2>
-    <p class="note">Enter the setup code from this server's log. You become its owner, and this browser becomes your first device.</p>
-    <label for="setup-code">Setup code</label>
-    <input id="setup-code" autocomplete="one-time-code" inputmode="numeric" required>
-    <label for="setup-name">Your name</label>
-    <input id="setup-name" autocomplete="name" required>
-    <label for="setup-device">This device's name</label>
-    <input id="setup-device" required>
-    <button>Set Up</button>
+  <form class="card" id="setup" novalidate hidden>
+    <div class="steps"><i class="on"></i><i id="setup-step-2"></i></div>
+    <div id="setup-1">
+      <span class="tag">Step 1 of 2</span>
+      <h2>Set up Rivet Cloud</h2>
+      <p class="note">Enter the setup code from this server's log. It works for 30 minutes.</p>
+      <label for="setup-code">Setup code</label>
+      <input id="setup-code" class="code" autocomplete="one-time-code" inputmode="numeric" placeholder="000-000" maxlength="9" required>
+      <button class="btn accent big wide" id="setup-next">Continue</button>
+    </div>
+    <div id="setup-2" hidden>
+      <span class="tag blue">Step 2 of 2</span>
+      <h2>Make yourself the owner</h2>
+      <p class="note">You become this server's owner, and this browser becomes your first device.</p>
+      <label for="setup-name">Your name</label>
+      <input id="setup-name" autocomplete="name" required>
+      <label for="setup-device">This device's name</label>
+      <input id="setup-device" required>
+      <p class="hint">It shows in your device list, so you can tell your devices apart.</p>
+      <button class="btn accent big wide" id="setup-go">Set Up</button>
+      <button type="button" class="btn ghost big wide" id="setup-back">Back</button>
+    </div>
     <p class="error" role="alert"></p>
   </form>
 
@@ -54,24 +217,38 @@
     <h2>Pair this device</h2>
     <p class="note" id="pair-hint">Enter the code shown on a device that's already paired.</p>
     <label for="pair-code" id="pair-code-label">Pairing code</label>
-    <input id="pair-code" autocomplete="one-time-code" inputmode="numeric">
+    <input id="pair-code" class="code" autocomplete="one-time-code" inputmode="numeric" placeholder="000 000" maxlength="9">
     <label for="pair-device">This device's name</label>
     <input id="pair-device" required>
-    <button>Pair</button>
+    <button class="btn accent big wide">Pair</button>
     <p class="error" role="alert"></p>
   </form>
 
-  <section class="card" id="paired" hidden>
-    <h2>Devices</h2>
-    <ul id="devices"></ul>
-    <div id="pairing-buttons">
-      <button class="quiet" data-kind="computer">Pair a Computer</button>
-      <button class="quiet" data-kind="phone">Pair a Phone</button>
+  <section id="paired" hidden>
+    <div class="head">
+      <div><h2>Devices</h2><p class="note">Everything paired with this server. Forget one and it's signed out at once.</p></div>
+      <button type="button" class="btn accent" id="pair-open"><svg class="i"><use href="#i-plus"/></svg>Pair a Device</button>
     </div>
-    <div id="pairing" hidden>
-      <p class="note">On the new device, open this server and enter the code, or open the link. It works once, for 2 minutes.</p>
+    <p class="welcome" id="welcome" hidden>You own this server now. Pair your phone and other computers next.</p>
+    <ul id="devices"></ul>
+    <div class="card" id="pairing-buttons" hidden>
+      <h3>Pair a device</h3>
+      <p class="note" style="margin:0">Choose what you're pairing. The code works once, for 2 minutes.</p>
+      <div class="kinds">
+        <button type="button" class="kind" data-kind="phone"><svg class="i"><use href="#i-phone"/></svg><b>Phone</b><span>Can't pair or forget other devices</span></button>
+        <button type="button" class="kind" data-kind="computer"><svg class="i"><use href="#i-computer"/></svg><b>Computer</b><span>Can pair and forget devices</span></button>
+      </div>
+      <div class="acts-end"><button type="button" class="btn ghost" id="pair-cancel">Cancel</button></div>
+    </div>
+    <div class="card" id="pairing" hidden>
+      <span class="tag yellow" id="pairing-kind"></span>
+      <h3 id="pairing-title"></h3>
+      <p class="note" id="pairing-note" style="margin:0"></p>
+      <div id="pairing-qr"></div>
       <p class="code" id="pairing-code"></p>
+      <p class="timer" id="pairing-timer" role="status"></p>
       <p class="link" id="pairing-link"></p>
+      <div class="acts-end"><button type="button" class="btn" id="pairing-done">Done</button></div>
     </div>
     <p class="error" role="alert"></p>
   </section>
@@ -80,6 +257,9 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 let secret = location.hash.length > 1 ? location.hash.slice(1) : "";
+// How far the server's clock is ahead of this one, from each answer's Date header, so a code's countdown matches the server.
+let skew = 0;
+let shown = null, fresh = "", timer = 0, watch = 0, welcome = false;
 
 async function api(method, path, body) {
   const res = await fetch(path, {
@@ -88,13 +268,18 @@ async function api(method, path, body) {
     body: body ? JSON.stringify({ ...body, browser: true }) : undefined,
     credentials: "same-origin",
   });
+  const date = Date.parse(res.headers.get("Date"));
+  if (date) skew = date / 1000 - Date.now() / 1000;
   const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || "The server didn't answer. Try again."), { status: res.status });
   return data;
 }
 
+const serverNow = () => Date.now() / 1000 + skew;
+
 function show(id) {
   for (const s of ["setup", "pair", "paired"]) $(s).hidden = s !== id;
+  $("main").classList.toggle("wide", id === "paired");
 }
 
 function fail(form, e) {
@@ -102,11 +287,36 @@ function fail(form, e) {
 }
 
 function ago(seconds) {
-  const s = Math.max(0, Date.now() / 1000 - seconds);
+  const s = Math.max(0, serverNow() - seconds);
   if (s < 90) return "now";
   if (s < 5400) return Math.round(s / 60) + " minutes ago";
   if (s < 129600) return Math.round(s / 3600) + " hours ago";
   return Math.round(s / 86400) + " days ago";
+}
+
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "i");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", "#i-" + name);
+  svg.append(use);
+  return svg;
+}
+
+function setLook(look) {
+  document.documentElement.dataset.look = look;
+  for (const b of document.querySelectorAll(".looks button")) b.setAttribute("aria-pressed", String(b.dataset.look === look));
+  try { localStorage.setItem("rivet-cloud-look", look); } catch (e) {}
+}
+for (const b of document.querySelectorAll(".looks button")) b.onclick = () => setLook(b.dataset.look);
+setLook(document.documentElement.dataset.look);
+
+function setupStep(n) {
+  $("setup-1").hidden = n !== 1;
+  $("setup-2").hidden = n !== 2;
+  $("setup-step-2").className = n === 2 ? "on" : "";
+  $(n === 1 ? "setup-code" : "setup-name").focus();
 }
 
 async function load() {
@@ -123,23 +333,49 @@ async function load() {
   }
   history.replaceState(null, "", "/");
   $("who").textContent = me.device.name + ", paired for " + me.person.name + ".";
-  $("pairing-buttons").hidden = me.device.scope !== "full";
+  $("pair-open").hidden = me.device.scope !== "full";
+  $("welcome").hidden = !welcome;
   const { devices } = await api("GET", "/api/v1/devices");
+  shown = new Set(devices.map((d) => d.id));
   const list = $("devices");
   list.replaceChildren();
   for (const d of devices) {
     const li = document.createElement("li");
     const text = document.createElement("span");
-    text.textContent = d.name + (d.this_device ? " (this device)" : "") + ", " + d.kind + ", seen " + ago(d.last_seen);
+    text.className = "text";
+    const name = document.createElement("span");
+    name.className = "ttl";
+    name.textContent = d.name;
+    if (d.this_device || d.id === fresh) {
+      const chip = document.createElement("span");
+      chip.className = d.this_device ? "chip" : "chip ok";
+      chip.textContent = d.this_device ? "This device" : "New";
+      name.append(chip);
+    }
+    const sub = document.createElement("span");
+    sub.className = "sub";
+    sub.textContent = (d.kind === "phone" ? "Phone" : "Computer") + " · seen " + ago(d.last_seen);
+    text.append(name, sub);
+    const acts = document.createElement("span");
+    acts.className = "acts";
+    const keep = document.createElement("button");
+    keep.className = "btn ghost";
+    keep.textContent = "Keep It";
+    keep.hidden = true;
     const forget = document.createElement("button");
-    forget.className = "quiet";
+    forget.className = "btn";
     forget.textContent = "Forget";
     forget.hidden = me.device.scope !== "full" && !d.this_device;
+    keep.onclick = () => load().catch((e) => fail($("paired"), e));
     forget.onclick = async () => {
       if (forget.dataset.sure !== "yes") {
         forget.dataset.sure = "yes";
         forget.textContent = "Forget Device";
-        text.textContent = d.this_device ? "This device will need a new code to connect again." : d.name + " will need a new code to connect again.";
+        forget.className = "btn danger";
+        keep.hidden = false;
+        li.classList.add("sure");
+        name.textContent = d.this_device ? "Forget this device?" : "Forget " + d.name + "?";
+        sub.textContent = d.this_device ? "This device will need a new code to connect again." : d.name + " will need a new code to connect again.";
         return;
       }
       try {
@@ -147,7 +383,8 @@ async function load() {
         load();
       } catch (e) { fail($("paired"), e); }
     };
-    li.append(text, forget);
+    acts.append(keep, forget);
+    li.append(icon(d.kind === "phone" ? "phone" : "computer"), text, acts);
     list.append(li);
   }
   show("paired");
@@ -155,11 +392,28 @@ async function load() {
 
 $("setup").onsubmit = async (ev) => {
   ev.preventDefault();
+  const form = $("setup");
+  if (!$("setup-1").hidden) {
+    // The server checks the code with the rest; this only catches a code that's too short.
+    const digits = $("setup-code").value.replace(/\D/g, "");
+    if (digits.length !== 6) return fail(form, new Error("The setup code has 6 digits. It's in the server's log."));
+    fail(form, { message: "" });
+    return setupStep(2);
+  }
+  if (!form.reportValidity()) return;
+  $("setup-go").setAttribute("aria-busy", "true");
   try {
     await api("POST", "/api/v1/setup", { code: $("setup-code").value, name: $("setup-name").value, device: $("setup-device").value });
-    load();
-  } catch (e) { fail($("setup"), e); }
+    welcome = true;
+    await load();
+  } catch (e) {
+    if (e.status === 403) setupStep(1);
+    fail(form, e);
+  } finally {
+    $("setup-go").removeAttribute("aria-busy");
+  }
 };
+$("setup-back").onclick = () => { fail($("setup"), { message: "" }); setupStep(1); };
 
 $("pair").onsubmit = async (ev) => {
   ev.preventDefault();
@@ -178,15 +432,196 @@ $("pair").onsubmit = async (ev) => {
   }
 };
 
+function stopPairing() {
+  clearInterval(timer);
+  clearInterval(watch);
+  $("pairing").hidden = true;
+}
+
+$("pair-open").onclick = () => {
+  stopPairing();
+  fail($("paired"), { message: "" });
+  $("pairing-buttons").hidden = false;
+};
+$("pair-cancel").onclick = () => { $("pairing-buttons").hidden = true; };
+$("pairing-done").onclick = stopPairing;
+
 for (const b of document.querySelectorAll("[data-kind]")) {
   b.onclick = async () => {
     try {
-      const p = await api("POST", "/api/v1/pairings", { kind: b.dataset.kind });
+      const kind = b.dataset.kind;
+      const p = await api("POST", "/api/v1/pairings", { kind });
+      const link = location.origin + p.path;
+      $("pairing-buttons").hidden = true;
+      $("pairing").classList.remove("expired");
+      $("pairing-kind").textContent = kind === "phone" ? "Phone" : "Computer";
+      $("pairing-title").textContent = "Pair a " + kind;
+      $("pairing-note").textContent = kind === "phone" ? "Scan this with the phone's camera, or open this server on the phone and enter the code." : "On the computer, open this server and enter the code, or open the link.";
       $("pairing-code").textContent = p.code.slice(0, 3) + " " + p.code.slice(3);
-      $("pairing-link").textContent = location.origin + p.path;
+      $("pairing-link").textContent = link;
+      $("pairing-qr").innerHTML = qrSvg(link);
       $("pairing").hidden = false;
+      const tick = () => {
+        const left = Math.round(p.expires - serverNow());
+        if (left > 0) {
+          $("pairing-timer").textContent = "Works once, for " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+          return;
+        }
+        clearInterval(timer);
+        clearInterval(watch);
+        $("pairing").classList.add("expired");
+        $("pairing-timer").textContent = "This code has expired. Choose Pair a Device for a new one.";
+      };
+      clearInterval(timer);
+      timer = setInterval(tick, 1000);
+      tick();
+      // While the code is up, the list is checked for the new device, so it shows as soon as it's paired.
+      clearInterval(watch);
+      watch = setInterval(async () => {
+        try {
+          const { devices } = await api("GET", "/api/v1/devices");
+          const added = devices.find((d) => shown && !shown.has(d.id));
+          if (!added) return;
+          fresh = added.id;
+          stopPairing();
+          load();
+        } catch (e) {}
+      }, 3000);
     } catch (e) { fail($("paired"), e); }
   };
+}
+
+// A QR code for the pairing link, drawn as SVG: byte mode, error correction level M, versions 1 to 10 (up to 213 bytes).
+function qrSvg(text) {
+  // Per version: error correction codewords per block, then (blocks, data codewords) for each group.
+  const BLOCKS = [null, [10, 1, 16], [16, 1, 28], [26, 1, 44], [18, 2, 32], [24, 2, 43], [16, 4, 27], [18, 4, 31], [22, 2, 38, 2, 39], [22, 3, 36, 2, 37], [26, 4, 43, 1, 44]];
+  const ALIGN = [null, [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+  const bytes = new TextEncoder().encode(text);
+  let ver = 1, spec, sizes;
+  for (; ver <= 10; ver++) {
+    spec = BLOCKS[ver];
+    sizes = [];
+    for (let g = 1; g < spec.length; g += 2) for (let k = 0; k < spec[g]; k++) sizes.push(spec[g + 1]);
+    if (4 + (ver < 10 ? 8 : 16) + 8 * bytes.length <= 8 * sizes.reduce((a, b) => a + b, 0)) break;
+  }
+  if (ver > 10) return "";
+  const capacity = sizes.reduce((a, b) => a + b, 0);
+
+  const bits = [];
+  const put = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push((v >>> i) & 1); };
+  put(4, 4);
+  put(bytes.length, ver < 10 ? 8 : 16);
+  for (const b of bytes) put(b, 8);
+  put(0, Math.min(4, capacity * 8 - bits.length));
+  while (bits.length % 8) bits.push(0);
+  const data = [];
+  for (let i = 0; i < bits.length; i += 8) data.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0));
+  for (let pad = 0xec; data.length < capacity; pad ^= 0xec ^ 0x11) data.push(pad);
+
+  // Reed-Solomon error correction over GF(256).
+  const exp = [], log = [];
+  for (let i = 0, x = 1; i < 255; i++) { exp[i] = exp[i + 255] = x; log[x] = i; x = (x << 1) ^ (x & 0x80 ? 0x11d : 0); }
+  const mul = (a, b) => (a && b ? exp[log[a] + log[b]] : 0);
+  const ecLen = spec[0];
+  let gen = [1];
+  for (let i = 0; i < ecLen; i++) {
+    const next = new Array(gen.length + 1).fill(0);
+    gen.forEach((g, j) => { next[j] ^= g; next[j + 1] ^= mul(g, exp[i]); });
+    gen = next;
+  }
+  const dataBlocks = [], ecBlocks = [];
+  let at = 0;
+  for (const n of sizes) {
+    const block = data.slice(at, (at += n));
+    const rest = block.concat(new Array(ecLen).fill(0));
+    for (let i = 0; i < n; i++) { const c = rest[i]; if (c) for (let j = 1; j < gen.length; j++) rest[i + j] ^= mul(gen[j], c); }
+    dataBlocks.push(block);
+    ecBlocks.push(rest.slice(n));
+  }
+  const words = [];
+  for (let i = 0; i < Math.max(...sizes); i++) for (const b of dataBlocks) if (i < b.length) words.push(b[i]);
+  for (let i = 0; i < ecLen; i++) for (const b of ecBlocks) words.push(b[i]);
+
+  // The fixed patterns, then the data in two-column zigzags from the bottom right.
+  const size = 17 + 4 * ver;
+  const dark = Array.from({ length: size }, () => new Array(size).fill(false));
+  const fixed = Array.from({ length: size }, () => new Array(size).fill(false));
+  const set = (r, c, v) => { if (r >= 0 && c >= 0 && r < size && c < size) { dark[r][c] = v; fixed[r][c] = true; } };
+  for (const [r0, c0] of [[0, 0], [0, size - 7], [size - 7, 0]])
+    for (let r = -1; r <= 7; r++) for (let c = -1; c <= 7; c++)
+      set(r0 + r, c0 + c, r >= 0 && r <= 6 && c >= 0 && c <= 6 && (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4)));
+  for (let i = 8; i < size - 8; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  const al = ALIGN[ver];
+  for (const r0 of al) for (const c0 of al) {
+    if ((r0 === 6 && c0 === 6) || (r0 === 6 && c0 === al[al.length - 1]) || (r0 === al[al.length - 1] && c0 === 6)) continue;
+    for (let r = -2; r <= 2; r++) for (let c = -2; c <= 2; c++) set(r0 + r, c0 + c, Math.max(Math.abs(r), Math.abs(c)) !== 1);
+  }
+  const format = (mask) => {
+    let rem = mask; // level M is 00, so the data is the mask alone
+    for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+    const f = ((mask << 10) | rem) ^ 0x5412;
+    const bit = (i) => ((f >>> i) & 1) === 1;
+    for (let i = 0; i <= 5; i++) set(i, 8, bit(i));
+    set(7, 8, bit(6)); set(8, 8, bit(7)); set(8, 7, bit(8));
+    for (let i = 9; i < 15; i++) set(8, 14 - i, bit(i));
+    for (let i = 0; i < 8; i++) set(8, size - 1 - i, bit(i));
+    for (let i = 8; i < 15; i++) set(size - 15 + i, 8, bit(i));
+    set(size - 8, 8, true);
+  };
+  format(0);
+  if (ver >= 7) {
+    let rem = ver;
+    for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
+    const v = (ver << 12) | rem;
+    for (let i = 0; i < 18; i++) { const b = ((v >>> i) & 1) === 1; set(Math.floor(i / 3), size - 11 + (i % 3), b); set(size - 11 + (i % 3), Math.floor(i / 3), b); }
+  }
+  let n = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    const up = ((right + 1) & 2) === 0;
+    for (let k = 0; k < size; k++) for (let j = 0; j < 2; j++) {
+      const r = up ? size - 1 - k : k, c = right - j;
+      if (fixed[r][c]) continue;
+      dark[r][c] = n < words.length * 8 && ((words[n >>> 3] >>> (7 - (n & 7))) & 1) === 1;
+      n++;
+    }
+  }
+
+  // Each of the eight masks, scored by the standard's penalties; the lowest wins.
+  const MASKS = [(r, c) => (r + c) % 2 === 0, (r) => r % 2 === 0, (r, c) => c % 3 === 0, (r, c) => (r + c) % 3 === 0, (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0, (r, c) => ((r * c) % 2) + ((r * c) % 3) === 0, (r, c) => (((r * c) % 2) + ((r * c) % 3)) % 2 === 0, (r, c) => (((r + c) % 2) + ((r * c) % 3)) % 2 === 0];
+  const apply = (m) => { for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) if (!fixed[r][c] && MASKS[m](r, c)) dark[r][c] = !dark[r][c]; };
+  const score = () => {
+    let s = 0, count = 0;
+    const lines = [];
+    for (let i = 0; i < size; i++) { lines.push(dark[i]); lines.push(dark.map((row) => row[i])); }
+    for (const line of lines) {
+      let run = 1;
+      for (let i = 1; i <= size; i++) {
+        if (i < size && line[i] === line[i - 1]) { run++; continue; }
+        if (run >= 5) s += run - 2;
+        run = 1;
+      }
+      const t = line.map((v) => (v ? "1" : "0")).join("");
+      for (const p of ["10111010000", "00001011101"]) for (let i = t.indexOf(p); i >= 0; i = t.indexOf(p, i + 1)) s += 40;
+    }
+    for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
+      if (dark[r][c]) count++;
+      if (r < size - 1 && c < size - 1 && dark[r][c] === dark[r + 1][c] && dark[r][c] === dark[r][c + 1] && dark[r][c] === dark[r + 1][c + 1]) s += 3;
+    }
+    return s + 10 * Math.floor(Math.abs((count * 100) / (size * size) - 50) / 5);
+  };
+  let best = 0, bestScore = Infinity;
+  for (let m = 0; m < 8; m++) {
+    apply(m); format(m);
+    const s = score();
+    if (s < bestScore) { best = m; bestScore = s; }
+    apply(m);
+  }
+  apply(best); format(best);
+
+  let path = "";
+  for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) if (dark[r][c]) path += "M" + c + " " + r + "h1v1h-1z";
+  return '<svg class="qr" viewBox="-4 -4 ' + (size + 8) + " " + (size + 8) + '" shape-rendering="crispEdges" role="img" aria-label="QR code for the pairing link"><path fill="#000" d="' + path + '"/></svg>';
 }
 
 load().catch((e) => { $("who").textContent = e.message; });
