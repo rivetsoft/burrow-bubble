@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- **Your server's address in Devices.** Preferences, Devices says which address this server is at,
-  and Pair this device says where to get a code: on a paired computer, Rivet Cloud in Preferences.
 - **Site icons in Bookmarks.** Each bookmark shows its site's icon, or its first letter when
   there's none. The server fetches and keeps the icons, so your browser never asks another site
   for one.
