@@ -52,6 +52,7 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .merge(crate::dav::routes())
         // So is a first sync of a few thousand bookmarks.
         .merge(crate::bookmarks::routes())
+        .merge(crate::notes::routes())
         .with_state(App { cloud, rivetings })
 }
 

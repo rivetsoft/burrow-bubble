@@ -1,0 +1,428 @@
+//! Notes: Rivet Notes' vaults synced between a person's devices as plain files, and the phone
+//! app's Notes tab.
+//!
+//! Each vault is a folder in the instance (instances/<id>/notes/<vault>/), with each file's
+//! version, SHA-256 and size kept in SQLite. A device sends a file with the version it last saw
+//! (its base); if the server's copy changed since, the answer is 409 and the device keeps both
+//! copies, the server's as the note and its own beside it as a conflict copy. A deleted file
+//! leaves a marker and goes to the server's trash for 30 days. Nothing is merged here yet: the
+//! three-way merge is the next slice.
+
+use crate::auth::{Error, Scope};
+use crate::http::{App, lock_cloud, now, session};
+use crate::store;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Json, Path, State};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use ring::digest::{SHA256, digest};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// The largest file a vault takes: a picture or a PDF dropped into a note fits.
+const MAX_FILE: usize = 64 * 1024 * 1024;
+/// How long a deleted note is kept in the data folder's trash.
+const TRASH_DAYS: i64 = 30;
+/// The most notes the phone's list reads for titles and search.
+const MAX_LISTED: usize = 5000;
+/// A code fence, which isn't a note's first line of text.
+const FENCE: &str = "\x60\x60\x60";
+
+pub fn routes() -> Router<App> {
+    Router::new().route("/api/v1/notes", get(vaults).post(make_vault)).route("/api/v1/notes/{vault}/changes", get(changes)).route("/api/v1/notes/{vault}/notes", get(list)).route("/api/v1/notes/{vault}/file", get(read).put(write).delete(remove)).layer(DefaultBodyLimit::max(MAX_FILE))
+}
+
+/// A vault's name: one folder name, not hidden.
+fn vault_ok(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 100 && !name.starts_with('.') && !name.contains(['/', '\\', '\0']) && name.trim() == name
+}
+
+/// A file's place in a vault: folders and a name, none hidden, as Rivet Notes lists them.
+pub fn path_ok(path: &str) -> bool {
+    path.len() <= 1024 && !path.ends_with(".rivet-tmp") && path.split('/').all(|c| !c.is_empty() && c.len() <= 255 && !c.starts_with('.') && !c.contains(['\\', '\0']))
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn vault_dir(data: &std::path::Path, instance: &str, vault: &str) -> PathBuf {
+    store::instance_dir(data, instance).join("notes").join(vault)
+}
+
+fn instance_of(app: &App, headers: &HeaderMap) -> Result<(String, crate::auth::Session), Error> {
+    let who = session(&app.cloud, headers)?;
+    Ok((who.instance.clone().ok_or(Error::NotFound)?, who))
+}
+
+fn has_vault(db: &Connection, instance: &str, vault: &str) -> Result<(), Error> {
+    if !vault_ok(vault) {
+        return Err(Error::NotFound);
+    }
+    db.query_row("SELECT 1 FROM note_vaults WHERE instance = ?1 AND name = ?2", params![instance, vault], |_| Ok(())).optional()?.ok_or(Error::NotFound)
+}
+
+fn version(db: &Connection, instance: &str, vault: &str) -> Result<i64, Error> {
+    Ok(db.query_row("SELECT COALESCE(MAX(version), 0) FROM note_files WHERE instance = ?1 AND vault = ?2", params![instance, vault], |r| r.get(0))?)
+}
+
+/// A file's row: version, hash and whether it's deleted.
+fn row(db: &Connection, instance: &str, vault: &str, path: &str) -> Result<Option<(i64, String, bool)>, Error> {
+    Ok(db.query_row("SELECT version, hash, deleted FROM note_files WHERE instance = ?1 AND vault = ?2 AND path = ?3", params![instance, vault, path], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0))).optional()?)
+}
+
+fn conflict(current: i64) -> Response {
+    (StatusCode::CONFLICT, Json(json!({ "error": "This file changed on another device since this one last synced.", "version": current }))).into_response()
+}
+
+async fn vaults(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    let (instance, _) = instance_of(&app, &headers)?;
+    let cloud = lock_cloud(&app.cloud);
+    let db = cloud.db();
+    let mut stmt = db.prepare(
+        "SELECT v.name, (SELECT COUNT(*) FROM note_files f WHERE f.instance = v.instance AND f.vault = v.name AND f.deleted = 0 AND f.path LIKE '%.md'),
+                (SELECT COALESCE(MAX(version), 0) FROM note_files f WHERE f.instance = v.instance AND f.vault = v.name)
+         FROM note_vaults v WHERE v.instance = ?1 ORDER BY v.name COLLATE NOCASE",
+    )?;
+    let list: Vec<Value> = stmt.query_map([&instance], |r| Ok(json!({ "name": r.get::<_, String>(0)?, "notes": r.get::<_, i64>(1)?, "version": r.get::<_, i64>(2)? })))?.collect::<Result<_, _>>()?;
+    Ok(Json(json!({ "vaults": list })))
+}
+
+/// Makes a vault on the server, or says it's there. Only a computer adds vaults.
+async fn make_vault(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
+    let (instance, who) = instance_of(&app, &headers)?;
+    if who.scope != Scope::Full {
+        return Err(Error::Forbidden("A phone can't add vaults. Turn on sync for a vault in Rivet Notes on a computer.".into()));
+    }
+    let name = body.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    if !vault_ok(&name) {
+        return Err(Error::BadRequest("A vault's name is a folder's name: not empty, with no slash, and not starting with a dot.".into()));
+    }
+    let cloud = lock_cloud(&app.cloud);
+    let made = cloud.db().execute("INSERT OR IGNORE INTO note_vaults (instance, name, created) VALUES (?1, ?2, ?3)", params![instance, name, now()])?;
+    store::make_private_dir(&vault_dir(&cloud.data, &instance, &name)).map_err(Error::Internal)?;
+    let v = version(cloud.db(), &instance, &name)?;
+    Ok((if made > 0 { StatusCode::CREATED } else { StatusCode::OK }, Json(json!({ "name": name, "version": v }))).into_response())
+}
+
+/// Every file changed since a version: what a device takes on each pass. From 0, deleted files
+/// are left out.
+async fn changes(State(app): State<App>, headers: HeaderMap, Path(vault): Path<String>, uri: Uri) -> Result<Json<Value>, Error> {
+    let (instance, _) = instance_of(&app, &headers)?;
+    let q = query(&uri);
+    let since: i64 = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let cloud = lock_cloud(&app.cloud);
+    let db = cloud.db();
+    has_vault(db, &instance, &vault)?;
+    let mut stmt = db.prepare("SELECT path, version, hash, size, modified, deleted FROM note_files WHERE instance = ?1 AND vault = ?2 AND version > ?3 AND (?3 > 0 OR deleted = 0) ORDER BY version")?;
+    let files: Vec<Value> =
+        stmt.query_map(params![instance, vault, since], |r| Ok(json!({ "path": r.get::<_, String>(0)?, "version": r.get::<_, i64>(1)?, "hash": r.get::<_, String>(2)?, "size": r.get::<_, i64>(3)?, "modified": r.get::<_, i64>(4)?, "deleted": r.get::<_, i64>(5)? != 0 })))?.collect::<Result<_, _>>()?;
+    Ok(Json(json!({ "version": version(db, &instance, &vault)?, "files": files })))
+}
+
+/// A note's title, its first lines and its tags, for the phone's list: the frontmatter's title,
+/// else the file's name, as Rivet Notes shows them.
+fn summary(path: &str, text: &str) -> (String, String, Vec<String>) {
+    let stem = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md").to_string();
+    let mut title = String::new();
+    let mut tags = Vec::new();
+    let mut body = text;
+    if let Some(rest) = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n"))
+        && let Some(end) = rest.find("\n---")
+    {
+        let mut in_tags = false;
+        for line in rest[..end].lines() {
+            if let Some(t) = line.strip_prefix("title:") {
+                title = t.trim().trim_matches(['"', '\'']).to_string();
+            }
+            if let Some(t) = line.strip_prefix("tags:") {
+                let t = t.trim().trim_start_matches('[').trim_end_matches(']');
+                tags.extend(t.split(',').map(|x| x.trim().trim_matches(['"', '\'']).trim_start_matches('#').to_string()).filter(|x| !x.is_empty()));
+                in_tags = t.is_empty();
+            } else if in_tags && let Some(t) = line.trim_start().strip_prefix("- ") {
+                tags.push(t.trim().trim_matches(['"', '\'']).trim_start_matches('#').to_string());
+            } else {
+                in_tags = false;
+            }
+        }
+        body = rest[end + 4..].trim_start_matches(['-', '\r', '\n']);
+    }
+    let snippet: String = body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(FENCE)).take(3).map(plain).collect::<Vec<_>>().join(" ").chars().take(160).collect();
+    (if title.is_empty() { stem } else { title }, snippet, tags)
+}
+
+/// A line's words without its Markdown: no quote or list marks, no task box, no emphasis.
+fn plain(line: &str) -> String {
+    let mut l = line.trim_start_matches('>').trim_start();
+    let digits = l.len() - l.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    if let Some(rest) = l.strip_prefix(['-', '*', '+']).filter(|r| r.starts_with(' ')) {
+        l = rest.trim_start();
+    } else if digits > 0
+        && let Some(rest) = l[digits..].strip_prefix(['.', ')']).filter(|r| r.starts_with(' '))
+    {
+        l = rest.trim_start();
+    }
+    for box_ in ["[ ] ", "[x] ", "[X] "] {
+        if let Some(rest) = l.strip_prefix(box_) {
+            l = rest;
+        }
+    }
+    l.replace("**", "").replace("__", "").replace('`', "")
+}
+
+/// The vault's notes for the phone, newest first, each with its title, first lines and tags.
+/// With ?q=, only the notes whose title, tags or text has every word.
+async fn list(State(app): State<App>, headers: HeaderMap, Path(vault): Path<String>, uri: Uri) -> Result<Json<Value>, Error> {
+    let (instance, _) = instance_of(&app, &headers)?;
+    let q = query(&uri);
+    let words: Vec<String> = q.get("q").map(|s| s.to_lowercase().split_whitespace().map(String::from).collect()).unwrap_or_default();
+    let cloud = lock_cloud(&app.cloud);
+    let db = cloud.db();
+    has_vault(db, &instance, &vault)?;
+    let dir = vault_dir(&cloud.data, &instance, &vault);
+    let mut stmt = db.prepare("SELECT path, version, modified, size FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0 AND path LIKE '%.md' ORDER BY modified DESC, path LIMIT ?3")?;
+    let rows: Vec<(String, i64, i64, i64)> = stmt.query_map(params![instance, vault, MAX_LISTED as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_, _>>()?;
+    let mut notes = Vec::new();
+    for (path, v, modified, size) in rows {
+        let text = std::fs::read_to_string(dir.join(&path)).unwrap_or_default();
+        let (title, snippet, tags) = summary(&path, &text);
+        if !words.is_empty() {
+            let hay = format!("{title}\n{}\n{text}", tags.join(" ")).to_lowercase();
+            if !words.iter().all(|w| hay.contains(w.as_str())) {
+                continue;
+            }
+        }
+        let open_tasks = text.lines().filter(|l| l.trim_start().starts_with("- [ ]")).count();
+        notes.push(json!({ "path": path, "version": v, "modified": modified, "size": size, "title": title, "snippet": snippet, "tags": tags, "open_tasks": open_tasks }));
+    }
+    Ok(Json(json!({ "version": version(db, &instance, &vault)?, "notes": notes })))
+}
+
+/// The request's ?key=value pairs, decoded.
+fn query(uri: &Uri) -> HashMap<String, String> {
+    uri.query().unwrap_or("").split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.to_string(), crate::dav::percent_decode(v).unwrap_or_default())).collect()
+}
+
+fn path_of(q: &HashMap<String, String>) -> Result<String, Error> {
+    let p = q.get("path").cloned().unwrap_or_default();
+    if path_ok(&p) { Ok(p) } else { Err(Error::BadRequest("That isn't a place a vault keeps files.".into())) }
+}
+
+/// A file's bytes. A note comes as plain text; anything else as a download, so a file in a vault
+/// can never run as a page of this server.
+async fn read(State(app): State<App>, headers: HeaderMap, Path(vault): Path<String>, uri: Uri) -> Result<Response, Error> {
+    let (instance, _) = instance_of(&app, &headers)?;
+    let q = query(&uri);
+    let path = path_of(&q)?;
+    let cloud = lock_cloud(&app.cloud);
+    has_vault(cloud.db(), &instance, &vault)?;
+    let Some((v, hash, false)) = row(cloud.db(), &instance, &vault, &path)? else { return Err(Error::NotFound) };
+    let bytes = std::fs::read(vault_dir(&cloud.data, &instance, &vault).join(&path)).map_err(|_| Error::NotFound)?;
+    let md = path.ends_with(".md");
+    let mut res = ([(header::CONTENT_TYPE, if md { "text/plain; charset=utf-8" } else { "application/octet-stream" }), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, "sandbox"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], bytes).into_response();
+    let h = res.headers_mut();
+    h.insert("x-rivet-version", v.into());
+    h.insert(header::ETAG, format!("\"{hash}\"").parse().expect("a hex hash"));
+    if !md {
+        h.insert(header::CONTENT_DISPOSITION, "attachment".parse().expect("a plain header"));
+    }
+    Ok(res)
+}
+
+fn base_of(q: &HashMap<String, String>) -> Result<i64, Error> {
+    q.get("base").and_then(|b| b.parse().ok()).ok_or_else(|| Error::BadRequest("Say which version this change was made on (base).".into()))
+}
+
+/// Writes a file made or changed on a device. Its base is the version the device last had (0
+/// for a new file): when the server's copy changed since, nothing is written and the answer is
+/// 409. A file deleted on the server can always be written again: an edit wins over a delete.
+async fn write(State(app): State<App>, headers: HeaderMap, Path(vault): Path<String>, uri: Uri, bytes: Bytes) -> Result<Response, Error> {
+    let (instance, who) = instance_of(&app, &headers)?;
+    let q = query(&uri);
+    let path = path_of(&q)?;
+    let base = base_of(&q)?;
+    let cloud = lock_cloud(&app.cloud);
+    let db = cloud.db();
+    has_vault(db, &instance, &vault)?;
+    let hash = hex(digest(&SHA256, &bytes).as_ref());
+    match row(db, &instance, &vault, &path)? {
+        Some((v, h, false)) if h == hash => return Ok(Json(json!({ "version": v, "hash": h })).into_response()),
+        Some((v, _, false)) if v != base => return Ok(conflict(v)),
+        _ => {}
+    }
+    let file = vault_dir(&cloud.data, &instance, &vault).join(&path);
+    let parent = file.parent().expect("a file in a folder");
+    std::fs::create_dir_all(parent).map_err(|e| Error::Internal(e.to_string()))?;
+    let tmp = parent.join(format!(".{}.rivet-upload", file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| Error::Internal(e.to_string()))?;
+    let next = version(db, &instance, &vault)? + 1;
+    db.execute(
+        "INSERT INTO note_files (instance, vault, path, version, hash, size, modified, device, deleted) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
+         ON CONFLICT (instance, vault, path) DO UPDATE SET version = excluded.version, hash = excluded.hash, size = excluded.size, modified = excluded.modified, device = excluded.device, deleted = 0",
+        params![instance, vault, path, next, hash, bytes.len() as i64, now(), who.device],
+    )?;
+    Ok(Json(json!({ "version": next, "hash": hash })).into_response())
+}
+
+/// Deletes a file deleted on a device, if it hasn't changed on the server since (else 409: an
+/// edit wins over a delete). The file goes to the server's trash for 30 days.
+async fn remove(State(app): State<App>, headers: HeaderMap, Path(vault): Path<String>, uri: Uri) -> Result<Response, Error> {
+    let (instance, who) = instance_of(&app, &headers)?;
+    let q = query(&uri);
+    let path = path_of(&q)?;
+    let base = base_of(&q)?;
+    let cloud = lock_cloud(&app.cloud);
+    let db = cloud.db();
+    has_vault(db, &instance, &vault)?;
+    let v = match row(db, &instance, &vault, &path)? {
+        None => return Err(Error::NotFound),
+        Some((v, _, true)) => return Ok(Json(json!({ "version": v })).into_response()),
+        Some((v, _, false)) if v != base => return Ok(conflict(v)),
+        Some((v, _, false)) => v,
+    };
+    let file = vault_dir(&cloud.data, &instance, &vault).join(&path);
+    let trash = cloud.data.join("trash");
+    store::make_private_dir(&trash).map_err(Error::Internal)?;
+    let at = now();
+    for old in std::fs::read_dir(&trash).into_iter().flatten().flatten() {
+        let when = old.file_name().to_string_lossy().rsplit('-').next().and_then(|t| t.parse::<i64>().ok());
+        if when.is_some_and(|t| t < at - TRASH_DAYS * 24 * 60 * 60) {
+            let _ = std::fs::remove_dir_all(old.path());
+        }
+    }
+    // A note deleted by mistake can be put back from the trash for 30 days, at its place in its vault.
+    let kept = trash.join(format!("{instance}-note-{v}-{at}")).join(&vault).join(&path);
+    std::fs::create_dir_all(kept.parent().expect("a file in a folder")).map_err(|e| Error::Internal(e.to_string()))?;
+    if file.exists() {
+        std::fs::rename(&file, &kept).map_err(|e| Error::Internal(e.to_string()))?;
+    }
+    let next = version(db, &instance, &vault)? + 1;
+    db.execute("UPDATE note_files SET version = ?4, deleted = 1, modified = ?5, device = ?6 WHERE instance = ?1 AND vault = ?2 AND path = ?3", params![instance, vault, path, next, at, who.device])?;
+    Ok(Json(json!({ "version": next })).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::http::tests::{bearer, call, start_in};
+    use serde_json::{Value, json};
+    use std::io::{Read, Write};
+
+    /// One request with a raw body: status, head and body.
+    fn raw(addr: &str, method: &str, path: &str, auth: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nAuthorization: {auth}\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes()).unwrap();
+        s.write_all(body).unwrap();
+        let mut reply = Vec::new();
+        s.read_to_end(&mut reply).unwrap();
+        let at = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&reply[..at]).to_string();
+        (head[9..12].parse().unwrap(), head, reply[at + 4..].to_vec())
+    }
+
+    fn json_of(b: &[u8]) -> Value {
+        serde_json::from_slice(b).unwrap_or(Value::Null)
+    }
+
+    fn owner(addr: &str, code: &str) -> String {
+        let (_, _, owner) = call(addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Latitude" })));
+        bearer(&owner["token"])
+    }
+
+    fn file(path: &str, base: i64) -> String {
+        format!("/api/v1/notes/Work/file?path={}&base={base}", path.replace(' ', "%20").replace('/', "%2F"))
+    }
+
+    #[test]
+    fn a_file_changed_elsewhere_is_refused_and_a_delete_goes_to_the_trash() {
+        let (addr, code, data) = start_in("notes-sync");
+        let auth = owner(&addr, &code);
+        assert_eq!(call(&addr, "POST", "/api/v1/notes", &[("Authorization", &auth)], Some(json!({ "name": "Work" }))).0, 201);
+        assert_eq!(call(&addr, "POST", "/api/v1/notes", &[("Authorization", &auth)], Some(json!({ "name": "Work" }))).0, 200, "again is fine");
+
+        let (s, _, b) = raw(&addr, "PUT", &file("Plans/Q1 goals.md", 0), &auth, b"# Q1\n- [ ] Ship\n");
+        assert_eq!((s, json_of(&b)["version"].as_i64()), (200, Some(1)));
+        let home = std::fs::read_dir(data.join("instances")).unwrap().next().unwrap().unwrap().path();
+        assert_eq!(std::fs::read_to_string(home.join("notes/Work/Plans/Q1 goals.md")).unwrap(), "# Q1\n- [ ] Ship\n", "a plain file");
+
+        // Another device that hadn't seen it makes its own: refused, with the server's version.
+        let (s, _, b) = raw(&addr, "PUT", &file("Plans/Q1 goals.md", 0), &auth, b"# Q1\nmine\n");
+        assert_eq!((s, json_of(&b)["version"].as_i64()), (409, Some(1)));
+        // The same bytes are no change at all.
+        assert_eq!(json_of(&raw(&addr, "PUT", &file("Plans/Q1 goals.md", 0), &auth, b"# Q1\n- [ ] Ship\n").2)["version"].as_i64(), Some(1));
+        assert_eq!(json_of(&raw(&addr, "PUT", &file("Plans/Q1 goals.md", 1), &auth, b"# Q1\n- [x] Ship\n").2)["version"].as_i64(), Some(2));
+
+        let (s, head, b) = raw(&addr, "GET", "/api/v1/notes/Work/file?path=Plans%2FQ1%20goals.md", &auth, b"");
+        assert_eq!((s, b.as_slice()), (200, b"# Q1\n- [x] Ship\n".as_slice()));
+        let head = head.to_ascii_lowercase();
+        assert!(head.contains("content-type: text/plain") && head.contains("x-rivet-version: 2") && head.contains("content-security-policy: sandbox"), "{head}");
+        raw(&addr, "PUT", &file("Attachments/page.html", 0), &auth, b"<script>alert(1)</script>");
+        let (_, head, _) = raw(&addr, "GET", "/api/v1/notes/Work/file?path=Attachments%2Fpage.html", &auth, b"");
+        assert!(head.to_ascii_lowercase().contains("content-disposition: attachment") && head.contains("application/octet-stream"), "a file in a vault never runs as a page: {head}");
+
+        // A delete made on an old version loses to the edit; on the latest, it goes to the trash.
+        assert_eq!(raw(&addr, "DELETE", &file("Plans/Q1 goals.md", 1), &auth, b"").0, 409);
+        assert_eq!(json_of(&raw(&addr, "DELETE", &file("Plans/Q1 goals.md", 2), &auth, b"").2)["version"].as_i64(), Some(4));
+        assert!(!home.join("notes/Work/Plans/Q1 goals.md").exists());
+        let kept = std::fs::read_dir(data.join("trash")).unwrap().next().unwrap().unwrap().path();
+        assert_eq!(std::fs::read_to_string(kept.join("Work/Plans/Q1 goals.md")).unwrap(), "# Q1\n- [x] Ship\n");
+
+        let (_, _, ch) = call(&addr, "GET", "/api/v1/notes/Work/changes?since=2", &[("Authorization", &auth)], None);
+        assert_eq!(ch["version"], 4);
+        assert_eq!(ch["files"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap(), f["deleted"].as_bool().unwrap())).collect::<Vec<_>>(), vec![("Attachments/page.html", false), ("Plans/Q1 goals.md", true)]);
+        let (_, _, fresh) = call(&addr, "GET", "/api/v1/notes/Work/changes?since=0", &[("Authorization", &auth)], None);
+        assert_eq!(fresh["files"].as_array().unwrap().len(), 1, "a new device isn't told about deletes");
+        // An edit on a device that hadn't seen the delete brings the note back.
+        assert_eq!(raw(&addr, "PUT", &file("Plans/Q1 goals.md", 2), &auth, b"# Q1\nstill here\n").0, 200);
+
+        // Places a vault doesn't keep, and vaults that aren't there.
+        for bad in ["..%2Fsecret.md", ".rivet%2Fsync", "a%2F.hidden.md", "", "a%2F%2Fb.md", "note.md.rivet-tmp"] {
+            assert_eq!(raw(&addr, "PUT", &format!("/api/v1/notes/Work/file?path={bad}&base=0"), &auth, b"x").0, 400, "{bad}");
+        }
+        assert_eq!(raw(&addr, "PUT", "/api/v1/notes/Home/file?path=a.md&base=0", &auth, b"x").0, 404);
+        assert_eq!(raw(&addr, "PUT", "/api/v1/notes/Work/file?path=a.md", &auth, b"x").0, 400, "no base");
+        assert_eq!(raw(&addr, "PUT", "/api/v1/notes/Work/file?path=a.md&base=0", "Bearer nope", b"x").0, 401);
+    }
+
+    #[test]
+    fn the_phone_lists_searches_and_edits_and_each_persons_vaults_are_their_own() {
+        let (addr, code, data) = start_in("notes-phone");
+        let auth = owner(&addr, &code);
+        call(&addr, "POST", "/api/v1/notes", &[("Authorization", &auth)], Some(json!({ "name": "Work" })));
+        raw(&addr, "PUT", &file("Standup.md", 0), &auth, b"---\ntitle: Daily standup\ntags: [team, \"#meetings\"]\n---\n# Notes\nTalked about the release.\n- [ ] Write the notes\n- [x] Book a room\n");
+        raw(&addr, "PUT", &file("Ideas.md", 0), &auth, b"---\ntags:\n  - garden\n---\nPlant tomatoes in April.\n");
+
+        let (_, _, p) = call(&addr, "POST", "/api/v1/pairings", &[("Authorization", &auth)], Some(json!({ "kind": "phone" })));
+        let (_, _, phone) = call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Pixel" })));
+        let phone = bearer(&phone["token"]);
+        assert_eq!(call(&addr, "POST", "/api/v1/notes", &[("Authorization", &phone)], Some(json!({ "name": "Phone" }))).0, 403, "a phone doesn't add vaults");
+        let (_, _, v) = call(&addr, "GET", "/api/v1/notes", &[("Authorization", &phone)], None);
+        assert_eq!((v["vaults"][0]["name"].as_str(), v["vaults"][0]["notes"].as_i64()), (Some("Work"), Some(2)));
+
+        let (_, _, list) = call(&addr, "GET", "/api/v1/notes/Work/notes", &[("Authorization", &phone)], None);
+        let standup = list["notes"].as_array().unwrap().iter().find(|n| n["path"] == "Standup.md").unwrap().clone();
+        assert_eq!(standup["title"], "Daily standup");
+        assert_eq!(standup["tags"], json!(["team", "meetings"]));
+        assert_eq!(standup["snippet"], "Talked about the release. Write the notes Book a room");
+        assert_eq!(standup["open_tasks"], 1);
+        let ideas = list["notes"].as_array().unwrap().iter().find(|n| n["path"] == "Ideas.md").unwrap().clone();
+        assert_eq!((ideas["title"].as_str(), ideas["tags"].clone()), (Some("Ideas"), json!(["garden"])));
+        let (_, _, found) = call(&addr, "GET", "/api/v1/notes/Work/notes?q=TOMATOES%20april", &[("Authorization", &phone)], None);
+        assert_eq!(found["notes"].as_array().unwrap().iter().map(|n| n["path"].as_str().unwrap()).collect::<Vec<_>>(), vec!["Ideas.md"]);
+
+        // The phone ticks a task: a change like a computer's.
+        let base = standup["version"].as_i64().unwrap();
+        assert_eq!(raw(&addr, "PUT", &file("Standup.md", base), &phone, b"ticked").0, 200);
+
+        // Another person on the server sees none of it.
+        let db = rusqlite::Connection::open(crate::store::db_path(&data)).unwrap();
+        db.execute("INSERT INTO people (id, name, role, instance, created) VALUES ('sam', 'Sam', 'teammate', 'sam-instance', 0)", []).unwrap();
+        db.execute("INSERT INTO devices (id, person, name, kind, scope, token, created, last_seen) VALUES ('sam-pc', 'sam', 'PC', 'computer', 'full', ?1, 0, 0)", [crate::auth::hash("sam-token")]).unwrap();
+        assert_eq!(call(&addr, "GET", "/api/v1/notes", &[("Authorization", "Bearer sam-token")], None).2["vaults"], json!([]));
+        assert_eq!(raw(&addr, "GET", "/api/v1/notes/Work/file?path=Standup.md", "Bearer sam-token", b"").0, 404);
+        assert_eq!(call(&addr, "GET", "/api/v1/notes/Work/changes", &[("Authorization", "Bearer sam-token")], None).0, 404);
+    }
+}

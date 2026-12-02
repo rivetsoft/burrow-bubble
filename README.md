@@ -37,9 +37,10 @@ Here now:
 - **The Rivet app for phones.** See [On your phone](#on-your-phone).
 - **Calendars and contacts.** See [Calendars and contacts](#calendars-and-contacts).
 - **Bookmarks and a start page.** See [Bookmarks and the start page](#bookmarks-and-the-start-page).
+- **Notes vaults.** See [Notes](#notes).
 
-Not yet, each in its own later version: Rivet computers on the server, Notes and
-settings sync, teammates and sharing. Calendars and contacts don't have free/busy or invitations
+Not yet, each in its own later version: Rivet computers on the server, merging a note
+changed on two devices, settings sync, teammates and sharing. Calendars and contacts don't have free/busy or invitations
 between people yet.
 
 ## Calendars and contacts
@@ -88,6 +89,26 @@ keeps the later change; different fields both stay; a removed bookmark leaves a 
 device removes it too. A device's clock more than a minute ahead of the server's is set back to the
 server's, so a wrong clock can't keep winning. The server writes your bookmarks out in Rivet
 Bookmarks' own file, `instances/ID/bookmarks/bookmarks`.
+
+## Notes
+
+- **Rivet Notes** on a computer: on the Vaults page of Preferences, pair the computer with a code
+  (if it isn't yet) and turn on Sync with Rivet Cloud for each vault you want on the server. The
+  server keeps it under the vault's folder name; another computer with a vault of the same name
+  joins it. While the window is open, it syncs a few seconds after each save and every few
+  seconds. Turning it off leaves every file here and on the server.
+- **The phone app's Notes tab**: vaults, search, reading a note, ticking tasks, quick edits and new
+  notes. It keeps the last lists and notes it saw, and a save made with no connection waits until
+  the server answers.
+
+Each vault is a plain folder in your instance, `instances/ID/notes/VAULT/`, so a backup is a copy
+of files. Each file has a version, its SHA-256 and its size in the database. A device sends a
+change with the version it last saw; if the file changed on the server since, nothing is written
+and the device keeps both copies: the server's stays as the note, and the device's goes beside it
+as `Note (conflict, Laptop, 2026-12-01).md`, which then syncs like any note. A delete leaves a
+marker, and the file goes to `trash/` in the data folder for 30 days. An edit always wins over a
+delete. Everything starting with a dot (`.rivet`, `.git`, `.obsidian`) stays on the device.
+Merging two changes to different parts of one note comes in the next version.
 
 ## On your phone
 
@@ -274,6 +295,13 @@ its own script can't read.
 | `GET /api/v1/start-links` | Your start page links: name, when made and last used, never the link |
 | `POST /api/v1/start-links` | `{"name"}`, from a computer: makes a read-only start page link; the reply has its `path`, once |
 | `DELETE /api/v1/start-links/ID` | From a computer: revokes one at once |
+| `GET /api/v1/notes` | Your vaults on the server, each with how many notes and its version |
+| `POST /api/v1/notes` | `{"name"}`, from a computer: adds a vault, or answers 200 if it's there |
+| `GET /api/v1/notes/VAULT/changes` | `?since=VERSION`: every file changed since, with its version, hash, size and whether it's deleted |
+| `GET /api/v1/notes/VAULT/notes` | For the phone: the notes with their titles, first lines, tags and open tasks; `?q=` keeps those with every word |
+| `GET /api/v1/notes/VAULT/file` | `?path=`: a file's bytes, with its version in `X-Rivet-Version`. A note comes as plain text, anything else as a download |
+| `PUT /api/v1/notes/VAULT/file` | `?path=&base=`: writes a file made (base 0) or changed on the version `base`; 409 with the server's version when it changed since |
+| `DELETE /api/v1/notes/VAULT/file` | `?path=&base=`: deletes a file into the trash; 409 when it changed since |
 | `GET /start` | The start page, for a paired browser; `/start/LINK` through a start page link |
 | `GET /app/` | The Rivet app for phones, with its manifest, icons and service worker |
 | `GET /app/faces/RRGGBB.svg` | A Rivet's face in its color |

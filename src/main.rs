@@ -11,6 +11,7 @@ mod bookmarks;
 mod dav;
 mod engines;
 mod http;
+mod notes;
 mod push;
 mod riveting;
 mod store;
