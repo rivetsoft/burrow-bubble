@@ -5,6 +5,12 @@
 - **Providers on the server's page.** A paired computer's browser lists Claude, Codex and Grok
   under Providers, with whether each is installed and signed in. The owner installs and updates
   them there, and you sign in with the link and code the server passes on, or sign out.
+- **AI agents can use your notes.** Turn on Let AI agents use my data on the server's page, then
+  add the server's `/mcp` address to Claude, ChatGPT or another agent as a connector. The agent
+  asks you on the server's page first, and gets only what you tick (read, change). It can list,
+  read and search your notes, find open tasks and backlinks, create and edit notes, move them, and
+  add and tick tasks. Its changes reach Rivet Notes like another device's. For a script, make an
+  agent token by hand. Forget an agent on the same page.
 - **Settings sync.** Rivet Notes, Rivet Edit and Rivet Terminal can keep their look, fonts and
   keys the same on every paired computer, once their Sync settings switch is on. Each setting keeps
   the later change, and the server keeps each app's synced settings as a plain file. Window sizes,

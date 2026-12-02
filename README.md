@@ -39,6 +39,7 @@ Here now:
 - **Bookmarks and a start page.** See [Bookmarks and the start page](#bookmarks-and-the-start-page).
 - **Notes vaults.** See [Notes](#notes).
 - **Settings sync.** See [Settings](#settings).
+- **AI agents (MCP).** See [AI agents](#ai-agents).
 
 Not yet, each in its own later version: Rivet computers on the server, teammates and sharing. Calendars and contacts don't have free/busy or invitations
 between people yet.
@@ -125,6 +126,28 @@ on the server, then sends the ones the server doesn't have.
 The server keeps each app's synced settings as a plain `key=value` file,
 `instances/ID/settings/APP`, the same lines as the app's own settings file. Phones don't take
 part.
+
+## AI agents
+
+The server is an MCP server at `/mcp` (MCP's Streamable HTTP transport), so an AI agent such as
+Claude, ChatGPT, Claude Code or Codex can read and change your notes. It's off until you turn on
+**Let AI agents use my data** under AI agents on the server's page.
+
+- **Connecting an agent.** Add `https://your-server/mcp` as a connector in the agent. It signs in
+  with OAuth: the server sends you to an approval page in a browser paired as a computer, showing
+  the agent's name and a Read and a Change box for Notes, both unticked. Approve gives that agent a
+  token with only what you ticked. Signing in uses PKCE, and the server lets any agent register
+  for a sign-in, but nothing is granted until you approve it.
+- **A token by hand**, for a script or an agent that can't sign in: Make an Agent Token, with the
+  same boxes. It's shown once. Send it as `Authorization: Bearer TOKEN`.
+- **Notes tools.** Reading: list vaults, list notes, read a note, search (words and a tag), open
+  tasks, backlinks. Changing: create a note, edit it (whole, or the part under one heading), move or
+  rename it, add a task, tick a task. A change goes through the same code as a device's sync, so
+  Rivet Notes takes it like another device's edit, with the same merge and conflict copies. A note
+  moved away goes to the trash.
+- **Limits.** An agent's token opens `/mcp` and nothing else. Turning the switch off turns every
+  agent away until it's on again, and forgetting one ends its token. Each agent may make 120 calls
+  a minute.
 
 ## On your phone
 
@@ -319,6 +342,11 @@ its own script can't read.
 | `GET /api/v1/notes/VAULT/file` | `?path=`: a file's bytes, with its version in `X-Rivet-Version`. A note comes as plain text, anything else as a download |
 | `PUT /api/v1/notes/VAULT/file` | `?path=&base=`: writes a file made (base 0) or changed on the version `base`. A note changed since is merged (`merged: true`, read it again); otherwise 409 with the server's version |
 | `DELETE /api/v1/notes/VAULT/file` | `?path=&base=`: deletes a file into the trash; 409 when it changed since |
+| `POST /mcp` | MCP (JSON-RPC) for an agent's token: `initialize`, `tools/list`, `tools/call`, `ping` |
+| `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-authorization-server` | Where an agent signs in (RFC 9728, RFC 8414) |
+| `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` | An agent's sign-in: registration, the approval page, and its code exchanged with PKCE |
+| `GET /api/v1/agents`, `POST /api/v1/agents`, `DELETE /api/v1/agents/ID` | The switch and the agents let in; a token made by hand (shown once); forgetting one |
+| `PUT /api/v1/agents/access` | `{"on"}`: Let AI agents use my data |
 | `GET /api/v1/settings` | From a computer: the apps whose settings sync, with how many settings each has |
 | `POST /api/v1/settings/APP/changes` | `{"since", "changes": [{"key", "value", "clock"}]}`: takes the newer changes and answers with every setting changed since, and the value kept for each one sent |
 | `GET /start` | The start page, for a paired browser; `/start/LINK` through a start page link |

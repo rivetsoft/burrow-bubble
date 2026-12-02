@@ -5,12 +5,14 @@
 //! their tokens; the apps' features (Riveting, sync, calendars) come in later versions, each
 //! as a module beside `auth` with its routes in `http`.
 
+mod agents;
 mod app;
 mod auth;
 mod bookmarks;
 mod dav;
 mod engines;
 mod http;
+mod mcp;
 mod merge;
 mod notes;
 mod push;

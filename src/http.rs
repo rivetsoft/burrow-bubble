@@ -35,6 +35,7 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
     Router::new()
         .route("/", get(page))
         .route("/pair", get(page))
+        .route("/approve", get(page))
         .route("/health", get(health))
         .route("/api/v1/setup", post(set_up))
         .route("/api/v1/pair", post(pair))
@@ -54,6 +55,8 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .merge(crate::bookmarks::routes())
         .merge(crate::notes::routes())
         .merge(crate::settings::routes())
+        .merge(crate::agents::routes())
+        .merge(crate::mcp::routes())
         .with_state(App { cloud, rivetings })
 }
 
