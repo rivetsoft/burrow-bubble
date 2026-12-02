@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-- **Pick a Rivet's model in the browser.** Under a Rivet's message field, a chip shows its model and reasoning level and opens the models of each provider installed on the server, with a search, Favorites at the top, Older models apart and a Reasoning slider for Claude and Codex models. It works at phone width too, from a browser paired as a computer.
+- **Rivet memories in Notes.** Once your Rivets run on the server, Notes has a vault called Rivet
+  memories with a note for each Rivet's and each room's memory. A Rivet reads what you change on
+  its next turn, and a line it adds while you edit another is merged with your change. Change it
+  from a paired computer, in the web app or in Rivet Notes; a phone reads it.
 - **Your computer's colors, or any Rivet palette.** Preferences, Look can match the look your
   paired computers sync, which it does by default once one has synced, or use one of the color
   schemes every Rivet app offers, such as Nord or Gruvbox, or an accent in light or dark. Modern or

@@ -1,0 +1,1 @@
+- **Pick a Rivet's model in the browser.** Under a Rivet's message field, a chip shows its model and reasoning level and opens the models of each provider installed on the server, with a search, Favorites at the top, Older models apart and a Reasoning slider for Claude and Codex models. It works at phone width too, from a browser paired as a computer.
