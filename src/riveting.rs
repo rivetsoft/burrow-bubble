@@ -451,6 +451,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/riveting/rooms/{id}", patch(edit_room).delete(delete_room))
         .route("/api/v1/riveting/memory/{whose}", put(put_memory))
         .route("/api/v1/riveting/chats/{conv}/lines/{index}/reactions", post(react))
+        .route("/api/v1/riveting/chats/{conv}/lines/{index}/undo-note", post(undo_note))
         .route("/api/v1/riveting/board", get(board))
         .route("/api/v1/riveting/export", get(export))
         .route("/api/v1/riveting/import", post(import).layer(axum::extract::DefaultBodyLimit::max(MOVE_LIMIT)))
@@ -639,6 +640,34 @@ async fn react(State(app): State<App>, headers: HeaderMap, UrlPath((conv, index)
                 line.reactions.remove(k);
             }
             None => line.reactions.push(emoji),
+        }
+        p.publish();
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Undo on a "Nova noted" line: the note leaves the memory it went into, and the line is marked.
+async fn undo_note(State(app): State<App>, headers: HeaderMap, UrlPath((conv, index)): UrlPath<(String, usize)>) -> Result<StatusCode, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let conv = conv_of(&conv)?;
+    i.call(move |p, _| {
+        let noted = p.desk.lines(&conv).get(index).and_then(|l| l.noted.clone()).ok_or(Error::NotFound)?;
+        if let Some(whose) = Whose::parse(&noted.whose) {
+            let name = match &whose {
+                Whose::Rivet(id) => p.desk.rivet(id).map(|r| r.name.clone()),
+                Whose::Room(id) => p.desk.room(id).map(|r| r.name.clone()),
+            }
+            .unwrap_or_default();
+            let mems = Memories::at(p.data.join("memory"));
+            let mut memory = mems.read(&whose);
+            if memory.forget(&noted.text) {
+                mems.write(&whose, &rivet_team::memory::title(&whose, &name), &memory).map_err(Error::Internal)?;
+            }
+        }
+        if let Some(n) = p.desk.lines_mut(&conv).and_then(|l| l.get_mut(index)).and_then(|l| l.noted.as_mut()) {
+            n.undone = true;
         }
         p.publish();
         Ok(Value::Null)
@@ -1048,6 +1077,35 @@ mod tests {
         assert_eq!(overview["rivets"], json!([]));
         let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().path();
         assert!(std::fs::read_dir(&instance).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("riveting.moved-")), "set aside, not deleted");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn undo_takes_a_note_back_out_of_the_memory() {
+        let (addr, code, data) = start_in("riveting-undo");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        let laptop = data.join("laptop");
+        let mut sample = rivet_team::desk::Desk::sample();
+        let nova = sample.rivets[0].id.clone();
+        let conv = rivet_team::desk::Conv::Chat(nova.clone());
+        let at = sample.lines(&conv).len();
+        sample.push(&conv, rivet_team::desk::Line { noted: Some(rivet_team::desk::Noted { whose: format!("rivet:{nova}"), text: "Sam is vegetarian.".into(), undone: false }), ..rivet_team::desk::Line::note("Nova noted: Sam is vegetarian.") });
+        rivet_team::store::write_data(&sample, &laptop).unwrap();
+        let memory = format!("memory/rivets/{nova}.md");
+        std::fs::create_dir_all(laptop.join("memory/rivets")).unwrap();
+        std::fs::write(laptop.join(&memory), "# Nova\n\n- Sam is vegetarian.\n- Aaron likes trains.\n").unwrap();
+        let sent: Vec<Value> = ["rivets.conf".to_string(), format!("chats/{nova}"), memory.clone()].iter().map(|p| json!({ "path": p, "base64": crate::engines::base64(&std::fs::read(laptop.join(p)).unwrap()) })).collect();
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/import", &a, Some(json!({ "files": sent }))).0, 200);
+
+        let path = format!("/api/v1/riveting/chats/{}/lines/{at}/undo-note", conv.key());
+        assert_eq!(call(&addr, "POST", &path, &a, None).0, 204);
+        let (_, _, lines) = call(&addr, "GET", &format!("/api/v1/riveting/chats/{}/lines?from={at}", conv.key()), &a, None);
+        assert_eq!(lines["lines"][0]["line"]["noted"]["undone"], true);
+        let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().path();
+        let kept = std::fs::read_to_string(instance.join("riveting").join(&memory)).unwrap();
+        assert!(!kept.contains("vegetarian") && kept.contains("trains"), "{kept}");
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/{}/lines/0/undo-note", conv.key()), &a, None).0, 404, "a line with no note");
         let _ = std::fs::remove_dir_all(&data);
     }
 
