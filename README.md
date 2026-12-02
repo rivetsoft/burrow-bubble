@@ -124,6 +124,16 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
   Sync with Rivet Cloud on. It keeps the last lists and notes it saw, and a save made with no
   connection waits until the server answers.
 
+- **Rivet memories**: once your Rivets run on the server, Notes lists a vault called Rivet
+  memories, with a note for each Rivet's and each room's memory (`rivets/ID.md`, `rooms/ID.md`).
+  It is the Rivets' own memory folder (`instances/ID/riveting/memory/`), not a copy, so a Rivet
+  reads a change on its next turn. A paired computer changes it, in the web app or by turning on
+  Sync with Rivet Cloud for a vault named Rivet memories in Rivet Notes; a phone reads it. The
+  server takes in what the Rivets wrote before every read, and makes each change on the thread
+  the Rivets keep their memories on, so a Rivet adding a line while you edit another is merged
+  like any note. A change past a memory's 4 KB is refused (keep it shorter and save again), and so
+  is a file that isn't a Rivet's or a room's memory. It can't be shared, and AI agents don't see it.
+
 Each vault is a plain folder in your instance, `instances/ID/notes/VAULT/`, so a backup is a copy
 of files. Each file has a version, its SHA-256 and its size in the database. A device sends a
 change with the version it last saw. If a note changed on the server since, the server merges the
@@ -484,7 +494,7 @@ that its own script can't read.
 | `GET /api/v1/start-links` | Your start page links: name, when made and last used, never the link |
 | `POST /api/v1/start-links` | `{"name"}`, from a computer: makes a read-only start page link; the reply has its `path`, once |
 | `DELETE /api/v1/start-links/ID` | From a computer: revokes one at once |
-| `GET /api/v1/notes` | Your vaults on the server, each with how many notes and its version, and the vaults shared with you (`shared`) |
+| `GET /api/v1/notes` | Your vaults on the server, each with how many notes and its version, Rivet memories once Riveting has run (`memories`, and `read_only` on a phone), and the vaults shared with you (`shared`) |
 | `POST /api/v1/notes` | `{"name"}`, from a computer: adds a vault, or answers 200 if it's there |
 | `GET /api/v1/notes/VAULT/changes` | `?since=VERSION`: every file changed since, with its version, hash, size and whether it's deleted |
 | `GET /api/v1/notes/VAULT/notes` | For the phone: the notes with their titles, first lines, tags and open tasks; `?q=` keeps those with every word |

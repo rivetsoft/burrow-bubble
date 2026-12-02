@@ -5,6 +5,10 @@
 - **Site icons in Bookmarks.** Each bookmark shows its site's icon, or its first letter when
   there's none. The server fetches and keeps the icons, so your browser never asks another site
   for one.
+- **Rivet memories in Notes.** Once your Rivets run on the server, Notes has a vault called Rivet
+  memories with a note for each Rivet's and each room's memory. A Rivet reads what you change on
+  its next turn, and a line it adds while you edit another is merged with your change. Change it
+  from a paired computer, in the web app or in Rivet Notes; a phone reads it.
 - **Your computer's colors, or any Rivet palette.** Preferences, Look can match the look your
   paired computers sync, which it does by default once one has synced, or use one of the color
   schemes every Rivet app offers, such as Nord or Gruvbox, or an accent in light or dark. Modern or
