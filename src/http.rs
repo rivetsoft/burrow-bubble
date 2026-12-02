@@ -219,12 +219,21 @@ pub(crate) mod tests {
 
     /// The same, with the server's data folder.
     pub(crate) fn start_in(name: &str) -> (String, String, std::path::PathBuf) {
+        start_with(name, None)
+    }
+
+    /// The same, taking attachments up to `attachment_max` bytes when it's set.
+    pub(crate) fn start_with(name: &str, attachment_max: Option<u64>) -> (String, String, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("rivet-cloud-http-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let cloud = Cloud::open(dir.clone(), now()).unwrap();
         let code = cloud.setup_code().unwrap().to_string();
         let cloud = Arc::new(Mutex::new(cloud));
-        let rivetings = Arc::new(crate::riveting::Rivetings::new(dir.clone(), crate::push::Push::open(dir.clone(), cloud.clone()).unwrap()));
+        let rivetings = crate::riveting::Rivetings::new(dir.clone(), crate::push::Push::open(dir.clone(), cloud.clone()).unwrap());
+        let rivetings = Arc::new(match attachment_max {
+            Some(max) => rivetings.with_attachment_max(max),
+            None => rivetings,
+        });
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         listener.set_nonblocking(true).unwrap();

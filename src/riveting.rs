@@ -115,11 +115,30 @@ pub struct Rivetings {
     pub push: Arc<crate::push::Push>,
     /// Set when the server stops, so event streams end instead of holding it open.
     stopping: tokio::sync::watch::Sender<bool>,
+    /// The biggest file a message may carry, in bytes ([`ATTACHMENT_ENV`]).
+    pub attachment_max: u64,
+}
+
+/// What the owner sets to change the biggest attachment, in MB.
+pub const ATTACHMENT_ENV: &str = "RIVET_CLOUD_ATTACHMENT_MB";
+/// The biggest attachment when the owner hasn't set one, in MB.
+const ATTACHMENT_MB: u64 = 25;
+
+/// The biggest attachment, from the owner's setting in MB: [`ATTACHMENT_MB`] when it's unset
+/// or isn't a number above 0.
+pub fn attachment_max(setting: Option<&str>) -> u64 {
+    setting.and_then(|s| s.trim().parse::<u64>().ok()).filter(|mb| *mb > 0).unwrap_or(ATTACHMENT_MB).saturating_mul(1_000_000)
 }
 
 impl Rivetings {
     pub fn new(data: PathBuf, push: Arc<crate::push::Push>) -> Rivetings {
-        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false) }
+        let attachment_max = attachment_max(std::env::var(ATTACHMENT_ENV).ok().as_deref());
+        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false), attachment_max }
+    }
+
+    /// The same with another attachment limit, in bytes.
+    pub fn with_attachment_max(self, bytes: u64) -> Rivetings {
+        Rivetings { attachment_max: bytes, ..self }
     }
 
     /// Ends every event stream, for the server to stop.
@@ -463,15 +482,27 @@ impl Place {
         if known { Ok(()) } else { Err(Error::NotFound) }
     }
 
-    fn send(&mut self, conv: &Conv, text: &str, pick: team::Pick) -> Result<Value, Error> {
+    /// A conversation the person may write in or attach files to: a chat or a room.
+    fn writable(&self, conv: &Conv) -> Result<(), Error> {
         self.known(conv)?;
         match conv {
-            Conv::Side(_) => return Err(Error::BadRequest("A side conversation is between two Rivets. Write in a Rivet's chat or a room.".into())),
+            Conv::Side(_) => Err(Error::BadRequest("A side conversation is between two Rivets. Write in a Rivet's chat or a room.".into())),
+            _ => Ok(()),
+        }
+    }
+
+    fn send(&mut self, conv: &Conv, text: &str, files: Vec<String>, pick: team::Pick) -> Result<Value, Error> {
+        self.writable(conv)?;
+        match conv {
             Conv::Chat(id) if self.desk.rivet(id).is_some_and(|r| r.archived) => return Err(Error::Conflict("That Rivet is archived. Restore it to write to it.".into())),
             _ => {}
         }
+        let folder = rivet_team::files::folder(&self.desk.files, conv);
+        if let Some(f) = files.iter().find(|f| rivet_team::files::clean_name(f) != **f || !folder.join(f).is_file()) {
+            return Err(Error::BadRequest(format!("{f} isn't on the server. Attach it again.")));
+        }
         let index = self.desk.lines(conv).len();
-        self.team.send(&mut self.desk, conv, text, pick).map_err(Error::Conflict)?;
+        self.team.send_with(&mut self.desk, conv, Line { files, ..Line::said(rivet_team::desk::PERSON, text) }, pick).map_err(Error::Conflict)?;
         self.save();
         Ok(json!({ "conv": conv.key(), "index": index }))
     }
@@ -526,6 +557,8 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/riveting/set-aside", post(set_aside))
         .route("/api/v1/riveting/chats/{conv}/lines", get(lines))
         .route("/api/v1/riveting/chats/{conv}/messages", post(send))
+        .route("/api/v1/riveting/chats/{conv}/files", post(upload).layer(axum::extract::DefaultBodyLimit::disable()))
+        .route("/api/v1/riveting/chats/{conv}/files/{name}", get(download))
         .route("/api/v1/riveting/chats/{conv}/stop", post(stop))
         .route("/api/v1/riveting/rivets/{id}/token", post(token))
         .route("/api/v1/riveting/engines", get(engine_list))
@@ -542,6 +575,7 @@ async fn overview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
     v["event"] = json!(i.events.last());
     let limits = lock_cloud(&app.cloud).limits_of(&s.person)?;
     v["engines"] = allowed(app.rivetings.engines.status(&i.signins), &limits);
+    v["attachment_max"] = json!(app.rivetings.attachment_max);
     Ok(Json(v))
 }
 
@@ -800,11 +834,95 @@ async fn send(State(app): State<App>, headers: HeaderMap, UrlPath(conv): UrlPath
     let (_, i) = instance(&app, &headers).await?;
     let conv = conv_of(&conv)?;
     let message = text(&body, "text");
-    if message.trim().is_empty() {
+    let files: Vec<String> = body.get("files").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    if message.trim().is_empty() && files.is_empty() {
         return Err(Error::BadRequest("Write a message first.".into()));
     }
-    let v = i.call(move |p, pick| p.send(&conv, &message, pick)).await?;
+    if files.len() > FILES_MAX {
+        return Err(Error::BadRequest(format!("A message carries {FILES_MAX} files at most.")));
+    }
+    let v = i.call(move |p, pick| p.send(&conv, &message, files, pick)).await?;
     Ok((StatusCode::ACCEPTED, Json(v)).into_response())
+}
+
+/// The most files one message carries.
+const FILES_MAX: usize = 20;
+
+/// A file for a message, as the request's body, named by `?name=`. It's kept in the
+/// conversation's folder, as the window keeps one attached on a computer, under that name or the
+/// first free one, which the answer gives for the message to name.
+async fn upload(State(app): State<App>, headers: HeaderMap, UrlPath(conv): UrlPath<String>, RawQuery(q): RawQuery, body: Body) -> Result<Response, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    let conv = conv_of(&conv)?;
+    if let Some(instance) = &s.instance {
+        lock_cloud(&app.cloud).has_room(instance)?;
+    }
+    let max = app.rivetings.attachment_max;
+    let too_big = || Error::BadRequest(format!("That file is over the {} this server takes. Send a smaller one.", crate::people::size(max)));
+    let bytes = axum::body::to_bytes(body, usize::try_from(max).unwrap_or(usize::MAX)).await.map_err(|_| too_big())?;
+    let name = rivet_team::files::clean_name(&decoded(&q, "name").unwrap_or_default());
+    let v = i
+        .call(move |p, _| {
+            p.writable(&conv)?;
+            let name = rivet_team::files::attach_bytes(&p.desk.files, &conv, &name, &bytes).map_err(|e| Error::Internal(format!("keeping an attachment: {e}")))?;
+            Ok(json!({ "name": name, "size": bytes.len() }))
+        })
+        .await?;
+    Ok((StatusCode::CREATED, Json(v)).into_response())
+}
+
+/// A file attached in a conversation. A picture comes as one, for the chat to show; anything
+/// else as a download, so a file can never run as a page of this server.
+async fn download(State(app): State<App>, headers: HeaderMap, UrlPath((conv, name)): UrlPath<(String, String)>) -> Result<Response, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let conv = conv_of(&conv)?;
+    if rivet_team::files::clean_name(&name) != name {
+        return Err(Error::NotFound);
+    }
+    let path = i
+        .call(move |p, _| {
+            p.known(&conv)?;
+            Ok(json!(rivet_team::files::folder(&p.desk.files, &conv).join(&name).to_string_lossy()))
+        })
+        .await?;
+    let path = PathBuf::from(path.as_str().unwrap_or_default());
+    let bytes = std::fs::read(&path).map_err(|_| Error::NotFound)?;
+    let picture = match bytes.as_slice() {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    };
+    let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let disposition = format!("{}; filename*=UTF-8''{}", if picture.is_some() { "inline" } else { "attachment" }, encoded(&file));
+    let headers =
+        [(header::CONTENT_TYPE, picture.unwrap_or("application/octet-stream").to_string()), (header::CONTENT_DISPOSITION, disposition), (header::CACHE_CONTROL, "private, max-age=86400".into()), (header::CONTENT_SECURITY_POLICY, "sandbox".into()), (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into())];
+    Ok((headers, bytes).into_response())
+}
+
+/// One value from a query string, percent-decoded, with + as a space.
+fn decoded(q: &Option<String>, key: &str) -> Option<String> {
+    let raw = q.as_deref()?.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))?;
+    let mut out = Vec::with_capacity(raw.len());
+    let mut bytes = raw.bytes();
+    while let Some(b) = bytes.next() {
+        match b {
+            b'+' => out.push(b' '),
+            b'%' => {
+                let hex: Vec<u8> = bytes.by_ref().take(2).collect();
+                out.push(std::str::from_utf8(&hex).ok().and_then(|h| u8::from_str_radix(h, 16).ok())?);
+            }
+            b => out.push(b),
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// A file name for a header's `filename*`: letters, digits and a few marks as they are, the
+/// rest percent-encoded.
+fn encoded(name: &str) -> String {
+    name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 async fn stop(State(app): State<App>, headers: HeaderMap, UrlPath(conv): UrlPath<String>) -> Result<StatusCode, Error> {
@@ -1018,7 +1136,7 @@ async fn events(State(app): State<App>, headers: HeaderMap, RawQuery(q): RawQuer
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use crate::http::tests::{bearer, call, start_in};
+    use crate::http::tests::{bearer, call, start_in, start_with};
     use serde_json::{Value, json};
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpStream;
@@ -1158,6 +1276,73 @@ pub(crate) mod tests {
         assert_eq!(call(&addr, "POST", "/api/v1/riveting/chats/chat:nobody/messages", &a, Some(json!({ "text": "hi" }))).0, 404);
         assert_eq!(call(&addr, "GET", "/api/v1/riveting", &[], None).0, 401);
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// A request with raw bytes for its body, and the answer's status, head and bytes.
+    fn raw(addr: &str, method: &str, path: &str, auth: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
+        let mut s = TcpStream::connect(addr).unwrap();
+        write!(s, "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nAuthorization: {auth}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+        let _ = s.write_all(body);
+        let mut reply = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut s, &mut reply);
+        let at = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&reply[..at]).to_string();
+        (head[9..12].parse().unwrap(), head, reply[at + 4..].to_vec())
+    }
+
+    #[test]
+    fn attachments_are_kept_with_the_chat_sent_to_the_rivet_and_downloaded() {
+        let (addr, code, data) = start_with("riveting-files", Some(1000));
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        let log = data.join("claude.log");
+        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
+        program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='A red square.' RIVET_ENGINE_FAKE_LOG='{}'\nexec python3 '{}' claude ok \"$@\"\n", log.display(), py.display()));
+        let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Travel", "model": "claude" }))).2;
+        let conv = nova["conv"].as_str().unwrap().to_string();
+        assert_eq!(call(&addr, "GET", "/api/v1/riveting", &a, None).2["attachment_max"], 1000, "clients learn the limit");
+
+        let png = b"\x89PNG\r\n\x1a\nrest";
+        let (status, _, body) = raw(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/files?name=red%20square.png"), &auth, png);
+        assert_eq!(status, 201, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["name"], "red square.png");
+        let (status, _, body) = raw(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/files?name=..%2F..%2Fplan.md"), &auth, b"# Plan\nThree days.\n");
+        assert_eq!(status, 201);
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["name"], "plan.md", "a name can't climb out of the chat's folder");
+        let (status, _, body) = raw(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/files?name=big.bin"), &auth, &[0u8; 1001]);
+        assert_eq!(status, 400);
+        assert!(String::from_utf8_lossy(&body).contains("over the 1 MB"), "{}", String::from_utf8_lossy(&body));
+        assert_eq!(raw(&addr, "POST", "/api/v1/riveting/chats/chat:nobody/files?name=a.txt", &auth, b"x").0, 404);
+
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/messages"), &a, Some(json!({ "text": "", "files": ["missing.png"] }))).0, 400, "only files the server has");
+        let mut events = follow(&addr, &auth, None);
+        let (status, _, _) = call(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/messages"), &a, Some(json!({ "text": "", "files": ["red square.png", "plan.md"] })));
+        assert_eq!(status, 202, "files alone are a message");
+        until(&mut events, |e| e["type"] == "idle" && e["conv"] == conv.as_str());
+        let said = std::fs::read_to_string(&log).unwrap();
+        assert!(said.contains(r#"{"source": {"data": "iVBORw0KGgpyZXN0", "media_type": "image/png", "type": "base64"}, "type": "image"}"#), "the picture goes to the provider: {said}");
+        assert!(said.contains("Attached plan.md:") && said.contains("Three days."), "a text file goes in whole: {said}");
+        let (_, _, lines) = call(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/lines"), &a, None);
+        assert_eq!(lines["lines"][0]["line"]["files"], json!(["red square.png", "plan.md"]));
+        assert_eq!(lines["lines"][1]["line"]["text"], "A red square.");
+
+        let (status, head, bytes) = raw(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/files/red%20square.png"), &auth, b"");
+        assert_eq!((status, bytes.as_slice()), (200, &png[..]));
+        assert!(head.contains("content-type: image/png") && head.contains("inline; filename*=UTF-8''red%20square.png"), "{head}");
+        let (status, head, bytes) = raw(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/files/plan.md"), &auth, b"");
+        assert_eq!((status, bytes.as_slice()), (200, &b"# Plan\nThree days.\n"[..]));
+        assert!(head.contains("content-type: application/octet-stream") && head.contains("content-disposition: attachment") && head.contains("sandbox"), "anything else downloads: {head}");
+        assert_eq!(raw(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/files/..%2Frivets.conf"), &auth, b"").0, 404);
+        assert_eq!(raw(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/files/plan.md"), "Bearer nope", b"").0, 401);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn the_owner_sets_the_biggest_attachment_in_mb() {
+        assert_eq!(super::attachment_max(None), 25_000_000);
+        assert_eq!(super::attachment_max(Some(" 100 ")), 100_000_000);
+        assert_eq!(super::attachment_max(Some("0")), 25_000_000);
+        assert_eq!(super::attachment_max(Some("lots")), 25_000_000);
     }
 
     #[test]

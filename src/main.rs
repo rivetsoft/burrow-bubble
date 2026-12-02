@@ -50,6 +50,9 @@ reset-owner-pairing
           ~/.local/share/rivet-cloud). Back up this folder.
 --listen  The address and port to listen on (RIVET_CLOUD_LISTEN; by default 127.0.0.1:8080).
           Put HTTPS in front of it: Coolify's proxy, Caddy, or tailscale serve.
+
+RIVET_CLOUD_ATTACHMENT_MB
+          The biggest file a message to a Rivet may carry, in MB (by default 25).
 ";
 
 fn main() {

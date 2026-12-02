@@ -179,12 +179,12 @@ function rvLine(key, i, l, follows) {
     const label = l.state === "working" ? "Thinking" : "Thought for " + rvDuration(l.secs || 0);
     thought = '<button class="rv-fold small" data-act="rv-fold" data-key="r:' + esc(id) + '" aria-expanded="' + !!open + '">' + I(open ? "down" : "next", "sm") + label + "</button>" + (open ? '<div class="rv-reason">' + esc(l.reasoning.trim()) + "</div>" : "");
   }
-  const files = (l.files || []).length ? '<div class="rv-files">' + l.files.map((f) => '<span class="chip">' + I("clip", "sm") + esc(String(f).split("/").pop()) + "</span>").join("") + "</div>" : "";
+  const files = filesHtml(key, l.files);
   const reacts = (l.reactions || []).map((x) => '<button class="rv-react" data-act="rv-react-toggle" data-i="' + i + '" data-emoji="' + esc(x) + '" title="Take it off">' + esc(x) + "</button>").join("");
   const add = key.startsWith("side:") ? "" : '<button class="rv-react add" data-act="rv-react" data-i="' + i + '" title="React" aria-label="React">' + I("smile", "sm") + "</button>";
   const picker = RV.react === id ? '<div class="rv-picker" role="group" aria-label="Reactions">' + REACTIONS.map(([e, name]) => '<button data-act="rv-react-toggle" data-i="' + i + '" data-emoji="' + e + '" title="' + name + '" aria-label="' + name + '">' + e + "</button>").join("") + "</div>" : "";
   const foot = '<div class="reacts rv-reacts">' + reacts + add + "</div>" + picker;
-  if (me) return '<div class="ln me' + (l.state === "failed" ? " failed" : "") + '"><div class="body"><div class="bub">' + body + "</div>" + files + foot + '<span class="muted small">' + when(l.at) + "</span></div></div>";
+  if (me) return '<div class="ln me' + (l.state === "failed" ? " failed" : "") + '"><div class="body">' + (l.text || l.state !== "said" ? '<div class="bub">' + body + "</div>" : "") + files + foot + '<span class="muted small">' + when(l.at) + "</span></div></div>";
   const r = rivetBy(l.speaker);
   const head = follows ? "" : '<div class="who">' + esc(l.speaker) + '<span class="muted">' + when(l.at) + "</span></div>";
   return '<div class="ln them rv-them' + (follows ? " follows" : "") + (l.state === "failed" ? " failed" : "") + '">' + (follows ? '<span class="face s ghost"></span>' : face(r, true)) + '<div class="body">' + head + thought + '<div class="bub">' + body + "</div>" + files + foot + "</div></div>";

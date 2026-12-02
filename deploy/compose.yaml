@@ -11,6 +11,8 @@ services:
     restart: unless-stopped
     environment:
       - SERVICE_URL_RIVET_CLOUD_8080
+      # The biggest file a message to a Rivet may carry, in MB.
+      - RIVET_CLOUD_ATTACHMENT_MB=${RIVET_CLOUD_ATTACHMENT_MB:-25}
     volumes:
       - rivet-cloud-data:/data
     # A ceiling, so the server can never take a host's memory or processors from what else runs
