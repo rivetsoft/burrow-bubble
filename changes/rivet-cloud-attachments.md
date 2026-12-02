@@ -1,0 +1,4 @@
+- Send files to your Rivets from the web app: attach them with the paper clip, by pasting or by dropping them on the chat, and see each one under the message field before it goes. On a phone the paper clip offers your files and camera.
+- Pictures in a chat show in it, and any other file downloads from it, on every device.
+- Your Rivets get attachments as they do on a computer: pictures go to Claude and Grok with the message, and a short text file is read whole.
+- Set the biggest file a message may carry with RIVET_CLOUD_ATTACHMENT_MB (25 MB unless you set it).
