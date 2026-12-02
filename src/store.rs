@@ -74,6 +74,35 @@ pub const MIGRATIONS: &[&str] = &[
         origin TEXT NOT NULL DEFAULT '',
         created INTEGER NOT NULL
     );",
+    // 4: calendars and contacts (/dav). App passwords, which sign calendar and contacts apps in
+    // to /dav only; what the server last saw of each item, and the journal of changes that sync
+    // tokens count through. The items themselves are plain files under instances/<id>/.
+    "CREATE TABLE app_passwords (
+        id TEXT PRIMARY KEY,
+        person TEXT NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        digest TEXT NOT NULL UNIQUE,
+        created INTEGER NOT NULL,
+        last_used INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE dav_items (
+        instance TEXT NOT NULL,
+        -- calendars/<name> or contacts/<name>
+        collection TEXT NOT NULL,
+        name TEXT NOT NULL,
+        etag TEXT NOT NULL,
+        -- The file's size and modification time, so an unchanged file isn't read again.
+        stamp TEXT NOT NULL,
+        PRIMARY KEY (instance, collection, name)
+    );
+    CREATE TABLE dav_changes (
+        version INTEGER PRIMARY KEY AUTOINCREMENT,
+        instance TEXT NOT NULL,
+        collection TEXT NOT NULL,
+        name TEXT NOT NULL,
+        deleted INTEGER NOT NULL
+    );
+    CREATE INDEX dav_changes_by_collection ON dav_changes (instance, collection, version);",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {

@@ -167,6 +167,11 @@
   #pairing.expired .code { opacity: .4; text-decoration: line-through; }
   #pairing.expired .qr, #pairing.expired .link { display: none; }
   #pairing.expired .timer { color: var(--bad); font-weight: 600; }
+  #dav { margin-top: 32px; }
+  .creds { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; margin: 18px 0 0; align-items: baseline; }
+  .creds dt { font-size: 13px; color: var(--weak); }
+  .creds dd { margin: 0; font: 14px/1.4 var(--mono); color: var(--strong); overflow-wrap: anywhere; user-select: all; }
+  .creds dd.secret { font: 700 20px/1.3 var(--mono); letter-spacing: .04em; }
 
   @media (max-width: 420px) {
     .top .name { font-size: 16px; }
@@ -184,6 +189,7 @@
   <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></symbol>
   <symbol id="i-computer" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2"/></symbol>
 </svg>
 <header class="top">
   <svg class="logo" aria-hidden="true"><use href="#logo"/></svg>
@@ -257,6 +263,32 @@
       <p class="timer" id="pairing-timer" role="status"></p>
       <p class="link" id="pairing-link"></p>
       <div class="acts-end"><button type="button" class="btn" id="pairing-done">Done</button></div>
+    </div>
+    <div id="dav">
+      <div class="head">
+        <div><h2>Calendars and contacts</h2><p class="note" id="dav-note"></p></div>
+        <button type="button" class="btn" id="pw-open"><svg class="i"><use href="#i-plus"/></svg>Make an App Password</button>
+      </div>
+      <ul id="app-passwords" hidden></ul>
+      <form class="card" id="pw-make" hidden>
+        <h3>Make an app password</h3>
+        <p class="note" style="margin:0">One for each app, so you can revoke one without the others.</p>
+        <label for="pw-name">App</label>
+        <input id="pw-name" placeholder="iPhone Calendar" required>
+        <p class="error" role="alert"></p>
+        <div class="acts-end"><button type="button" class="btn ghost" id="pw-cancel">Cancel</button><button class="btn accent" id="pw-go">Make Password</button></div>
+      </form>
+      <div class="card" id="pw-made" hidden>
+        <span class="tag yellow">App password</span>
+        <h3 id="pw-made-title"></h3>
+        <p class="note" style="margin:0">Type these into the app's CalDAV or CardDAV account. The password is shown this once.</p>
+        <dl class="creds">
+          <dt>Server</dt><dd id="pw-server"></dd>
+          <dt>User name</dt><dd id="pw-user"></dd>
+          <dt>Password</dt><dd id="pw-password" class="secret"></dd>
+        </dl>
+        <div class="acts-end"><button type="button" class="btn" id="pw-done">Done</button></div>
+      </div>
     </div>
     <p class="error" role="alert"></p>
   </section>
@@ -485,8 +517,88 @@ async function load() {
     li.append(icon(d.kind === "phone" ? "phone" : "computer"), text, acts, edit);
     list.append(li);
   }
+  await passwords(me);
   show("paired");
 }
+
+// Calendars and contacts: where other apps sign in, and their app passwords. Rivet Calendar on a paired computer needs none.
+async function passwords(me) {
+  $("dav-note").textContent = "Phones' calendar and contacts apps, DAVx5 and Thunderbird sign in at " + location.origin + "/dav with your name and an app password. Rivet Calendar on a paired computer needs none: add a Rivet Cloud account in it.";
+  $("pw-open").hidden = me.device.scope !== "full";
+  const { app_passwords } = await api("GET", "/api/v1/app-passwords");
+  const list = $("app-passwords");
+  list.hidden = app_passwords.length === 0;
+  list.replaceChildren();
+  for (const p of app_passwords) {
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    text.className = "text";
+    const name = document.createElement("span");
+    name.className = "ttl";
+    name.textContent = p.name;
+    const sub = document.createElement("span");
+    sub.className = "sub";
+    sub.textContent = "Made " + ago(p.created) + " · " + (p.last_used ? "used " + ago(p.last_used) : "not used yet");
+    text.append(name, sub);
+    const acts = document.createElement("span");
+    acts.className = "acts";
+    const keep = document.createElement("button");
+    keep.className = "btn ghost";
+    keep.textContent = "Keep It";
+    keep.hidden = true;
+    keep.onclick = () => passwords(me).catch((e) => fail($("paired"), e));
+    const revoke = document.createElement("button");
+    revoke.className = "btn";
+    revoke.textContent = "Revoke";
+    revoke.hidden = me.device.scope !== "full";
+    revoke.onclick = async () => {
+      if (revoke.dataset.sure !== "yes") {
+        revoke.dataset.sure = "yes";
+        revoke.textContent = "Revoke Password";
+        revoke.className = "btn danger";
+        keep.hidden = false;
+        li.classList.add("sure");
+        name.textContent = "Revoke the password for " + p.name + "?";
+        sub.textContent = p.name + " is signed out at once and needs a new password to sync again.";
+        return;
+      }
+      try {
+        await api("DELETE", "/api/v1/app-passwords/" + p.id);
+        await passwords(me);
+      } catch (e) { fail($("paired"), e); }
+    };
+    acts.append(keep, revoke);
+    li.append(icon("key"), text, acts);
+    list.append(li);
+  }
+}
+
+$("pw-open").onclick = () => {
+  $("pw-made").hidden = true;
+  $("pw-make").hidden = false;
+  $("pw-name").value = "";
+  fail($("pw-make"), { message: "" });
+  $("pw-name").focus();
+};
+$("pw-cancel").onclick = () => { $("pw-make").hidden = true; };
+$("pw-make").onsubmit = async (ev) => {
+  ev.preventDefault();
+  $("pw-go").setAttribute("aria-busy", "true");
+  try {
+    const made = await api("POST", "/api/v1/app-passwords", { name: $("pw-name").value });
+    $("pw-make").hidden = true;
+    $("pw-made-title").textContent = "For " + made.name;
+    $("pw-server").textContent = location.origin + "/dav";
+    $("pw-user").textContent = made.user;
+    $("pw-password").textContent = made.password;
+    $("pw-made").hidden = false;
+    await load();
+  } catch (e) { fail($("pw-make"), e); } finally { $("pw-go").removeAttribute("aria-busy"); }
+};
+$("pw-done").onclick = () => {
+  $("pw-made").hidden = true;
+  $("pw-password").textContent = "";
+};
 
 $("setup").onsubmit = async (ev) => {
   ev.preventDefault();

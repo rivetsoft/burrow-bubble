@@ -42,10 +42,14 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .route("/api/v1/me", get(me))
         .route("/api/v1/devices", get(devices))
         .route("/api/v1/devices/{id}", delete(forget).patch(change_device))
+        .route("/api/v1/app-passwords", get(app_passwords).post(make_app_password))
+        .route("/api/v1/app-passwords/{id}", delete(revoke_app_password))
         .merge(crate::riveting::routes())
         .merge(crate::app::routes())
         .merge(crate::push::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
+        // Calendar and contacts items are larger than the API's bodies, so /dav has its own limit.
+        .merge(crate::dav::routes())
         .with_state(App { cloud, rivetings })
 }
 
@@ -173,6 +177,26 @@ async fn change_device(State(cloud): State<Shared>, headers: HeaderMap, Path(id)
         cloud.rename(&by, &id, name, now())?;
     }
     Ok(Json(json!({ "devices": cloud.devices(&by)? })))
+}
+
+async fn app_passwords(State(cloud): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    let by = session(&cloud, &headers)?;
+    Ok(Json(json!({ "app_passwords": lock_cloud(&cloud).app_passwords(&by)? })))
+}
+
+/// Makes an app password for a calendar or contacts app. The password is in this reply only.
+async fn make_app_password(State(cloud): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
+    let by = session(&cloud, &headers)?;
+    let (mut made, password) = lock_cloud(&cloud).make_app_password(&by, &text(&body, "name"), now())?;
+    made["password"] = Value::String(password);
+    made["user"] = Value::String(by.person_name);
+    Ok((StatusCode::CREATED, [(header::CACHE_CONTROL, "no-store")], Json(made)).into_response())
+}
+
+async fn revoke_app_password(State(cloud): State<Shared>, headers: HeaderMap, Path(id): Path<String>) -> Result<StatusCode, Error> {
+    let by = session(&cloud, &headers)?;
+    lock_cloud(&cloud).revoke_app_password(&by, &id, now())?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]

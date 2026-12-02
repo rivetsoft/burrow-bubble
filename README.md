@@ -35,9 +35,37 @@ Here now:
   on your computer, run by the same code, with every change sent to your devices as it happens.
   See [Rivets on the server](#rivets-on-the-server).
 - **The Rivet app for phones.** See [On your phone](#on-your-phone).
+- **Calendars and contacts.** See [Calendars and contacts](#calendars-and-contacts).
 
-Not yet, each in its own later version: Rivet computers on the server,
-calendars and contacts, bookmarks, Notes and settings sync, teammates and sharing.
+Not yet, each in its own later version: Rivet computers on the server, bookmarks, Notes and
+settings sync, teammates and sharing. Calendars and contacts don't have free/busy or invitations
+between people yet.
+
+## Calendars and contacts
+
+Rivet Cloud is a CalDAV and CardDAV server at `/dav`, with `/.well-known/caldav` and
+`/.well-known/carddav` leading there, so most apps find it from the server's address alone. It
+starts you with one calendar (Personal) and one address book (Contacts); apps can add more.
+
+- **Rivet Calendar** on a paired computer: Add a Rivet Cloud Account in the calendars' + menu. It
+  signs in as that computer, so there's no password, and syncs both ways like any CalDAV account. A
+  computer that isn't paired yet can be paired there with a code.
+- **Phones and other apps** (iPhone's Calendar and Contacts, DAVx5, Thunderbird, GNOME Calendar,
+  vdirsyncer): on the server's page in a computer's browser, Make an App Password, one for each app.
+  Sign in with the server's address followed by `/dav`, your name as the user name, and that
+  password. It's shown once, and it opens `/dav` and nothing else. Revoke it there when you stop
+  using the app.
+- **The phone app's Calendar tab** shows the next two weeks, read only.
+
+Each calendar and address book is a plain folder in your instance (`instances/ID/calendars/NAME/`
+and `contacts/NAME/`), one `.ics` or `.vcf` file for each event or contact, with `displayname` and
+`color` beside them: the layout Rivet Calendar, khal, vdirsyncer and Radicale use. An item's ETag
+is the hash of its file, so editing a file on the server by hand is a change apps pick up. A deleted
+calendar or address book goes to `trash/` in the data folder for 30 days.
+
+Apps sync with ETags (a change made over an old version is refused, and the app fetches the new
+one) and sync tokens, so they fetch only what changed. A query for a time range answers with every
+event of the kind asked for, and the app picks; phones and DAVx5 handle that.
 
 ## On your phone
 
@@ -213,6 +241,12 @@ its own script can't read.
 | `DELETE /api/v1/push` | Turns this device's notifications off |
 | `DELETE /api/v1/devices/ID/push` | Turns a device's notifications off; a phone may turn off only its own |
 | `POST /api/v1/push/looking` | `{"conv"}`: the conversation on this device's screen, so none of its notifications arrive there; `null` when none is |
+| `GET /api/v1/app-passwords` | Your app passwords: name, when made and last used, never the password |
+| `POST /api/v1/app-passwords` | `{"name"}`, from a computer: makes an app password for /dav; the reply has it, its `user` name, once |
+| `DELETE /api/v1/app-passwords/ID` | From a computer: revokes one at once |
+| `GET /api/v1/calendar` | `?from=YYYY-MM-DD&days=N` (up to 62): your calendars and their events in those days. Timed events are UTC instants; all-day ones are dates |
+| `/dav/` | CalDAV and CardDAV: `Authorization: Bearer` with a device's token, or Basic with your name and an app password. The page's cookie isn't taken |
+| `/.well-known/caldav`, `/.well-known/carddav` | Lead to `/dav/` |
 | `GET /app/` | The Rivet app for phones, with its manifest, icons and service worker |
 | `GET /app/faces/RRGGBB.svg` | A Rivet's face in its color |
 

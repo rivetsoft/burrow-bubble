@@ -185,6 +185,11 @@ a { color: var(--link); }
 .empty .big-ic .i { width: 28px; height: 28px; }
 [data-look="retro"] .empty .big-ic { border: 2px solid var(--outline); box-shadow: 3px 3px 0 var(--hard); border-radius: var(--r-xs); background: var(--yellow); color: var(--ink); }
 .gap { height: 20px; }
+.item.calev { min-height: 52px; }
+.item.calev:hover, .item.calev:active { background: none; }
+.calev .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; margin: 0 2px 0 6px; }
+[data-look="retro"] .calev .dot { border: 1.5px solid var(--outline); border-radius: var(--r-xs); width: 12px; height: 12px; }
+.foot { margin: 16px 20px 0; font-size: 13px; text-align: center; }
 
 /* Chat */
 .conv { padding: 14px 14px 8px; display: flex; flex-direction: column; gap: 12px; }

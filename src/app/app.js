@@ -20,6 +20,7 @@ const ICONS = {
   door: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  cal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
 };
 const I = (n, cls) => '<svg class="i' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[n] || "") + "</svg>";
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -30,6 +31,7 @@ const S = {
   me: null, // { person, device }
   ov: null, // the overview: person, rivets, rooms, busy
   board: null,
+  cal: null, // the next two weeks: { calendars, events }
   convs: {}, // conv key -> { title, count, lines: { index: line }, from }
   asks: {}, // Rivet id or name -> { sentence, kind }
   tab: "rivets",
@@ -104,6 +106,7 @@ async function refresh() {
     for (const key of Object.keys(S.convs)) if (key !== S.conv) delete S.convs[key];
     if (S.conv) await loadConv(S.conv);
     if (S.tab === "board") await loadBoard();
+    if (S.tab === "calendar") await loadCalendar();
     follow(ov.event);
   } catch (e) {
     if (e.status === 401) return signedOut();
@@ -203,6 +206,14 @@ async function loadConv(key) {
   const lines = {};
   for (const l of page.lines) lines[l.index] = l.line;
   S.convs[key] = { title: page.title, count: page.count, lines, from };
+}
+
+// The next two weeks of the person's calendars on the server, read only. The server is asked from
+// the day before, as its days may start hours before or after this phone's.
+async function loadCalendar() {
+  const from = new Date(Date.now() - 864e5);
+  const day = from.getFullYear() + "-" + String(from.getMonth() + 1).padStart(2, "0") + "-" + String(from.getDate()).padStart(2, "0");
+  S.cal = await api("GET", "/api/v1/calendar?from=" + day + "&days=16");
 }
 
 async function loadBoard() {
@@ -327,6 +338,8 @@ function draw() {
 
   app.innerHTML = S.conv ? chatScreen() : '<div class="app"><div class="main">' + tabScreen() + "</div>" + tabBar() + "</div>";
   app.dataset.view = S.conv ? "c:" + S.conv : "t:" + S.tab;
+  // Each calendar's color, set here since the page's policy allows no inline styles.
+  for (const dot of app.querySelectorAll(".dot[data-color]")) if (dot.dataset.color) dot.style.background = dot.dataset.color;
 
   const scroll = $(".scroll");
   if (scroll) scroll.scrollTop = S.conv && (pinned || !sameView) ? scroll.scrollHeight : sameView ? keep : 0;
@@ -347,7 +360,7 @@ function offlineBanner() {
 function tabBar() {
   const asks = rivets().filter((r) => askFor(r)).length;
   const tab = (id, icon, label, badge) => '<button role="tab" data-act="tab" data-tab="' + id + '" aria-selected="' + (S.tab === id) + '"><span class="ic">' + I(icon) + "</span>" + label + (badge ? '<span class="badge">' + badge + "</span>" : "") + "</button>";
-  return '<nav class="tabs" role="tablist">' + tab("rivets", "chat", "Rivets", asks) + tab("board", "board", "Board") + tab("server", "server", "Server") + "</nav>";
+  return '<nav class="tabs" role="tablist">' + tab("rivets", "chat", "Rivets", asks) + tab("board", "board", "Board") + tab("calendar", "cal", "Calendar") + tab("server", "server", "Server") + "</nav>";
 }
 
 function bar(title, sub, extra) {
@@ -356,6 +369,7 @@ function bar(title, sub, extra) {
 
 function tabScreen() {
   if (S.tab === "board") return bar("Board") + offlineBanner() + '<div class="scroll">' + boardList() + "</div>";
+  if (S.tab === "calendar") return bar("Calendar") + offlineBanner() + '<div class="scroll">' + agenda() + "</div>";
   if (S.tab === "server") return bar("Server") + offlineBanner() + '<div class="scroll">' + serverPage() + "</div>";
   return bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "") + offlineBanner() + '<div class="scroll">' + roster() + "</div>";
 }
@@ -414,6 +428,43 @@ function boardList() {
     h += "</div>";
   });
   return h + "</div>";
+}
+
+// Events by this phone's days: all-day ones on each day they cover, timed ones at this phone's
+// time (the server sends those as instants), floating ones at the time written.
+function agenda() {
+  if (!S.cal) return '<div class="empty"><div class="spin"></div></div>';
+  const key = (d) => d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = new Map();
+  for (let i = 0; i < 14; i++) days.set(key(new Date(today.getFullYear(), today.getMonth(), today.getDate() + i)), []);
+  const local = (s) => (s.length === 10 ? new Date(s + "T00:00:00") : new Date(s));
+  for (const ev of S.cal.events || []) {
+    const start = local(ev.start), end = local(ev.end);
+    if (ev.all_day) {
+      for (const d = new Date(start); d < end || +d === +start; d.setDate(d.getDate() + 1)) if (days.has(key(d))) days.get(key(d)).push({ ev, start });
+    } else if (days.has(key(start))) days.get(key(start)).push({ ev, start, end });
+  }
+  const time = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  let h = "", n = 0;
+  for (const [k, list] of days) {
+    if (!list.length) continue;
+    list.sort((a, b) => (b.ev.all_day - a.ev.all_day) || a.start - b.start);
+    const d = new Date(Math.floor(k / 10000), (Math.floor(k / 100) % 100) - 1, k % 100);
+    const offset = Math.round((d - today) / 864e5);
+    const name = d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+    h += '<div class="hd c' + (n++ % 4) + '"><span class="t">' + esc(offset === 0 ? "Today · " + name : offset === 1 ? "Tomorrow · " + name : name) + '</span></div><div class="boxed">';
+    for (const { ev, start, end } of list) {
+      const cal = (S.cal.calendars || [])[ev.calendar] || {};
+      const color = /^#[0-9a-f]{6}$/i.test(cal.color || "") ? cal.color : "";
+      const when = ev.all_day ? "All day" : time(start) + " – " + time(end);
+      h += '<div class="item calev"><span class="dot" data-color="' + color + '"></span><span class="grow"><span class="ttl ell block">' + esc(ev.summary || "Untitled event") + '</span><span class="sub ell block">' + esc([when, ev.location, cal.name].filter(Boolean).join(" · ")) + "</span></span></div>";
+    }
+    h += "</div>";
+  }
+  if (!h) return '<div class="empty"><div class="big-ic">' + I("cal") + '</div><div class="ttl">Nothing in the next two weeks</div><p class="muted">Events from Rivet Calendar\'s Rivet Cloud account, and from calendar apps signed in with an app password, show here.</p></div>';
+  return h + '<p class="muted foot">Add and change events in Rivet Calendar or your phone\'s calendar app.</p><div class="gap"></div>';
 }
 
 function serverPage() {
@@ -617,6 +668,7 @@ app.addEventListener("click", async (e) => {
     draw();
     if (S.tab === "board") await loadBoard().then(draw, (err) => toast(err.message));
     if (S.tab === "server") await loadPush().then(draw, () => {});
+    if (S.tab === "calendar") await loadCalendar().then(draw, (err) => toast(err.message));
     return;
   }
   if (act === "send") return send();

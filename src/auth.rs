@@ -162,12 +162,15 @@ pub struct Cloud {
     setup: Option<(String, i64)>,
     setup_misses: Misses,
     pair_misses: Misses,
+    /// Wrong app passwords, per user name, so one client with an old password can't lock
+    /// out everyone else.
+    password_misses: std::collections::HashMap<String, Misses>,
 }
 
 impl Cloud {
     pub fn open(data: PathBuf, now: i64) -> Result<Cloud, String> {
         let db = store::open(&data, now)?;
-        let mut cloud = Cloud { data, db, random: SystemRandom::new(), setup: None, setup_misses: Misses::default(), pair_misses: Misses::default() };
+        let mut cloud = Cloud { data, db, random: SystemRandom::new(), setup: None, setup_misses: Misses::default(), pair_misses: Misses::default(), password_misses: Default::default() };
         if !cloud.has_owner().map_err(|e| format!("{e:?}"))? {
             cloud.new_setup_code(now, false);
         }
@@ -433,6 +436,66 @@ impl Cloud {
         Ok(())
     }
 
+    /// Makes an app password for a calendar or contacts app, shown once: 24 random letters in
+    /// groups of four, easy to type on a phone. Only a computer may make one, as only a computer
+    /// may pair a device.
+    pub fn make_app_password(&mut self, by: &Session, name: &str, now: i64) -> Result<(Value, String), Error> {
+        if by.scope != Scope::Full {
+            return Err(Error::Forbidden("A phone can't make app passwords. Make them from a computer.".into()));
+        }
+        let name = clean_name(name, "The app's name")?;
+        let letters: Vec<char> = (0..24).map(|_| (b'a' + self.number(26) as u8) as char).collect();
+        let password = letters.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join("-");
+        let id = self.id();
+        self.db.execute("INSERT INTO app_passwords (id, person, name, digest, created) VALUES (?1, ?2, ?3, ?4, ?5)", params![id, by.person, name, hash(&password), now])?;
+        self.audit(now, Some(&by.person), Some(&by.device), "made an app password", &name);
+        Ok((json!({ "id": id, "name": name, "created": now, "last_used": 0 }), password))
+    }
+
+    /// The person's app passwords, newest first, without the passwords.
+    pub fn app_passwords(&self, by: &Session) -> Result<Value, Error> {
+        let mut stmt = self.db.prepare("SELECT id, name, created, last_used FROM app_passwords WHERE person = ?1 ORDER BY created DESC, id")?;
+        let rows = stmt.query_map([&by.person], |r| Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "created": r.get::<_, i64>(2)?, "last_used": r.get::<_, i64>(3)? })))?;
+        Ok(Value::Array(rows.collect::<Result<_, _>>()?))
+    }
+
+    /// Revokes an app password: the app using it is signed out at once.
+    pub fn revoke_app_password(&mut self, by: &Session, id: &str, now: i64) -> Result<(), Error> {
+        if by.scope != Scope::Full {
+            return Err(Error::Forbidden("A phone can't revoke app passwords. Revoke them from a computer.".into()));
+        }
+        if self.db.execute("DELETE FROM app_passwords WHERE id = ?1 AND person = ?2", params![id, by.person])? == 0 {
+            return Err(Error::NotFound);
+        }
+        self.audit(now, Some(&by.person), Some(&by.device), "revoked an app password", id);
+        Ok(())
+    }
+
+    /// The name and instance of the person a user name and app password sign in as, for /dav
+    /// only. The user name is the person's name, in any case.
+    pub fn app_password_login(&mut self, user: &str, password: &str, now: i64) -> Result<(String, Option<String>), Error> {
+        let key = user.trim().to_lowercase();
+        self.password_misses.entry(key.clone()).or_default().check(now)?;
+        let found: Option<(String, Option<String>, String)> = self.db.query_row("SELECT a.id, p.instance, p.name FROM app_passwords a JOIN people p ON p.id = a.person WHERE a.digest = ?1", [hash(password.trim())], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+        match found {
+            Some((id, instance, name)) if name.to_lowercase() == key => {
+                self.password_misses.remove(&key);
+                self.db.execute("UPDATE app_passwords SET last_used = ?1 WHERE id = ?2", params![now, id])?;
+                Ok((name, instance))
+            }
+            _ => {
+                self.password_misses.entry(key).or_default().miss(now);
+                Err(Error::Unauthorized)
+            }
+        }
+    }
+
+    /// The database, for the parts of the server that keep their own bookkeeping in it (/dav's
+    /// sync journal).
+    pub(crate) fn db(&self) -> &Connection {
+        &self.db
+    }
+
     fn audit(&self, now: i64, person: Option<&str>, device: Option<&str>, action: &str, detail: &str) {
         let _ = self.db.execute("INSERT INTO audit (at, person, device, action, detail) VALUES (?1, ?2, ?3, ?4, ?5)", params![now, person, device, action, detail]);
     }
@@ -474,7 +537,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn hash(s: &str) -> String {
+pub(crate) fn hash(s: &str) -> String {
     hex(digest(&SHA256, s.as_bytes()).as_ref())
 }
 

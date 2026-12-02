@@ -7,6 +7,7 @@
 
 mod app;
 mod auth;
+mod dav;
 mod engines;
 mod http;
 mod push;

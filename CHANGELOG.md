@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Your calendars and contacts on your server.** Rivet Cloud is now a calendar and contacts server
+  (CalDAV and CardDAV) at your server's address followed by /dav. Rivet Calendar adds it as a
+  Rivet Cloud account with no password. Phones' calendar and contacts apps, DAVx5 and Thunderbird
+  sign in with your name and an app password made on the server's page, one for each app, shown
+  once and revocable. Calendars are kept as plain .ics folders that khal and vdirsyncer can read,
+  and a deleted one is kept in the server's trash for 30 days. Free/busy and invitations between
+  people aren't there yet.
+- **A Calendar tab in the phone app** shows the next two weeks of your calendars on the server.
 - **Notifications on your phone.** Turn them on in the app's Server tab, and your phone shows one
   when a Rivet answers you or needs you, even with the app closed. A notification names the Rivet
   and says what happened, never what it wrote. None arrives for the chat you have open. The
