@@ -173,7 +173,7 @@ fn subscription(body: &Value, headers: &HeaderMap) -> Result<Subscription, Error
     let bad = || Error::BadRequest("That isn't a notification subscription this server can use.".into());
     let host = endpoint.strip_prefix("https://").or_else(|| endpoint.strip_prefix("http://127.0.0.1:").filter(|_| cfg!(test)).map(|_| "127.0.0.1")).ok_or_else(bad)?;
     let host = host.split(['/', '?', '#']).next().unwrap_or_default();
-    if endpoint.len() > 1024 || host.is_empty() || host.contains('@') || (!cfg!(test) && (host.starts_with('[') || host.split(':').next().is_some_and(|h| h == "localhost" || h.parse::<std::net::Ipv4Addr>().is_ok()))) {
+    if endpoint.len() > 1024 || !public_host(host) {
         return Err(bad());
     }
     let sub = Subscription { endpoint, p256dh: get(&body["keys"]["p256dh"]), auth: get(&body["keys"]["auth"]), origin: headers.get("origin").and_then(|v| v.to_str().ok()).unwrap_or_default().chars().take(200).collect() };
@@ -266,6 +266,16 @@ fn keys(shared: &[u8], auth: &[u8], ua_public: &[u8], as_public: &[u8], salt: &[
     expand(&prk, &[b"Content-Encoding: aes128gcm\0"], &mut cek)?;
     expand(&prk, &[b"Content-Encoding: nonce\0"], &mut nonce)?;
     Ok((cek, nonce))
+}
+
+/// A push service's host: a name, never credentials, this machine or a bare address (which a
+/// person could point at something on the server's own network). Tests use a loopback service.
+fn public_host(host: &str) -> bool {
+    let name = host.split(':').next().unwrap_or_default();
+    if host.is_empty() || host.contains('@') {
+        return false;
+    }
+    cfg!(test) || !(host.starts_with('[') || name == "localhost" || name.parse::<std::net::Ipv4Addr>().is_ok())
 }
 
 fn origin_of(url: &str) -> Option<String> {
