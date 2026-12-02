@@ -61,7 +61,7 @@ function rivetingScreen() {
 function rvSide() {
   const views = [["chat", "chat", "Chat", !!S.conv], ["board", "board", "Board", true], ["memory", "brain", "Memory", !!whoseOf()]];
   let h = '<aside class="pane side rv-side"><nav class="rv-views" aria-label="Views">';
-  for (const [id, icon, label, on] of views) h += '<button data-act="rv-view" data-view="' + id + '"' + (on ? "" : " disabled") + ' aria-current="' + (RV.view === id) + '">' + I(icon) + "<span>" + label + "</span></button>";
+  for (const [id, icon, label, on] of views) h += '<button class="btn ghost icon" data-act="rv-view" data-view="' + id + '" title="' + label + '" aria-label="' + label + '"' + (on ? "" : " disabled") + ' aria-current="' + (RV.view === id) + '">' + I(icon) + "</button>";
   h += '</nav><div class="scroll" id="roster">';
   if (!S.ov) return h + '<div class="empty"><div class="spin"></div></div></div></aside>';
   if (S.ov.none) return h + '<p class="muted pad">' + esc(S.ov.none) + "</p></div></aside>";

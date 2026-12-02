@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- **Riveting in the browser.** In a wide window, Rivets is laid out like Riveting: the views,
-  your Rivets and rooms, and your archived Rivets on the left, the chat in the middle, and the open
+- **Riveting in the browser.** In a wide window, Rivets is laid out like Riveting: a row of icons
+  for the views, your Rivets and rooms, and your archived Rivets on the left, the chat in the middle, and the open
   Rivet's details on the right, saved as you change them. Chats show reasoning, messages between
   Rivets, attachments and reactions; rooms offer @names; search finds messages in a chat. Add
   Rivets, make and change rooms, archive and restore Rivets, and read and change a Rivet's or a

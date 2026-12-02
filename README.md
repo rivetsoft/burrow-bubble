@@ -224,8 +224,8 @@ Notes, Calendar and Bookmarks) and, at its foot, a cog that opens Preferences. R
 Rivets and rooms beside the open chat; Notes shows the vaults, the notes and the open note side by
 side; the board's columns sit side by side. A narrower window gets the phone's tabs.
 
-**Rivets** in a wide window is laid out like Riveting's window. On the left are the views (Chat,
-Board and Memory), then your Rivets and rooms, each with a + to add one, and your archived Rivets
+**Rivets** in a wide window is laid out like Riveting's window. On the left is a row of icons for
+the views (Chat, Board and Memory, each named when you point at it), then your Rivets and rooms, each with a + to add one, and your archived Rivets
 in a list that folds open. Archive, or Restore and Delete for an archived Rivet, sit at the foot.
 The chat shows each Rivet's face and name, how long it thought (click to read its reasoning), the
 messages two Rivets sent each other folded under one line, attachments, reactions (add one from

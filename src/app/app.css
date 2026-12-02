@@ -507,11 +507,11 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 
 /* Riveting in a wide window (riveting.js): views and conversations on the left, the chat, and the open Rivet's details. */
 .rv-side { width: 300px; }
-.rv-views { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px 6px; border-bottom: var(--line-w) solid var(--line); }
-.rv-views button { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; color: var(--fg); font-size: 14px; text-align: left; }
-.rv-views button:hover:not([disabled]) { background: var(--faint); }
-.rv-views button[aria-current="true"] { background: var(--sel); color: var(--strong); font-weight: 600; }
-.rv-views button[disabled] { color: var(--weak); opacity: .6; cursor: default; }
+.rv-views { display: flex; gap: 4px; padding: 8px 10px; border-bottom: var(--line-w) solid var(--line); }
+.rv-views .btn.icon { width: 40px; min-height: 36px; border-radius: var(--r-sm); color: var(--fg); }
+.rv-views .btn.icon:hover:not([disabled]) { background: var(--faint); }
+.rv-views .btn[aria-current="true"] { background: var(--sel); color: var(--strong); }
+.rv-views .btn[disabled] { color: var(--weak); }
 .rv-hd { margin: 16px 10px 4px 14px; min-height: 28px; }
 .rv-plus.btn.icon { width: 30px; min-height: 30px; }
 .rv-plus .i { width: 18px; height: 18px; }
@@ -583,7 +583,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .rv-members { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow: auto; border: var(--line-w) solid var(--line); border-radius: var(--r-sm); padding: 4px; }
 .rv-member { display: flex; align-items: center; gap: 10px; padding: 4px 6px; border-radius: var(--r-sm); font-size: 14px; }
 .rv-member:hover { background: var(--faint); }
-[data-look="retro"] .rv-views button[aria-current="true"], [data-look="retro"] .rv-row[aria-current="true"] { box-shadow: var(--lift-sm) var(--lift-sm) 0 var(--hard); border: var(--line-w) solid var(--outline); }
+[data-look="retro"] .rv-views .btn[aria-current="true"], [data-look="retro"] .rv-row[aria-current="true"] { box-shadow: var(--lift-sm) var(--lift-sm) 0 var(--hard); border: var(--line-w) solid var(--outline); }
 [data-look="retro"] .rv-swatch { border-color: var(--outline); }
 [data-look="retro"] .rv-picker, [data-look="retro"] .rv-mentions { box-shadow: var(--lift-sm) var(--lift-sm) 0 var(--hard); border-color: var(--outline); }
 
