@@ -63,9 +63,9 @@ function rvSide() {
   if (!S.ov) return h + '<div class="empty"><div class="spin"></div></div></div></aside>';
   if (S.ov.none) return h + '<p class="muted pad">' + esc(S.ov.none) + "</p></div></aside>";
   const shown = rivets().filter((x) => !x.archived);
-  h += rvHeading("Rivets", 0, computer() ? ["rv-add", "Add a Rivet", true] : null);
+  h += rvHeading("Rivets", 0, computer() ? ["rv-add", "Add a Rivet", true] : null, shown.length ? ["rv-section-new", "New Section", true, "folder-new"] : null);
   if (!shown.length) h += '<p class="rv-none">No Rivets yet. ' + (computer() ? "Add one to start a chat." : "Add one from a paired computer.") + "</p>";
-  for (const x of shown) h += rvRow(x.conv, [x], x.name, x.title, x, askFor(x));
+  h += rvGrouped((x, group, i) => rvRow(x.conv, [x], x.name, x.title, x, askFor(x), false, [group, i, x.id]));
   const rooms = S.ov.rooms || [];
   h += rvHeading("Rooms", 1, computer() ? ["rv-room", shown.length >= 2 ? "New Room" : "A room needs two Rivets or more", shown.length >= 2] : null);
   if (!rooms.length) h += '<p class="rv-none">No rooms yet. A room is a chat with several Rivets at once.</p>';
@@ -81,15 +81,17 @@ function rvSide() {
   return h + '<div class="gap"></div></div>' + rvFoot() + "</aside>";
 }
 
-function rvHeading(text, n, add) {
-  const button = add ? '<button class="btn ghost icon rv-plus" data-act="' + add[0] + '" title="' + esc(add[1]) + '" aria-label="' + esc(add[1]) + '"' + (add[2] ? "" : " disabled") + ">" + I("plus") + "</button>" : "";
-  return '<div class="hd c' + n + ' rv-hd"><span class="t">' + text + '</span><span class="grow"></span>' + button + "</div>";
+function rvHeading(text, n, add, more) {
+  const button = (b) => (b ? '<button class="btn ghost icon rv-plus" data-act="' + b[0] + '" title="' + esc(b[1]) + '" aria-label="' + esc(b[1]) + '"' + (b[2] ? "" : " disabled") + ">" + I(b[3] || "plus") + "</button>" : "");
+  return '<div class="hd c' + n + ' rv-hd"><span class="t">' + text + '</span><span class="grow"></span>' + button(more) + button(add) + "</div>";
 }
 
-function rvRow(conv, people, name, title, it, ask, dim) {
+// A row's place, [group, index, rivet id], makes it one that can be dragged and right-clicked.
+function rvRow(conv, people, name, title, it, ask, dim, place) {
   const faces = people.length > 1 ? '<span class="faces">' + people.map((p) => face(p, true)).join("") + "</span>" : face(people[0] || null, true);
+  const drag = place ? ' draggable="true" data-group="' + esc(place[0]) + '" data-i="' + place[1] + '" data-rivet="' + esc(place[2]) + '"' : "";
   return (
-    '<button class="item rv-row' + (dim ? " dim" : "") + '" data-act="open" data-conv="' + esc(conv) + '" aria-current="' + (S.conv === conv && RV.view !== "board") + '">' + faces +
+    '<button class="item rv-row' + (dim ? " dim" : "") + '" data-act="open" data-conv="' + esc(conv) + '"' + drag + ' aria-current="' + (S.conv === conv && RV.view !== "board") + '">' + faces +
     '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(name) + (title ? ' <span class="sub">' + esc(title) + "</span>" : "") + "</span>" + (it ? '<span class="sub tnum">' + when(it.last && it.last.at) + "</span>" : "") + "</span>" +
     (it ? '<span class="row"><span class="sub ell grow">' + lastLine(it) + "</span>" + (ask ? '<span class="chip warn">Needs you</span>' : "") + "</span>" : "") + "</span></button>"
   );
@@ -102,6 +104,218 @@ function rvFoot() {
   if (!r.archived) return '<div class="rv-foot"><button class="btn ghost" data-act="rv-archive">' + I("archive") + "Archive " + esc(r.name) + "…</button></div>";
   return '<div class="rv-foot"><button class="btn" data-act="rv-restore">Restore</button><button class="btn dangertext" data-act="rv-delete">' + I("trash") + "Delete…</button></div>";
 }
+
+// --- Pins and sections -------------------------------------------------------------------------
+// The person's own layout of the list, kept on the server with the Rivets so the desktop window,
+// this page and a phone show the same one. Each change sends the whole layout.
+
+const layoutNow = () => (S.ov && S.ov.layout) || { pinned: [], sections: [] };
+
+// The Rivets that show, in the layout's groups: pinned, each section, then the rest.
+function rvGroups() {
+  const L = layoutNow();
+  const live = rivets().filter((x) => !x.archived);
+  const by = (id) => live.find((x) => x.id === id);
+  const pinned = L.pinned.map(by).filter(Boolean);
+  const isPinned = (id) => L.pinned.includes(id);
+  const sections = L.sections.map((s) => ({ s, rivets: s.rivets.map(by).filter((x) => x && !isPinned(x.id)) }));
+  const unsorted = live.filter((x) => !isPinned(x.id) && !L.sections.some((s) => s.rivets.includes(x.id)));
+  return { pinned, sections, unsorted };
+}
+
+// The list in its groups, each row drawn by `row(rivet, group, index)`. A group is "pinned",
+// "s:" and a section's id, or "rest".
+function rvGrouped(row) {
+  const g = rvGroups();
+  let h = "";
+  if (g.pinned.length) h += '<div class="rv-group" data-group="pinned">Pinned</div>' + g.pinned.map((x, i) => row(x, "pinned", i)).join("");
+  for (const { s, rivets: list } of g.sections) {
+    const count = s.collapsed && list.length ? " (" + list.length + ")" : "";
+    h += '<button class="rv-fold rv-section" data-act="rv-collapse" data-section="' + esc(s.id) + '" data-group="s:' + esc(s.id) + '" aria-expanded="' + !s.collapsed + '" title="' + (s.collapsed ? "Show its Rivets" : "Hide its Rivets") + '">' + I(s.collapsed ? "next" : "down", "sm") + esc(s.name) + count + "</button>";
+    if (s.collapsed) continue;
+    if (!list.length) h += '<p class="rv-none">Drag a Rivet here, or right-click one and pick a section.</p>';
+    h += list.map((x, i) => row(x, "s:" + s.id, i)).join("");
+  }
+  if (g.unsorted.length && (g.pinned.length || g.sections.length)) h += '<div class="rv-rest" data-group="rest"></div>';
+  return h + g.unsorted.map((x, i) => row(x, "rest", i)).join("");
+}
+
+function slugOf(name) {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "section";
+}
+
+// Changes a copy of the layout, shows it at once and sends it.
+function changeLayout(change) {
+  const L = JSON.parse(JSON.stringify(layoutNow()));
+  if (change(L) === false) return;
+  S.ov.layout = L;
+  draw();
+  api("PUT", "/api/v1/riveting/layout", L).catch((e) => (toast(e.message), refresh()));
+}
+
+const unpinIn = (L, id) => (L.pinned = L.pinned.filter((p) => p !== id));
+function putIn(L, id, sid, at) {
+  unpinIn(L, id);
+  for (const s of L.sections) s.rivets = s.rivets.filter((r) => r !== id);
+  const s = L.sections.find((x) => x.id === sid);
+  if (s) s.rivets.splice(at == null ? s.rivets.length : at, 0, id);
+}
+
+// A name for a new section, or a section's new name; the problem with it, if any.
+function sectionProblem(L, name, except) {
+  if (!name) return "A section needs a name.";
+  if (L.sections.some((s) => s.id !== except && s.name.toLowerCase() === name.toLowerCase())) return "A section is already named " + name + ". Pick another name.";
+  return "";
+}
+
+function sectionWindow(section, rivet) {
+  const name = input({ required: true, maxlength: 80, placeholder: "Dev", value: section ? section.name : "" });
+  const d = dialog(section ? "Rename Section" : "New Section", [field("Name", name)], [h("button", { class: "btn accent", text: section ? "Rename" : "Make Section" }), btn("Cancel", "ghost")]);
+  onSubmit(d, async () => {
+    const text = name.value.replace(/\s+/g, " ").trim();
+    const problem = sectionProblem(layoutNow(), text, section && section.id);
+    if (problem) throw new Failed(400, problem);
+    changeLayout((L) => {
+      if (section) return void (L.sections.find((s) => s.id === section.id).name = text);
+      let id = slugOf(text);
+      for (let n = 2; L.sections.some((s) => s.id === id); n++) id = slugOf(text) + "-" + n;
+      L.sections.push({ id, name: text, rivets: [], collapsed: false });
+      if (rivet) putIn(L, rivet, id);
+    });
+  });
+}
+
+// The menu a right-click, or a long press on a phone, opens on a Rivet or a section.
+function rvMenu(x, y, items) {
+  closeMenu();
+  const menu = h("div", { class: "rv-menu", role: "menu" });
+  for (const it of items) {
+    if (it === "-") menu.append(h("div", { class: "rv-menu-line", role: "separator" }));
+    else if (it.label) menu.append(h("div", { class: "rv-menu-label", text: it.label }));
+    else menu.append(h("button", { class: "rv-menu-item", role: it.checked != null ? "menuitemradio" : "menuitem", "aria-checked": it.checked != null ? String(it.checked) : null, disabled: !!it.off, text: it.text, onclick: () => (closeMenu(), it.go()) }));
+  }
+  document.body.append(menu);
+  menu.style.left = Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4)) + "px";
+  menu.style.top = Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4)) + "px";
+  const first = menu.querySelector("button:not([disabled])");
+  if (first) first.focus();
+}
+
+function closeMenu() {
+  for (const m of document.querySelectorAll(".rv-menu")) m.remove();
+}
+
+function rivetMenu(id) {
+  const L = layoutNow();
+  const pinned = L.pinned.includes(id);
+  const current = (L.sections.find((s) => s.rivets.includes(id)) || {}).id;
+  const items = [{ text: pinned ? "Unpin" : "Pin", go: () => changeLayout((L) => (pinned ? unpinIn(L, id) : L.pinned.push(id))) }, "-", { label: "Move to section" }];
+  for (const s of L.sections) items.push({ text: s.name, checked: s.id === current && !pinned, go: () => changeLayout((L) => putIn(L, id, s.id)) });
+  if (current) items.push({ text: "No Section", go: () => changeLayout((L) => putIn(L, id, null)) });
+  items.push({ text: "New Section…", go: () => sectionWindow(null, id) });
+  return items;
+}
+
+function sectionMenu(sid) {
+  const L = layoutNow();
+  const i = L.sections.findIndex((s) => s.id === sid);
+  const swap = (j) => changeLayout((L) => void L.sections.splice(j, 0, L.sections.splice(i, 1)[0]));
+  return [
+    { text: "Rename…", go: () => sectionWindow(L.sections[i]) },
+    { text: "Move Up", off: i === 0, go: () => swap(i - 1) },
+    { text: "Move Down", off: i === L.sections.length - 1, go: () => swap(i + 1) },
+    "-",
+    { text: "Delete Section", go: () => changeLayout((L) => void L.sections.splice(i, 1)) },
+  ];
+}
+
+// The menu for what's under the pointer, if it's a Rivet's row or a section's heading.
+function menuAt(target, x, y) {
+  const row = target.closest("[data-rivet]");
+  const sec = target.closest(".rv-section");
+  if (!row && !sec) return false;
+  rvMenu(x, y, row ? rivetMenu(row.dataset.rivet) : sectionMenu(sec.dataset.section));
+  return true;
+}
+
+// A Rivet dropped on a group, before the row that was at `at` in it; as the desktop window does.
+function dropRivet(id, group, at) {
+  const g = rvGroups();
+  const shown = (group === "pinned" ? g.pinned : group.startsWith("s:") ? (g.sections.find((x) => "s:" + x.s.id === group) || { rivets: [] }).rivets : []).map((x) => x.id);
+  const from = shown.indexOf(id);
+  if (from >= 0 && from < at) at--;
+  const before = shown.filter((r) => r !== id)[at];
+  changeLayout((L) => {
+    if (group === "pinned") {
+      unpinIn(L, id);
+      const i = L.pinned.indexOf(before);
+      return void L.pinned.splice(i < 0 ? L.pinned.length : i, 0, id);
+    }
+    if (group === "rest") return putIn(L, id, null);
+    const s = L.sections.find((x) => "s:" + x.id === group);
+    const i = s.rivets.filter((r) => r !== id).indexOf(before);
+    putIn(L, id, s.id, i < 0 ? null : i);
+  });
+}
+
+let dragging = "";
+let pressed = 0;
+let longPressed = false;
+rvRoot.addEventListener("contextmenu", (e) => {
+  if (menuAt(e.target, e.clientX, e.clientY)) e.preventDefault();
+});
+// A long press on a phone, where there's no right-click.
+rvRoot.addEventListener("touchstart", (e) => {
+  const t = e.touches[0];
+  clearTimeout(pressed);
+  pressed = setTimeout(() => (longPressed = menuAt(e.target, t.clientX, t.clientY)), 550);
+}, { passive: true });
+// The press that opened a menu doesn't also open the chat.
+rvRoot.addEventListener("click", (e) => {
+  if (!longPressed) return;
+  longPressed = false;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+for (const ev of ["touchend", "touchmove", "touchcancel"]) rvRoot.addEventListener(ev, () => clearTimeout(pressed), { passive: true });
+document.addEventListener("pointerdown", (e) => !e.target.closest(".rv-menu") && closeMenu());
+document.addEventListener("keydown", (e) => e.key === "Escape" && closeMenu());
+rvRoot.addEventListener("dragstart", (e) => {
+  const row = e.target.closest && e.target.closest("[data-rivet]");
+  if (!row) return;
+  dragging = row.dataset.rivet;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", row.querySelector(".ttl") ? row.querySelector(".ttl").textContent : dragging);
+});
+// Where a drop would go: the group, the place in it, and the element to mark.
+function dropAt(e) {
+  const el = e.target.closest && e.target.closest("[data-group]");
+  if (!el || !dragging) return null;
+  if (!el.dataset.rivet) return { group: el.dataset.group, at: Infinity, el, below: true };
+  const r = el.getBoundingClientRect();
+  const below = e.clientY > r.top + r.height / 2;
+  return { group: el.dataset.group, at: +el.dataset.i + (below ? 1 : 0), el, below };
+}
+function unmark() {
+  for (const m of rvRoot.querySelectorAll(".drop-above, .drop-below")) m.classList.remove("drop-above", "drop-below");
+}
+rvRoot.addEventListener("dragover", (e) => {
+  const d = dropAt(e);
+  unmark();
+  if (!d) return;
+  e.preventDefault();
+  d.el.classList.add(d.below ? "drop-below" : "drop-above");
+});
+rvRoot.addEventListener("drop", (e) => {
+  const d = dropAt(e);
+  unmark();
+  if (!d) return;
+  e.preventDefault();
+  const id = dragging;
+  dragging = "";
+  dropRivet(id, d.group, d.at);
+});
+rvRoot.addEventListener("dragend", () => ((dragging = ""), unmark()));
 
 // --- The middle --------------------------------------------------------------------------------
 
@@ -124,7 +338,10 @@ function rvHeader(search) {
   if (search) tools += '<label class="rv-search">' + I("search", "sm") + '<input class="input" id="rv-search" type="search" placeholder="Search this chat" aria-label="Search this chat" value="' + esc(RV.query) + '"></label>';
   if (room && computer()) tools += '<button class="btn ghost icon" data-act="rv-room-settings" title="Room Settings" aria-label="Room Settings">' + I("cog") + "</button>";
   if (detailsRivet() && fitsDetails()) tools += '<button class="btn ghost icon" data-act="rv-details" title="' + (RV.details ? "Hide the details" : "Show the details") + '" aria-label="Details" aria-pressed="' + RV.details + '">' + I("sidebar") + "</button>";
-  return '<header class="top rv-top">' + faces + '<h1 class="titles"><span class="ell">' + esc(title) + "</span>" + (sub ? '<span class="muted ell">' + esc(sub) + "</span>" : "") + "</h1>" + tools + "</header>";
+  let who = faces + '<h1 class="titles"><span class="ell">' + esc(title) + "</span>" + (sub ? '<span class="muted ell">' + esc(sub) + "</span>" : "") + "</h1>";
+  // The Rivet's name opens and closes its details, as the button at the right does.
+  if (detailsRivet() && fitsDetails()) who = '<button class="rv-who" data-act="rv-details" title="' + (RV.details ? "Hide the details" : "Show the details") + '" aria-expanded="' + RV.details + '">' + who + I(RV.details ? "next" : "down", "sm") + "</button>";
+  return '<header class="top rv-top">' + who + '<span class="grow"></span>' + tools + "</header>";
 }
 
 function rvChat() {
@@ -491,6 +708,11 @@ async function rvClick(act, el) {
   if (act === "rv-room") return roomWindow(null);
   if (act === "rv-room-settings") return roomWindow(openRoom());
   if (act === "rv-archived") return (RV.archived = !RV.archived), draw();
+  if (act === "rv-section-new") return sectionWindow(null);
+  if (act === "rv-collapse") return changeLayout((L) => {
+    const s = L.sections.find((x) => x.id === el.dataset.section);
+    if (s) s.collapsed = !s.collapsed;
+  });
   if (act === "rv-details") return (RV.details = !RV.details), remember(DETAILS, RV.details), draw();
   if (act === "rv-archive" && r) return archiveRivet(r);
   if (act === "rv-restore" && r) return saveRivet(r.id, { archived: false });
