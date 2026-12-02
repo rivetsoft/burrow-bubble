@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Your server's address in Devices.** Preferences, Devices says which address this server is at,
+  and Pair this device says where to get a code: on a paired computer, Rivet Cloud in Preferences.
 - **Add to home screen on every phone.** Preferences, Devices now shows how to add Rivet Cloud to
   your home screen on an iPhone or iPad (Share, then Add to Home Screen), keeps the Install button
   where the browser offers one, and otherwise points to the browser's menu. On a server reached
