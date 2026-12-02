@@ -263,6 +263,15 @@ Devices, People, Shares, Activity, Look and About, and only Notes among the apps
 **Apps** has a switch for each app. One turned off leaves the ribbon and the tabs on every device
 you use, since the switch is kept with your settings on the server.
 
+**Look** sets the colors three ways. From Your Computer takes light or dark, the accent and the
+style your paired computers sync, so the web app looks like your Rivet apps; it's the choice until
+you make another, whenever one of your computers syncs its look. A Palette offers the color schemes
+every Rivet app has (One Dark, Nord, Gruvbox and the rest), each light or dark of its own. An Accent
+is light, dark or your device's setting with one of Rivet's accents. Modern or Retro goes with
+either of the last two. The palettes come from the same list as the apps', read when the server is
+built, so a new one shows here with the next server. Your wallpaper's colors aren't synced, so they
+aren't offered.
+
 **The first-run guide** opens after setup, or after joining as a teammate. It walks through
 pairing a computer (Riveting, Rivet Notes, Rivet Calendar or Rivet Bookmarks, each with what to turn
 on) and a phone (pairing, adding it to the home screen, notifications), with a code made right
@@ -278,8 +287,8 @@ It shows your Rivets and rooms with their last line, each chat as it happens, an
 You can write in a chat or a room and stop a Rivet that's answering. When a Rivet needs you, for
 example because its provider isn't signed in, the chat says so; you answer it in Riveting on a
 computer, because a phone can't sign in to providers or give them keys. The Preferences tab has the
-same pages as in a browser, so far as a phone may use them: Look picks Modern or Retro, light, dark
-or your phone's setting, and Devices can forget this phone.
+same pages as in a browser, so far as a phone may use them: Look picks your computer's look, a
+palette or an accent, and Devices can forget this phone.
 
 When the server can't be reached, the app still opens and shows what it last loaded, with sending
 off. It never keeps a message to send later, and it keeps none of your chats on the phone: only the
@@ -488,6 +497,7 @@ that its own script can't read.
 | `GET /api/v1/agents`, `POST /api/v1/agents`, `DELETE /api/v1/agents/ID` | The switch and the agents let in; a token made by hand (shown once); forgetting one |
 | `PUT /api/v1/agents/access` | `{"on"}`: Let AI agents use my data |
 | `GET /api/v1/settings` | From a computer: the apps whose settings sync, with how many settings each has |
+| `GET /api/v1/settings/look` | For any device: the look a computer synced last (`theme`, `accent`, `style`, and the `app` that synced it), or `{}` when none has |
 | `POST /api/v1/settings/APP/changes` | `{"since", "changes": [{"key", "value", "clock"}]}`: takes the newer changes and answers with every setting changed since, and the value kept for each one sent. From a computer, or for `rivet-cloud-web` (the web app's own) from a phone too |
 | `GET /start` | The start page, for a paired browser; `/start/LINK` through a start page link |
 | `GET /`, `/pair`, `/join`, `/approve` | The web app, for a browser |

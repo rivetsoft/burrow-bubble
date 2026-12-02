@@ -68,6 +68,9 @@ const NOTES_WAITING = "rivet-cloud-notes-waiting";
 // The web app's own settings, as the server last gave them: which apps show, and whether the
 // first-run guide was seen. Kept here so the right tabs show without a connection.
 const WEB = "rivet-cloud-web";
+// The look the person's computers sync (light or dark, the accent and the style), which Look's
+// From Your Computer follows; look.js reads it before the page draws.
+const SYNCED_LOOK = "rivet-cloud-synced-look";
 // The vault last open in Notes, to open again.
 const VAULT = "rivet-cloud-vault";
 
@@ -181,6 +184,7 @@ async function boot() {
   if (S.me.device.scope === "phone" && !path.startsWith("/app/")) return location.replace("/app/");
   if (path === "/pair") history.replaceState(null, "", "/");
   await loadWeb();
+  loadLook();
   if (!shown(S.tab)) S.tab = (appsShown()[0] || { id: "prefs" }).id;
   await refresh();
   if (S.tab === "prefs" && S.wide) openPage(S.page || pages()[0][0]);
@@ -365,6 +369,16 @@ async function loadWeb() {
 }
 
 // Changes one of them here at once, and on the server for every device of this person's.
+// The look the person's computers sync, kept here for the next start, and the look drawn again
+// with it when it changed.
+async function loadLook() {
+  const got = await api("GET", "/api/v1/settings/look").catch(() => null);
+  if (!got || JSON.stringify(got) === JSON.stringify(recall(SYNCED_LOOK) || {})) return;
+  remember(SYNCED_LOOK, got);
+  RivetLook.apply();
+  if (S.tab === "prefs" && S.page === "look") showPage();
+}
+
 async function setWeb(key, value) {
   const was = S.web[key];
   S.web[key] = value;
@@ -1581,15 +1595,11 @@ window.addEventListener("popstate", (e) => {
   draw();
   if (key) loadConv(key).then(draw, (err) => toast(err.message));
 });
-matchMedia("(prefers-color-scheme: light)").addEventListener("change", (m) => {
-  let saved = null;
-  try {
-    saved = localStorage.getItem("rivet-cloud-theme");
-  } catch (e) {}
-  if (!saved) {
-    document.documentElement.dataset.theme = m.matches ? "light" : "dark";
-    draw();
-  }
+// Light or dark left to the device follows it as it changes.
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
+  const was = document.documentElement.dataset.theme;
+  RivetLook.apply();
+  if (document.documentElement.dataset.theme !== was) draw();
 });
 
 boot();

@@ -5,6 +5,10 @@
 - **Site icons in Bookmarks.** Each bookmark shows its site's icon, or its first letter when
   there's none. The server fetches and keeps the icons, so your browser never asks another site
   for one.
+- **Your computer's colors, or any Rivet palette.** Preferences, Look can match the look your
+  paired computers sync, which it does by default once one has synced, or use one of the color
+  schemes every Rivet app offers, such as Nord or Gruvbox, or an accent in light or dark. Modern or
+  Retro goes with the palette or the accent.
 - **Add to home screen on every phone.** Preferences, Devices now shows how to add Rivet Cloud to
   your home screen on an iPhone or iPad (Share, then Add to Home Screen), keeps the Install button
   where the browser offers one, and otherwise points to the browser's menu. On a server reached
