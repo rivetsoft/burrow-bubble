@@ -6,7 +6,7 @@
 
 use crate::auth::{Cloud, Error, Joined, Kind, Session};
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, Json, Path, State};
+use axum::extract::{DefaultBodyLimit, FromRef, Json, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -15,10 +15,23 @@ use std::sync::{Arc, Mutex};
 
 pub type Shared = Arc<Mutex<Cloud>>;
 
+/// What every route can reach: the server's own records, and each person's Riveting.
+#[derive(Clone)]
+pub struct App {
+    pub cloud: Shared,
+    pub rivetings: Arc<crate::riveting::Rivetings>,
+}
+
+impl FromRef<App> for Shared {
+    fn from_ref(app: &App) -> Shared {
+        app.cloud.clone()
+    }
+}
+
 const COOKIE: &str = "rivet_cloud";
 const PAGE: &str = include_str!("page.html");
 
-pub fn router(cloud: Shared) -> Router {
+pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Router {
     Router::new()
         .route("/", get(page))
         .route("/pair", get(page))
@@ -29,8 +42,9 @@ pub fn router(cloud: Shared) -> Router {
         .route("/api/v1/me", get(me))
         .route("/api/v1/devices", get(devices))
         .route("/api/v1/devices/{id}", delete(forget))
+        .merge(crate::riveting::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
-        .with_state(cloud)
+        .with_state(App { cloud, rivetings })
 }
 
 pub fn now() -> i64 {
@@ -55,7 +69,7 @@ impl IntoResponse for Error {
     }
 }
 
-fn lock(cloud: &Shared) -> std::sync::MutexGuard<'_, Cloud> {
+pub(crate) fn lock_cloud(cloud: &Shared) -> std::sync::MutexGuard<'_, Cloud> {
     cloud.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -63,16 +77,16 @@ fn text(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-fn token_of(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn token_of(headers: &HeaderMap) -> Option<String> {
     if let Some(bearer) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")) {
         return Some(bearer.trim().to_string());
     }
     headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|c| c.trim().strip_prefix(&format!("{COOKIE}=")).map(str::to_string))
 }
 
-fn session(cloud: &Shared, headers: &HeaderMap) -> Result<Session, Error> {
+pub(crate) fn session(cloud: &Shared, headers: &HeaderMap) -> Result<Session, Error> {
     let token = token_of(headers).ok_or(Error::Unauthorized)?;
-    lock(cloud).session(&token, now())
+    lock_cloud(cloud).session(&token, now())
 }
 
 /// Behind HTTPS (Coolify's proxy, Caddy, tailscale serve), the cookie is marked Secure.
@@ -99,24 +113,24 @@ async fn page() -> impl IntoResponse {
 }
 
 async fn health(State(cloud): State<Shared>) -> Result<Json<Value>, Error> {
-    let owner = lock(&cloud).has_owner()?;
+    let owner = lock_cloud(&cloud).has_owner()?;
     Ok(Json(json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION"), "set_up": owner })))
 }
 
 async fn set_up(State(cloud): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
-    let j = lock(&cloud).set_up(&text(&body, "code"), &text(&body, "name"), &text(&body, "device"), now())?;
+    let j = lock_cloud(&cloud).set_up(&text(&body, "code"), &text(&body, "name"), &text(&body, "device"), now())?;
     Ok(joined(&headers, &body, j))
 }
 
 async fn pair(State(cloud): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
-    let j = lock(&cloud).pair(&text(&body, "code"), &text(&body, "device"), now())?;
+    let j = lock_cloud(&cloud).pair(&text(&body, "code"), &text(&body, "device"), now())?;
     Ok(joined(&headers, &body, j))
 }
 
 async fn start_pairing(State(cloud): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
     let by = session(&cloud, &headers)?;
     let kind = Kind::parse(&text(&body, "kind")).ok_or_else(|| Error::BadRequest("Choose computer or phone.".into()))?;
-    let p = lock(&cloud).start_pairing(&by, kind, now())?;
+    let p = lock_cloud(&cloud).start_pairing(&by, kind, now())?;
     // The secret goes after # in the link, so it never reaches a proxy's log.
     Ok((StatusCode::CREATED, Json(json!({ "code": p.code, "secret": p.secret, "path": format!("/pair#{}", p.secret), "expires": p.expires }))).into_response())
 }
@@ -127,12 +141,12 @@ async fn me(State(cloud): State<Shared>, headers: HeaderMap) -> Result<Json<Valu
 
 async fn devices(State(cloud): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, Error> {
     let by = session(&cloud, &headers)?;
-    Ok(Json(json!({ "devices": lock(&cloud).devices(&by)? })))
+    Ok(Json(json!({ "devices": lock_cloud(&cloud).devices(&by)? })))
 }
 
 async fn forget(State(cloud): State<Shared>, headers: HeaderMap, Path(id): Path<String>) -> Result<Response, Error> {
     let by = session(&cloud, &headers)?;
-    lock(&cloud).forget(&by, &id, now())?;
+    lock_cloud(&cloud).forget(&by, &id, now())?;
     let mut res = StatusCode::NO_CONTENT.into_response();
     if id == by.device {
         res.headers_mut().insert(header::SET_COOKIE, cookie(&headers, "", 0));
@@ -141,16 +155,23 @@ async fn forget(State(cloud): State<Shared>, headers: HeaderMap, Path(id): Path<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{Read, Write};
 
     /// A real server on a free port, in its own runtime, for the life of the test. Returns its
     /// address and the setup code it would print.
     fn start(name: &str) -> (String, String) {
+        let (addr, code, _) = start_in(name);
+        (addr, code)
+    }
+
+    /// The same, with the server's data folder.
+    pub(crate) fn start_in(name: &str) -> (String, String, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("rivet-cloud-http-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let cloud = Cloud::open(dir, now()).unwrap();
+        let rivetings = Arc::new(crate::riveting::Rivetings::new(dir.clone()));
+        let cloud = Cloud::open(dir.clone(), now()).unwrap();
         let code = cloud.setup_code().unwrap().to_string();
         let cloud = Arc::new(Mutex::new(cloud));
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -160,13 +181,13 @@ mod tests {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(async move {
                 let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-                axum::serve(listener, router(cloud)).await.unwrap();
+                axum::serve(listener, router(cloud, rivetings)).await.unwrap();
             });
         });
-        (addr, code)
+        (addr, code, dir)
     }
 
-    fn call(addr: &str, method: &str, path: &str, headers: &[(&str, &str)], body: Option<Value>) -> (u16, String, Value) {
+    pub(crate) fn call(addr: &str, method: &str, path: &str, headers: &[(&str, &str)], body: Option<Value>) -> (u16, String, Value) {
         let mut s = std::net::TcpStream::connect(addr).unwrap();
         let body = body.map(|b| b.to_string()).unwrap_or_default();
         let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
@@ -186,7 +207,7 @@ mod tests {
         (status, head.to_string(), serde_json::from_str(rest).unwrap_or(Value::Null))
     }
 
-    fn bearer(token: &Value) -> String {
+    pub(crate) fn bearer(token: &Value) -> String {
         format!("Bearer {}", token.as_str().unwrap())
     }
 

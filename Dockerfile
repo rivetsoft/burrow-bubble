@@ -16,12 +16,18 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cp target/release/rivet-cloud /usr/local/bin/rivet-cloud
 
 FROM debian:trixie-slim
+# curl and brotli are how the server fetches and unpacks the engines (claude, codex, grok) when
+# the owner installs them; they live in /data/tools, not in the image.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl brotli && \
+    rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --user-group --home-dir /data --no-create-home rivet && \
     mkdir /data && chown rivet:rivet /data && chmod 700 /data
 COPY --from=build /usr/local/bin/rivet-cloud /usr/local/bin/rivet-cloud
 USER rivet
 ENV RIVET_CLOUD_DATA=/data \
-    RIVET_CLOUD_LISTEN=0.0.0.0:8080
+    RIVET_CLOUD_LISTEN=0.0.0.0:8080 \
+    PATH=/data/tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["rivet-cloud", "health"]
 STOPSIGNAL SIGTERM

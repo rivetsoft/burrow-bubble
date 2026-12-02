@@ -6,7 +6,9 @@
 //! as a module beside `auth` with its routes in `http`.
 
 mod auth;
+mod engines;
 mod http;
+mod riveting;
 mod store;
 
 use std::io::{Read, Write};
@@ -74,12 +76,19 @@ fn data_folder(flag: Option<String>) -> PathBuf {
 fn serve(data: PathBuf, listen: &str) -> Result<(), String> {
     let cloud = auth::Cloud::open(data.clone(), http::now())?;
     let shared = Arc::new(Mutex::new(cloud));
+    let rivetings = Arc::new(riveting::Rivetings::new(data.clone()));
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| format!("Couldn't start: {e}"))?;
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::bind(listen).await.map_err(|e| format!("Couldn't listen on {listen}: {e}"))?;
         eprintln!("Rivet Cloud {VERSION} is listening on {listen}, with its data in {}.", data.display());
         shared.lock().unwrap_or_else(|e| e.into_inner()).announce_setup();
-        axum::serve(listener, http::router(shared)).with_graceful_shutdown(stopped()).await.map_err(|e| format!("The server stopped: {e}"))
+        axum::serve(listener, http::router(shared, rivetings.clone()))
+            .with_graceful_shutdown(async move {
+                stopped().await;
+                rivetings.stop();
+            })
+            .await
+            .map_err(|e| format!("The server stopped: {e}"))
     })
 }
 

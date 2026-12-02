@@ -16,10 +16,15 @@ path = "src/main.rs"
 # The HTTP server (MIT). hyper underneath, kept up to date, which matters for a program that
 # faces the internet; the event streams and the terminal socket of later slices need it too.
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "signal", "macros"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "signal", "macros", "sync", "time"] }
+# The event stream's body, built from a stream of events (already in the lockfile through axum).
+futures-util = { version = "0.3.34", default-features = false }
 # The server's own records (devices, tokens, pairings), never a person's data. bundled builds
 # SQLite into the program, so the image and the bare-metal program need no system library.
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 # Random tokens and their SHA-256 digests (Apache-2.0 AND ISC); already in the lockfile through rustls.
 ring = "0.17.14"
 serde_json = "1"
+# Riveting on the server: the same Rivets, rooms, board and memory as the window, and the engines.
+rivet-team = { path = "../../crates/rivet-team" }
+rivet-engine = { path = "../../crates/rivet-engine" }

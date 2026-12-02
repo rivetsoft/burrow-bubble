@@ -10,10 +10,18 @@
   file that works pasted into Coolify, or as a plain program. On first start it prints a setup code
   to its log: enter it on the server's page to become its owner. From a paired computer you pair
   other computers and phones with a six-digit code or a link, see your devices and forget any of
-  them. It doesn't serve the apps yet.
+  them.
+- **Your Rivets can live on the server.** The server runs their engines, so they keep working with
+  your laptop shut: the same Rivets, chats, rooms, hand-offs, board and memory as Riveting, with
+  every change sent to your devices as it happens. Talk to them with curl or
+  `riveting say --server` for now; the Riveting window comes next.
+- **Engines installed and signed in from your computer.** The owner installs Claude, Codex or Grok
+  on the server, and you sign in with your own account through a link and code the server passes
+  on, since the server has no browser.
 - **Nothing is compiled on your server.** The compose file pulls a ready-made image instead of
-  building one, and holds the server to 512 MB of memory and one processor, so it can't crowd out
-  other sites on the same host. Building from source moved to its own file, meant for a computer
+  building one, and holds the server to 2 GB of memory and two processors by default, so it can't
+  crowd out other sites on the same host. Change them with `RIVET_CLOUD_MEMORY` and
+  `RIVET_CLOUD_CPUS`. Building from source moved to its own file, meant for a computer
   of your own.
 - **You can't lock yourself out.** Your last paired computer can't be forgotten. If you lose every
   computer anyway, `rivet-cloud reset-owner-pairing` on the server prints a code that pairs a new
