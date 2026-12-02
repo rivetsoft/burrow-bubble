@@ -74,6 +74,8 @@ const NOTES_WAITING = "rivet-cloud-notes-waiting";
 // The web app's own settings, as the server last gave them: which apps show, and whether the
 // first-run guide was seen. Kept here so the right tabs show without a connection.
 const WEB = "rivet-cloud-web";
+// The vault last open in Notes, to open again.
+const VAULT = "rivet-cloud-vault";
 
 // The apps, in the ribbon's and the tabs' order.
 const APPS = [
@@ -120,6 +122,7 @@ const S = {
   notes: recall(NOTES) || { vaults: null, lists: {}, texts: {} },
   notesWaiting: recall(NOTES_WAITING) || [], // saves not yet taken: { vault, path, base, text }
   vault: null, // the vault open in the Notes tab
+  vaultMenu: false, // the vault picker's menu is open
   noteQuery: "",
   note: null, // the note open: { vault, path, version, text, editing, isNew }
   web: recall(WEB) || {}, // the web app's settings: an app's id -> "off", welcome -> "done"
@@ -513,7 +516,7 @@ function viewKey() {
 }
 
 // Lists that keep their place when what's beside them changes.
-const KEEP = ["roster", "vaults", "notes", "prefs-nav", "rv-details"];
+const KEEP = ["roster", "notes", "prefs-nav", "rv-details"];
 
 // Draws the whole app from the state. Each list keeps its scroll, a chat stays at the bottom if it
 // was there, and what's in the composer survives because the draft is kept as it's typed. A form
@@ -598,9 +601,9 @@ function appScreen() {
   if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
   if (S.tab === "notes") {
     const note = S.note ? (S.note.editing ? noteForm() : noteScreen()) : null;
-    if (!S.wide) return note || (S.vault ? noteList() : vaultList());
-    const list = S.vault ? noteList() : S.notes.vaults && S.notes.vaults.length ? emptyPane("folder", "Choose a vault", "Its notes show here.") : "";
-    return '<div class="split"><aside class="pane side narrow">' + vaultList() + '</aside><aside class="pane side">' + list + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", S.vault ? "It opens here, to read or to change." : "Choose a vault, then a note in it.")) + "</section></div>";
+    if (!S.vault) return S.wide ? '<div class="split"><section class="pane">' + noVaults() + "</section></div>" : noVaults();
+    if (!S.wide) return note || noteList();
+    return '<div class="split"><aside class="pane side">' + noteList() + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", "It opens here, to read or to change.")) + "</section></div>";
   }
   const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "", '<button class="btn ghost icon" data-act="tab" data-tab="board" title="Board" aria-label="Board">' + I("board") + "</button>") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
   return S.wide ? rivetingScreen() : head;
@@ -794,7 +797,7 @@ async function loadNotes() {
   const got = await api("GET", "/api/v1/notes");
   S.notes.vaults = got.vaults.map((v) => Object.assign(v, { key: v.name })).concat((got.shared || []).map((v) => Object.assign(v, { key: "/" + v.share, read_only: v.access !== "edit" })));
   if (S.vault && !vaultOf(S.vault)) S.vault = S.note = null;
-  if (!S.vault && S.notes.vaults.length && (S.wide || S.notes.vaults.length === 1)) S.vault = keyOf(S.notes.vaults[0]);
+  if (!S.vault && S.notes.vaults.length) S.vault = vaultOf(recall(VAULT)) ? recall(VAULT) : keyOf(S.notes.vaults[0]);
   if (S.vault) {
     const q = S.noteQuery.trim();
     const got = await api("GET", vaultUrl(S.vault) + "/notes" + (q ? "?q=" + encodeURIComponent(q) : ""));
@@ -874,17 +877,32 @@ async function saveNote(vault, path, base, text) {
 // A computer adds vaults; a phone and a guest only use them.
 const makesVaults = () => S.me.device.scope === "full" && !guest();
 
-function vaultList() {
+// What Notes shows with no vault to open: a spinner until the vaults are read, then how to get
+// the first one.
+function noVaults() {
   const vaults = S.notes.vaults;
-  const add = makesVaults() ? '<button class="btn ghost icon tall" data-act="vault-new" aria-label="New Vault" title="New Vault">' + I("plus") + "</button>" : "";
-  let h = bar("Notes", vaults && vaults.length > 1 ? vaults.length + " vaults" : "", add) + offlineBanner() + '<div class="scroll" id="vaults">';
+  let h = bar("Notes") + offlineBanner() + '<div class="scroll" id="notes">';
   if (!vaults) return h + '<div class="empty"><div class="spin"></div></div></div>';
-  if (!vaults.length) return h + '<div class="empty"><div class="big-ic">' + I("note") + '</div><div class="ttl">No vaults yet</div><p class="muted">' + (guest() ? "Vaults people share with you show here." : "Turn on Sync with Rivet Cloud for a vault in Rivet Notes\' Preferences on a computer" + (makesVaults() ? ", or make one here." : ".")) + "</p>" + (makesVaults() ? '<button class="btn accent" data-act="vault-new">' + I("plus") + "New Vault</button>" : "") + "</div></div>";
-  const rows = (list) => list.map((v) => '<button class="item" data-act="vault" data-vault="' + esc(keyOf(v)) + '" aria-current="' + (S.wide && S.vault === keyOf(v)) + '"><span class="tile">' + I(v.share ? "share" : "folder") + '</span><span class="grow"><span class="ttl ell block">' + esc(v.name) + '</span><span class="sub ell block">' + esc((v.notes === 1 ? "1 note" : v.notes + " notes") + (v.share ? " · from " + v.by + (v.read_only ? ", to read" : "") : "")) + "</span></span></button>").join("");
-  const mine = vaults.filter((v) => !v.share), theirs = vaults.filter((v) => v.share);
-  if (mine.length) h += '<div class="hd"><span class="t">Vaults</span></div><div class="boxed">' + rows(mine) + "</div>";
-  if (theirs.length) h += '<div class="hd c1"><span class="t">Shared with me</span></div><div class="boxed">' + rows(theirs) + "</div>";
-  return h + '<div class="gap"></div></div>';
+  return h + '<div class="empty"><div class="big-ic">' + I("note") + '</div><div class="ttl">No vaults yet</div><p class="muted">' + (guest() ? "Vaults people share with you show here." : "Turn on Sync with Rivet Cloud for a vault in Rivet Notes\' Preferences on a computer" + (makesVaults() ? ", or make one here." : ".")) + "</p>" + (makesVaults() ? '<button class="btn accent" data-act="vault-new">' + I("plus") + "New Vault</button>" : "") + "</div></div>";
+}
+
+// The vault picker in the notes column's header: the open vault's name, which opens a menu of the
+// vaults to switch to, those shared with this person under their own heading, and New Vault on a
+// computer.
+function vaultPicker() {
+  const v = vaultOf(S.vault);
+  const list = S.notes.lists[S.vault];
+  const count = list ? (list.length === 1 ? "1 note" : list.length + " notes") : "";
+  const from = v && v.share ? "from " + v.by + (v.read_only ? ", to read" : "") : "";
+  let h = '<div class="vpick"><button class="vpick-btn" data-act="vault-menu" aria-haspopup="menu" aria-expanded="' + Boolean(S.vaultMenu) + '" title="Switch vaults"><span class="titles"><span class="vname"><span class="ell">' + esc(v ? v.name : "Notes") + "</span>" + I("down", "sm") + '</span><span class="muted ell">' + esc([count, from].filter(Boolean).join(" · ")) + "</span></span></button>";
+  if (!S.vaultMenu) return h + "</div>";
+  const vaults = S.notes.vaults || [];
+  const row = (x) => '<button class="vrow" role="menuitemradio" aria-checked="' + (keyOf(x) === S.vault) + '" data-act="vault" data-vault="' + esc(keyOf(x)) + '">' + I(x.share ? "share" : "folder", "sm") + '<span class="ell grow">' + esc(x.name) + (x.share ? '<span class="sub"> from ' + esc(x.by) + "</span>" : "") + '</span><span class="sub tnum">' + x.notes + "</span></button>";
+  const mine = vaults.filter((x) => !x.share), theirs = vaults.filter((x) => x.share);
+  h += '<div class="vmenu" role="menu" aria-label="Vaults">' + mine.map(row).join("");
+  if (theirs.length) h += '<div class="vmenu-hd">Shared with me</div>' + theirs.map(row).join("");
+  if (makesVaults()) h += '<div class="vmenu-sep"></div><button class="vrow" role="menuitem" data-act="vault-new">' + I("plus", "sm") + '<span class="grow">New Vault…</span></button>';
+  return h + "</div></div>";
 }
 
 // Makes a vault on the server. Rivet Notes on a computer syncs with it once a vault of the same
@@ -895,6 +913,7 @@ async function newVault() {
   try {
     const made = await api("POST", "/api/v1/notes", { name: name.trim() });
     S.vault = made.name;
+    remember(VAULT, S.vault);
     S.note = null;
     S.noteQuery = "";
     await loadNotes();
@@ -904,26 +923,28 @@ async function newVault() {
   }
 }
 
+// The notes as Rivet Notes lists them on a computer: a row each, its title, then its tags, folder
+// and first words on one line, so every row is the same height whatever the note holds.
 function noteRows(notes) {
   if (!notes.length) return S.noteQuery.trim() ? '<div class="empty"><div class="ttl">No notes match</div><p class="muted">Try other words, or clear the search.</p></div>' : '<div class="empty"><div class="big-ic">' + I("note") + '</div><div class="ttl">No notes yet</div><p class="muted">Notes in this vault show here. Add one with +.</p></div>';
-  let h = '<div class="boxed nlist">';
+  let h = '<div class="nlist">';
   for (const n of notes) {
-    const tags = (n.tags || []).slice(0, 3).map((t) => '<span class="chip">#' + esc(t) + "</span>").join("");
+    const tags = (n.tags || []).slice(0, 3).map((t) => "#" + t).join(" ");
     const folder = n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : "";
-    h += '<button class="item nrow" data-act="note" data-path="' + esc(n.path) + '"><span class="grow"><span class="ttl ell block">' + esc(n.title) + '</span><span class="sub clamp">' + esc(n.snippet || (folder ? folder : "Empty")) + "</span>" + (tags || n.open_tasks ? '<span class="meta">' + tags + (n.open_tasks ? '<span class="chip accent">' + I("check") + n.open_tasks + "</span>" : "") + "</span>" : "") + "</span></button>";
+    const line = [folder, n.snippet].filter(Boolean).join(" · ") || (tags ? "" : "Empty");
+    const open = S.wide && S.note && S.note.vault === S.vault && S.note.path === n.path;
+    h += '<button class="nrow" data-act="note" data-path="' + esc(n.path) + '" aria-current="' + Boolean(open) + '">' + I("note", "sm") + '<span class="nbody"><span class="nline"><span class="ttl ell">' + esc(n.title) + "</span>" + (n.open_tasks ? '<span class="ntasks" title="' + (n.open_tasks === 1 ? "1 open task" : n.open_tasks + " open tasks") + '">' + I("check", "sm") + n.open_tasks + "</span>" : "") + '</span><span class="sub ell">' + (tags ? '<span class="ntag">' + esc(tags) + "</span> " : "") + esc(line) + "</span></span></button>";
   }
   return h + '</div><div class="gap"></div>';
 }
 
 function noteList() {
-  const many = (S.notes.vaults || []).length > 1 || makesVaults();
-  const back = many ? '<button class="btn ghost icon tall back" data-act="vaults" aria-label="Vaults">' + I("back") + "</button>" : "";
   const add = readOnly(S.vault) ? '<span class="chip">To read</span>' : '<button class="btn ghost icon tall" data-act="note-new" aria-label="New Note" title="New Note">' + I("plus") + "</button>";
   const list = S.notes.lists[S.vault];
   const waiting = S.notesWaiting.length ? '<div class="banner info" role="status">' + I("info") + '<div class="grow">' + (S.notesWaiting.length === 1 ? "1 note waits" : S.notesWaiting.length + " notes wait") + " for Rivet Cloud, and syncs when it answers.</div></div>" : "";
   const rows = S.noteQuery.trim() ? (S.found ? noteRows(S.found) : '<div class="empty"><div class="spin"></div></div>') : list ? noteRows(list) : '<div class="empty"><div class="spin"></div></div>';
   return (
-    '<header class="top">' + back + '<h1 class="titles"><span class="ell">' + esc(vaultName(S.vault)) + '</span><span class="muted ell">' + (list ? (list.length === 1 ? "1 note" : list.length + " notes") : "") + "</span></h1>" + add + "</header>" +
+    '<header class="top">' + vaultPicker() + add + "</header>" +
     offlineBanner() + waiting +
     '<div class="search"><input id="note-q" class="input" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off" value="' + esc(S.noteQuery) + '"></div>' +
     '<div class="scroll" id="notes">' + rows + "</div>"
@@ -1017,7 +1038,8 @@ function noteTitle(n) {
 
 function noteScreen() {
   const n = S.note;
-  const head = '<header class="top"><button class="btn ghost icon tall back" data-act="note-back" aria-label="Back">' + I("back") + '</button><h1 class="titles"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(vaultName(n.vault) + (n.path.includes("/") ? " › " + n.path.slice(0, n.path.lastIndexOf("/")) : "")) + '</span></h1><button class="btn ghost icon tall" data-act="note-edit" aria-label="Edit" title="Edit"' + (n.text == null || readOnly(n.vault) ? " disabled" : "") + ">" + I("edit") + "</button></header>";
+  const back = S.wide ? "" : '<button class="btn ghost icon tall back" data-act="note-back" aria-label="Back">' + I("back") + "</button>";
+  const head = '<header class="top">' + back + '<h1 class="titles"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(vaultName(n.vault) + (n.path.includes("/") ? " › " + n.path.slice(0, n.path.lastIndexOf("/")) : "")) + '</span></h1><button class="btn ghost icon tall" data-act="note-edit" aria-label="Edit" title="Edit"' + (n.text == null || readOnly(n.vault) ? " disabled" : "") + ">" + I("edit") + "</button></header>";
   const body = n.text == null ? '<div class="empty"><div class="spin"></div></div>' : readOnly(n.vault) ? markdown(n.text).replace(/data-act="tick"/g, 'data-act="tick" disabled') : markdown(n.text);
   return head + offlineBanner() + '<div class="scroll" id="note"><article class="md">' + body + '</article><div class="gap"></div></div>';
 }
@@ -1354,6 +1376,11 @@ async function stopConv() {
 
 app.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-act]");
+  // A click anywhere but on the vault picker closes its menu.
+  if (S.vaultMenu && !(el && el.dataset.act === "vault-menu")) {
+    S.vaultMenu = false;
+    if (!el || el.dataset.act === "vault" || el.dataset.act === "vault-new") draw();
+  }
   if (!el || el.disabled) return;
   const act = el.dataset.act;
   if (act.startsWith("rv-")) return rvClick(act, el);
@@ -1372,8 +1399,16 @@ app.addEventListener("click", async (e) => {
     if (S.tab === "notes") await loadNotes().then(draw, (err) => (err.status === 0 && S.notes.vaults ? draw() : toast(err.message)));
     return;
   }
-  if (act === "vault" || act === "vaults") {
-    S.vault = act === "vault" ? el.dataset.vault : null;
+  if (act === "vault-menu") {
+    S.vaultMenu = !S.vaultMenu;
+    draw();
+    const first = S.vaultMenu && app.querySelector('.vrow[aria-checked="true"]');
+    return first ? first.focus() : undefined;
+  }
+  if (act === "vault") {
+    if (el.dataset.vault !== S.vault) S.note = null;
+    S.vault = el.dataset.vault;
+    remember(VAULT, S.vault);
     S.noteQuery = "";
     S.found = null;
     draw();
@@ -1461,6 +1496,20 @@ app.addEventListener("input", (e) => {
 });
 
 app.addEventListener("keydown", (e) => {
+  if (S.vaultMenu && e.key === "Escape") {
+    S.vaultMenu = false;
+    draw();
+    const picker = $(".vpick-btn");
+    if (picker) picker.focus();
+    return;
+  }
+  if (S.vaultMenu && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    const rows = [...app.querySelectorAll(".vmenu .vrow")];
+    const at = rows.indexOf(document.activeElement);
+    e.preventDefault();
+    if (rows.length) rows[(at + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length].focus();
+    return;
+  }
   if (e.target.id === "say" && e.key === "Enter" && (e.ctrlKey || e.metaKey || (!e.shiftKey && matchMedia("(pointer: fine)").matches))) {
     e.preventDefault();
     send();
