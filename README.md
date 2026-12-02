@@ -106,8 +106,11 @@ Bookmarks' own file, `instances/ID/bookmarks/bookmarks`.
   joins it. While the window is open, it syncs a few seconds after each save and every few
   seconds. Turning it off leaves every file here and on the server.
 - **The web app's Notes**: vaults, including those shared with you, search, reading a note,
-  ticking tasks, quick edits and new notes. In a wide window the vaults, the notes and the open
-  note sit side by side. A browser paired as a computer can make a new vault (New Vault); it's kept
+  ticking tasks, quick edits and new notes. The vault's name heads the list of notes; choosing it
+  opens a menu of your vaults and those shared with you, to switch. Each note is one row, as in
+  Rivet Notes on a computer: its title and open tasks, then its tags, folder and first words. In a
+  wide window the open note sits beside the list; on a phone it opens on its own, with Back to the
+  list. A browser paired as a computer can make a new vault (New Vault, in the vault menu); it's kept
   on the server, and Rivet Notes on a computer joins it once a vault of the same name there has
   Sync with Rivet Cloud on. It keeps the last lists and notes it saw, and a save made with no
   connection waits until the server answers.
@@ -186,7 +189,7 @@ what's shared with them and their own activity, nothing else.
   the server, so removing one, or one leaving, is immediate.
 - **Activity** says who shared with whom, never what.
 
-The web app's Notes shows shared vaults under Shared with me, to read or change as shared. When rooms can be shared, a shared
+The web app's Notes lists shared vaults under Shared with me in its vault menu, to read or change as shared. When rooms can be shared, a shared
 room's Rivets will answer on the room owner's provider sign-ins, and the Share screen will say so
 before anything is shared.
 
@@ -221,7 +224,7 @@ can; one paired as a phone, what a phone can. It's an early alpha.
 
 In a window 900 pixels wide or more, a ribbon down the left edge holds the apps (Rivets, Notes,
 Calendar and Bookmarks) and, at its foot, a cog that opens Preferences. Rivets shows your Rivets
-and rooms beside the open chat; Notes shows the vaults, the notes and the open note side by side.
+and rooms beside the open chat; Notes shows the notes beside the open note.
 A narrower window gets the phone's tabs. The board is part of Rivets: one of its views in a wide
 window, and on a phone the Board button in the Rivets screen's header.
 

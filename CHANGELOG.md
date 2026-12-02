@@ -10,8 +10,8 @@
   room's memory, from a browser paired as a computer.
 - **A web app in your browser.** Your server's address opens Rivet Cloud as an app: in a wide
   window, a ribbon down the left edge holds Rivets, Notes, Calendar and Bookmarks, and each
-  uses the width. Rivets shows your chats beside the open one, and Notes shows the vaults, the
-  notes and the open note side by side. A narrow window and the phone keep the tabs. The board
+  uses the width. Rivets shows your chats beside the open one, and Notes shows the notes beside
+  the open note. A narrow window and the phone keep the tabs. The board
   is part of Rivets: one of its views in a wide window, and the Board button in the Rivets
   screen's header on a phone.
 - **Preferences behind a cog.** Everything the server's page had is in Preferences now, a page
@@ -22,8 +22,10 @@
 - **A guide for pairing your devices.** After setup, a guide walks you through pairing a computer
   (with what to turn on in Riveting, Rivet Notes, Rivet Calendar and Rivet Bookmarks) and your
   phone, and shows each device as it pairs. Open it again from Preferences, About.
-- **More than one vault in Notes.** The vault list sits beside your notes in a wide window, vaults
-  shared with you are listed under Shared with me, and a computer's browser can make a new vault.
+- **More than one vault in Notes.** The vault's name above your notes opens a menu to switch
+  vaults, with those shared with you under Shared with me, and a computer's browser can make a new
+  vault from it. The notes are one row each, as in Rivet Notes, so long titles and first lines are
+  cut short instead of pushing the list out of line.
 - **Fixed:** a bookmark changed in the phone app was turned down by the server, because the change
   carried a broken clock.
 - **Share a vault.** Under Shares on the server's page, share a Notes vault with someone on your
