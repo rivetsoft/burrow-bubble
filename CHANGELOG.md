@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Pinned Rivets and sections.** Rivets shows the pins and sections you make in Riveting, on a
+  phone as well as in a wide window. Right-click a Rivet, or long-press it on a phone, to pin it or
+  move it to a section. In a wide window you can also drag Rivets between groups. Clicking the
+  Rivet's name above the chat shows or hides its details.
 - **Riveting in the browser.** In a wide window, Rivets is laid out like Riveting: a row of icons
   for the views, your Rivets and rooms, and your archived Rivets on the left, the chat in the middle, and the open
   Rivet's details on the right, saved as you change them. Chats show reasoning, messages between

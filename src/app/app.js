@@ -29,6 +29,7 @@ const ICONS = {
   mark: '<path d="M6.5 4h11v16l-5.5-4-5.5 4z"/>',
   note: '<path d="M6 3.5h8.5L19 8v12.5H6z"/><path d="M14 3.5V8h5M9 12.5h7M9 16h5"/>',
   folder: '<path d="M3.5 6.5h6l2 2h9v10h-17z"/>',
+  "folder-new": '<path d="M3.5 6.5h6l2 2h9v10h-17z"/><path d="M12 11v5M9.5 13.5h5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   cog: '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/><circle cx="12" cy="12" r="6.5"/>',
@@ -289,6 +290,9 @@ function onEvent(ev) {
       break;
     case "rooms":
       ov.rooms = ev.rooms;
+      break;
+    case "layout":
+      ov.layout = ev.layout;
       break;
     case "reload":
       return refresh();
@@ -612,13 +616,15 @@ function roster() {
   const shown = rivets().filter((r) => !r.archived);
   if (!shown.length) return '<div class="empty"><div class="big-ic">' + I("chat") + '</div><div class="ttl">No Rivets yet</div><p class="muted">Add one in Riveting on a computer, and it shows up here.</p></div>';
   let h = '<div class="hd"><span class="t">Rivets</span></div><div class="boxed">';
-  for (const r of shown) {
+  // Pinned Rivets and sections as Riveting lays them out; a long press opens a row's menu.
+  h += rvGrouped((r, group, i) => {
     const ask = askFor(r);
-    h +=
-      '<button class="item" data-act="open" data-conv="' + esc(r.conv) + '" aria-current="' + (S.wide && S.conv === r.conv) + '">' + face(r) +
+    return (
+      '<button class="item" data-act="open" data-conv="' + esc(r.conv) + '" data-group="' + esc(group) + '" data-i="' + i + '" data-rivet="' + esc(r.id) + '" aria-current="' + (S.wide && S.conv === r.conv) + '">' + face(r) +
       '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(r.name) + (r.title ? ' <span class="sub">' + esc(r.title) + "</span>" : "") + '</span><span class="sub tnum">' + when(r.last && r.last.at) + "</span></span>" +
-      '<span class="row"><span class="sub ell grow">' + lastLine(r) + "</span>" + (ask ? '<span class="chip warn">Needs you</span>' : "") + "</span></span></button>";
-  }
+      '<span class="row"><span class="sub ell grow">' + lastLine(r) + "</span>" + (ask ? '<span class="chip warn">Needs you</span>' : "") + "</span></span></button>"
+    );
+  });
   h += "</div>";
   const rooms = (S.ov.rooms || []);
   if (rooms.length) {
