@@ -1,8 +1,9 @@
 "use strict";
 // Rivet Cloud's web app, for phones and browsers. It pairs with a code, then shows the person's
 // Rivets, rooms, board, notes, todos, calendar, contacts and bookmarks through the same API and event stream as
-// Riveting's window. A wide window has a ribbon of apps down its left edge and Preferences behind
-// a cog at its foot; a phone has tabs. Chats come from the server each time, and a message is
+// Riveting's window. It opens on Home, which gathers what matters today from every app (home.js).
+// A wide window has a ribbon of apps down its left edge and Preferences behind a cog at its foot;
+// a phone has a bar of tabs: Home, the views the person pinned, and Menu, which lists them all. Chats come from the server each time, and a message is
 // sent only while it answers. The device keeps only the look, which apps show, the Bookmarks
 // app's last list, the Contacts app's last list, and the Notes app's last lists and the notes last read, with any edits to
 // either that are waiting for the server. Setup, pairing and joining are in start.js,
@@ -75,6 +76,9 @@ const ICONS = {
   clip: '<path d="M19 11.5l-7.4 7.4a4.5 4.5 0 01-6.4-6.4l7.8-7.8a3 3 0 014.2 4.2l-7.8 7.8a1.5 1.5 0 01-2.1-2.1l7-7"/>',
   smile: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14a4.5 4.5 0 007 0M9 9.5h.01M15 9.5h.01"/>',
   more: '<path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6"/>',
+  home: '<path d="M4 11.5L12 4.5l8 7"/><path d="M6 10v9.5h4.5v-5h3v5H18V10"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  tack: '<path d="M9 4h6l-1 5.5 3 3V14H7v-1.5l3-3z"/><path d="M12 14v6"/>',
 };
 const I = (n, cls) => '<svg class="i' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[n] || "") + "</svg>";
 // Every search box in the app: the magnifier and the field in one raised box (.searchbox in app.css).
@@ -99,6 +103,8 @@ const WEB = "rivet-cloud-web";
 const SYNCED_LOOK = "rivet-cloud-synced-look";
 // The vault last open in Notes, to open again.
 const VAULT = "rivet-cloud-vault";
+// The note last open on this device, which Home offers to continue: { vault, path }.
+const LAST_NOTE = "rivet-cloud-last-note";
 
 // The apps, in the ribbon's and the tabs' order.
 const APPS = [
@@ -109,6 +115,13 @@ const APPS = [
   { id: "contacts", icon: "people", label: "Contacts", about: "Look up, change and add the contacts in your address books." },
   { id: "bookmarks", icon: "mark", label: "Bookmarks", about: "The bookmarks Rivet Bookmarks syncs." },
 ];
+// Home is always first on the ribbon and the bar, and isn't an app to turn off. Preferences is
+// the last thing Menu lists.
+const HOME = { id: "home", icon: "home", label: "Home" };
+const PREFS = { id: "prefs", icon: "cog", label: "Preferences" };
+// How many views the bar on a phone holds between Home and Menu: six slots keep their names
+// readable at 360 wide.
+const BAR_PINS = 4;
 function remember(key, value) {
   try {
     if (value == null) localStorage.removeItem(key);
@@ -133,7 +146,7 @@ const S = {
   cal: null, // the next two weeks: { calendars, events }
   convs: {}, // conv key -> { title, count, lines: { index: line }, from }
   asks: {}, // Rivet id or name -> { sentence, kind }
-  tab: "rivets",
+  tab: "home",
   conv: null,
   aside: {}, // conv key + index -> open
   drafts: {},
@@ -226,6 +239,7 @@ async function boot() {
   if (!shown(S.tab)) S.tab = (appsShown()[0] || { id: "prefs" }).id;
   await refresh();
   if (S.tab === "prefs" && S.wide) openPage(S.page || firstPage());
+  menuMoved();
   if (S.welcome || (S.me.device.scope === "full" && S.me.person.role !== "guest" && S.web.welcome !== "done" && (await firstDevice()))) openWelcome();
   // The share sheet sent a page: add it as a bookmark.
   const shared = new URLSearchParams(location.search);
@@ -282,6 +296,7 @@ async function refresh() {
     if (S.tab === "bookmarks" || S.waiting.length) await syncMarks().catch((e) => { if (e.status !== 0) throw e; });
     if (S.tab === "notes" || S.notesWaiting.length) await loadNotes().catch((e) => { if (e.status !== 0) throw e; });
     if (S.tab === "todos") await loadTodos().catch((e) => { if (e.status !== 0) throw e; });
+    if (S.tab === "home") await loadHome().catch((e) => { if (e.status !== 0) throw e; });
     if (ov.event != null) follow(ov.event);
     followShared();
   } catch (e) {
@@ -490,12 +505,19 @@ async function loadLook() {
   if (S.tab === "prefs" && S.page === "look") showPage();
 }
 
+// The time and count of the last change made here, so two in one millisecond keep their order.
+const WEB_LAST = { ms: 0, n: 0 };
 async function setWeb(key, value) {
   const was = S.web[key];
   S.web[key] = value;
   remember(WEB, S.web);
+  // A guest has no settings on the server, so theirs stay on this device.
+  if (guest()) return;
   const device = String(S.me.device.id || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 32) || "web";
-  const clock = String(Math.floor(Date.now() + S.skew * 1000)).padStart(13, "0") + ".0000." + device;
+  const ms = Math.floor(Date.now() + S.skew * 1000);
+  WEB_LAST.n = ms > WEB_LAST.ms ? 0 : WEB_LAST.n + 1;
+  WEB_LAST.ms = Math.max(ms, WEB_LAST.ms);
+  const clock = String(WEB_LAST.ms).padStart(13, "0") + "." + String(WEB_LAST.n).padStart(4, "0") + "." + device;
   try {
     await api("POST", "/api/v1/settings/" + WEB + "/changes", { since: 0, changes: [{ key, value, clock }] });
   } catch (e) {
@@ -511,9 +533,18 @@ const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" || (a.id 
 // The board and the routines are part of Rivets: views in a wide window, screens of their own
 // on a phone.
 const inRivets = (id) => id === "board" || id === "routines";
-const shown = (id) => id === "prefs" || appsShown().some((a) => a.id === (inRivets(id) ? "rivets" : id));
+const shown = (id) => id === "prefs" || id === "home" || appsShown().some((a) => a.id === (inRivets(id) ? "rivets" : id));
 // The app the ribbon and the tabs mark, which is Rivets while its board or routines are open.
 const tabOf = () => (inRivets(S.tab) ? "rivets" : S.tab);
+
+// Everything Menu lists: Home, each app that's on, and Preferences.
+const menuItems = () => [HOME].concat(appsShown(), [PREFS]);
+// The views pinned to the bar, in Menu's order: the person's choice, or the first that fit.
+function pins() {
+  const can = menuItems().slice(1).map((a) => a.id);
+  const kept = typeof S.web.pins === "string" ? S.web.pins.split(",") : can;
+  return can.filter((id) => kept.includes(id)).slice(0, BAR_PINS);
+}
 
 // Whether this browser is the person's only device, as on the day the server was set up.
 async function firstDevice() {
@@ -532,6 +563,7 @@ function signedOut() {
   S.shared = [];
   S.lent = [];
   S.me = S.ov = S.marks = S.contacts = null;
+  HM.data = HM.engines = null;
   CT.open = CT.edit = null;
   S.waiting = [];
   for (const k of [MARKS, WAITING, CLOCK, NOTES, NOTES_WAITING, CONTACTS]) remember(k, null);
@@ -667,6 +699,7 @@ function viewKey() {
   if (S.tab === "contacts" && CT.edit) return "k:" + (CT.edit.item || "new");
   if (S.tab === "contacts") return "t:contacts/" + (CT.open || "");
   if (S.tab === "todos") return "d:" + tdVault();
+  if (S.tab === "home") return "h:";
   if (S.tab === "notes" && cfOpen()) return "x:" + CF.open.vault + "/" + CF.open.copy;
   if (S.tab === "notes" && S.note) return "n:" + S.note.vault + "/" + S.note.path + "|" + (S.vault || "");
   if (S.tab === "notes") return "t:notes/" + (S.vault || "") + (S.vault && !S.wide ? "/" + ftPlace().folder : "");
@@ -691,6 +724,7 @@ function draw() {
   const sel = focused && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
   const card = active && active.classList.contains("tcard") ? [active.dataset.path, active.dataset.line] : null;
 
+  if (S.conv && (!S.wide || S.tab === "rivets")) hmSee(S.conv);
   app.innerHTML = layout();
   app.dataset.view = view;
   // Each calendar's color, set here since the page's policy allows no inline styles.
@@ -746,12 +780,86 @@ const changeOf = (id) => ((S.ov && S.ov.changes) || []).find((c) => c.id === id)
 function ribbon() {
   const item = (id, icon, label, badge, cls) =>
     '<button class="' + (cls || "") + '" data-act="tab" data-tab="' + id + '" aria-current="' + (tabOf() === id ? "page" : "false") + '" title="' + label + '" aria-label="' + label + '"><span class="ic">' + I(icon) + "</span>" + (cls ? "" : '<span class="lbl">' + label + "</span>") + (badge ? '<span class="badge">' + badge + "</span>" : "") + "</button>";
-  return '<nav class="ribbon" aria-label="Apps"><img class="logo" src="icon.svg" alt="">' + appsShown().map((a) => item(a.id, a.icon, a.label, a.id === "rivets" ? asking() : 0)).join("") + '<span class="grow"></span>' + item("prefs", "cog", "Preferences", 0, "cog") + "</nav>";
+  return '<nav class="ribbon" aria-label="Apps"><img class="logo" src="icon.svg" alt="">' + [HOME].concat(appsShown()).map((a) => item(a.id, a.icon, a.label, a.id === "rivets" ? asking() : 0)).join("") + '<span class="grow"></span>' + item("prefs", "cog", "Preferences", 0, "cog") + "</nav>";
 }
 
+// The bar on a phone: Home, the pinned views, and Menu, which is marked while the view open isn't
+// on the bar and carries Rivets' badge while Rivets isn't.
 function tabBar() {
-  const tab = (id, icon, label, badge) => '<button role="tab" data-act="tab" data-tab="' + id + '" aria-selected="' + (tabOf() === id) + '"><span class="ic">' + I(icon) + "</span>" + label + (badge ? '<span class="badge">' + badge + "</span>" : "") + "</button>";
-  return '<nav class="tabs' + (appsShown().length > 5 ? " many" : "") + '" role="tablist">' + appsShown().map((a) => tab(a.id, a.icon, a.label, a.id === "rivets" ? asking() : 0)).join("") + tab("prefs", "cog", "Preferences") + "</nav>";
+  const on = pins(), here = tabOf();
+  const bar = menuItems().filter((a) => a.id === "home" || on.includes(a.id));
+  const badge = (n) => (n ? '<span class="badge">' + n + "</span>" : "");
+  const tab = (a) => '<button role="tab" data-act="tab" data-tab="' + a.id + '" aria-selected="' + (here === a.id) + '"><span class="ic">' + I(a.icon) + "</span>" + a.label + badge(a.id === "rivets" ? asking() : 0) + "</button>";
+  const menu = '<button role="tab" data-act="menu" aria-haspopup="dialog" aria-selected="' + !bar.some((a) => a.id === here) + '"><span class="ic">' + I("menu") + "</span>Menu" + badge(on.includes("rivets") || !shown("rivets") ? 0 : asking()) + "</button>";
+  return '<nav class="tabs' + (bar.length > 4 ? " many" : "") + '" role="tablist">' + bar.map(tab).join("") + menu + "</nav>";
+}
+
+// --- Menu -----------------------------------------------------------------------------------
+// A drawer over the app on a phone, listing every view: a row opens it, and its pin puts it on
+// the bar or takes it off. Home is always on the bar. It's drawn outside #app, so a form or a
+// page under it keeps what's in it.
+
+let MENU = null;
+function menuHtml(said) {
+  const on = pins(), here = tabOf(), full = on.length >= BAR_PINS;
+  const row = (a) => {
+    const pinned = on.includes(a.id);
+    const pin = a.id === "home" ? '<span class="dr-fixed" title="Home is always on the bar">' + I("tack", "sm") + "</span>" : '<button class="btn ghost icon dr-pin' + (full && !pinned ? " full" : "") + '" data-menu="pin" data-id="' + a.id + '" aria-pressed="' + pinned + '" title="' + (pinned ? "Take Off the Bar" : "Pin to the Bar") + '" aria-label="' + (pinned ? "Take " + a.label + " off the bar" : "Pin " + a.label + " to the bar") + '">' + I("tack", "sm") + "</button>";
+    return '<div class="dr-row"><button class="item dr-go" data-menu="go" data-id="' + a.id + '" aria-current="' + (here === a.id ? "page" : "false") + '"><span class="ic">' + I(a.icon) + '</span><span class="grow ttl">' + a.label + "</span>" + (a.id === "rivets" && asking() ? '<span class="dr-n">' + asking() + "</span>" : "") + "</button>" + pin + "</div>";
+  };
+  const note = said || (full ? "The bar is full. Take one off to pin another." : on.length + " of " + BAR_PINS + " pinned to the bar.");
+  return '<div class="dr-scrim" data-menu="close"></div><aside class="drawer" role="dialog" aria-modal="true" aria-label="Menu"><header class="dr-top"><img class="logo" src="icon.svg" alt=""><span class="grow dr-name">Rivet Cloud</span><button class="btn ghost icon" data-menu="close" title="Close" aria-label="Close Menu">' + I("close") + '</button></header><nav class="dr-list" aria-label="Views">' + menuItems().map(row).join("") + '</nav><p class="dr-note' + (said ? " said" : "") + '" id="dr-note" role="status">' + esc(note) + "</p></aside>";
+}
+
+function openDrawer() {
+  if (MENU || S.wide) return;
+  MENU = document.createElement("div");
+  MENU.className = "dr opening";
+  MENU.innerHTML = menuHtml();
+  MENU.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-menu]");
+    if (!el) return;
+    if (el.dataset.menu === "close") return closeDrawer();
+    if (el.dataset.menu === "go") return closeDrawer(), openTab(el.dataset.id);
+    setPin(el.dataset.id, el.getAttribute("aria-pressed") !== "true");
+  });
+  MENU.addEventListener("keydown", (e) => e.key === "Escape" && closeDrawer());
+  document.body.append(MENU);
+  (MENU.querySelector('.dr-go[aria-current="page"]') || MENU.querySelector(".dr-go")).focus();
+}
+
+function closeDrawer() {
+  if (!MENU) return;
+  MENU.remove();
+  MENU = null;
+  const back = app.querySelector('[data-act="menu"]');
+  if (back) back.focus();
+}
+
+// Pins a view to the bar or takes it off, here at once and on the person's other devices.
+function setPin(id, on) {
+  const now = pins().filter((x) => x !== id);
+  let said = "";
+  if (on && now.length >= BAR_PINS) said = "The bar is full. Take one off to pin another.";
+  else {
+    if (on) now.push(id);
+    setWeb("pins", now.join(",")).catch((e) => (toast(e.message), drawNav(), MENU && (MENU.innerHTML = menuHtml())));
+    drawNav();
+  }
+  if (!MENU) return;
+  MENU.classList.remove("opening");
+  MENU.innerHTML = menuHtml(said);
+  const again = MENU.querySelector('.dr-pin[data-id="' + id + '"]');
+  if (again) again.focus();
+}
+
+// Someone who had every view on the bar is told once where the ones that left it went.
+function menuMoved() {
+  if (S.wide || guest() || typeof S.web.pins === "string" || S.web.menu === "seen" || S.web.welcome !== "done") return;
+  const off = menuItems().slice(1).filter((a) => !pins().includes(a.id)).map((a) => a.label);
+  if (!off.length) return;
+  toast(rtAnd(off) + (off.length > 1 ? " are" : " is") + " in Menu now. Pin the ones you want on the bar.", { label: "Open Menu", go: openDrawer });
+  setWeb("menu", "seen").catch(() => {});
 }
 
 function bar(title, sub, extra) {
@@ -761,6 +869,7 @@ function bar(title, sub, extra) {
 const emptyPane = (icon, title, text) => '<div class="scroll"><div class="empty"><div class="big-ic">' + I(icon) + '</div><div class="ttl">' + esc(title) + '</div><p class="muted">' + esc(text) + "</p></div></div>";
 
 function appScreen() {
+  if (S.tab === "home") return homeScreen();
   if (!appsShown().length) return bar("Rivet Cloud") + '<div class="scroll"><div class="empty"><div class="big-ic">' + I("grid") + '</div><div class="ttl">Every app is off</div><p class="muted">Turn one on in Preferences, on the Apps page.</p><button class="btn accent" data-act="page" data-page="apps">' + I("cog") + "Open Apps</button></div></div>";
   if (inRivets(S.tab) && S.wide) (RV.view = S.tab), (S.tab = "rivets");
   if (S.tab === "routines") return rtView(true);
@@ -1092,6 +1201,7 @@ async function putNote(vault, path, base, text) {
 async function openNote(vault, path) {
   const key = vault + "/" + path;
   const kept = S.notes.texts[key];
+  remember(LAST_NOTE, { vault, path });
   edFlush();
   S.note = { vault, path, version: kept ? kept.version : 0, text: kept ? kept.text : null };
   draw();
@@ -1638,6 +1748,7 @@ function grow(t) {
 async function openConv(key) {
   if (S.conv !== key) history.pushState({ conv: key }, ""), (RV.sheet = false);
   S.conv = key;
+  hmSee(key);
   if (S.wide) S.tab = "rivets", rvOpened();
   looking();
   draw();
@@ -1693,6 +1804,7 @@ async function stopConv() {
 
 // Shows an app, or Preferences, and reads what it shows again.
 async function openTab(id) {
+  if (S.tab === "home" && id !== "home") hmLeft();
   S.tab = id;
   if (S.tab === "prefs" && S.wide && !S.page) S.page = firstPage();
   draw();
@@ -1704,6 +1816,7 @@ async function openTab(id) {
   if (S.tab === "bookmarks") await syncMarks().then(draw, (err) => (err.status === 0 && S.marks ? draw() : toast(err.message)));
   if (S.tab === "notes") await loadNotes().then(draw, (err) => (err.status === 0 && S.notes.vaults ? draw() : toast(err.message)));
   if (S.tab === "todos") await loadTodos().then(draw, (err) => (err.status === 0 && TD.data ? draw() : toast(err.message)));
+  if (S.tab === "home") await loadHome().then(draw, (err) => (err.status === 0 && HM.data ? draw() : toast(err.message)));
 }
 
 app.addEventListener("click", async (e) => {
@@ -1722,6 +1835,8 @@ app.addEventListener("click", async (e) => {
   if (act.startsWith("ct-")) return ctClick(act, el);
   if (act.startsWith("mp-")) return mpClick(act, el);
   if (act.startsWith("rt-")) return rtClick(act, el);
+  if (act.startsWith("hm-")) return hmClick(act, el);
+  if (act === "menu") return openDrawer();
   if (act === "open") return openConv(el.dataset.conv);
   if (act === "back") return history.back();
   if (act === "pane") {
@@ -1948,6 +2063,7 @@ window.addEventListener("appinstalled", () => {
 // A window made wide or narrow changes between the ribbon and the tabs.
 matchMedia("(min-width: 900px)").addEventListener("change", (m) => {
   S.wide = m.matches;
+  closeDrawer();
   if (S.wide && S.tab === "prefs" && !S.page) S.page = firstPage();
   draw();
 });
