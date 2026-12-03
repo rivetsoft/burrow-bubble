@@ -1253,9 +1253,33 @@ body:has(.todos.phone .tqa) #toast { bottom: calc(150px + env(safe-area-inset-bo
 .edpop button { display: flex; align-items: baseline; gap: 8px; text-align: left; border: 0; background: none; color: var(--fg); font-size: 14px; padding: 7px 10px; border-radius: var(--r-sm); }
 .edpop button .sub { color: var(--weak); font-size: 12px; margin-left: auto; }
 .edpop button[aria-selected="true"] { background: var(--tint); color: var(--link); }
+.edpop-list { display: flex; flex-direction: column; min-height: 0; }
+/* The slash menu: each block's mark in a tile, then its name over a hint. */
+.edpop.blocks { width: 292px; padding: 6px; }
+.edpop.blocks .edpop-list { max-height: 320px; overflow-y: auto; }
+.edpop-cap { flex: none; padding: 3px 6px; font-size: 11px; color: var(--weak); }
+.edpop-cap:first-child { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; }
+.edpop.blocks button { display: grid; grid-template-columns: 28px 1fr; grid-template-rows: auto auto; align-content: center; column-gap: 10px; row-gap: 1px; align-items: center; flex: none; white-space: nowrap; height: 40px; padding: 0 6px; }
+.edpop.blocks .btile { grid-row: 1 / 3; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: var(--r-sm); background: var(--btn); color: var(--fg); font-family: var(--mono); font-size: 12px; }
+.edpop.blocks .bname { align-self: end; font-size: 13px; line-height: 1.2; color: var(--strong); }
+.edpop.blocks .bhint { align-self: start; font-size: 11px; line-height: 1.2; color: var(--weak); }
+.edpop.blocks.sheet { left: 8px; right: 8px; width: auto; max-width: none; }
+.edpop.blocks.sheet .edpop-list { max-height: min(240px, 34vh); }
+/* The handle in the margin that drags a block, and the line that shows where it would go. */
+.edwrap { position: relative; }
+.ed-grip { position: absolute; left: 0; width: 18px; height: 24px; display: flex; align-items: center; justify-content: center; color: var(--weak); border-radius: var(--r-xs); cursor: grab; touch-action: none; user-select: none; }
+.wide .ed-grip { left: 9px; }
+.ed-grip:hover { background: var(--btn); color: var(--fg); }
+.ed-grip[hidden], .ed-drop[hidden] { display: none; }
+.ed-drop { position: absolute; left: 18px; right: 18px; height: 2px; background: var(--accent); pointer-events: none; }
+.wide .ed-drop { left: 32px; right: 32px; }
+.ed .el.moving { opacity: .45; }
+body.ed-dragging, body.ed-dragging * { cursor: grabbing; user-select: none; }
 /* The formatting bar sits on the keyboard on a touch screen, and heads the note with a mouse. */
 .edbar { position: fixed; left: 0; right: 0; bottom: var(--kb, 0px); z-index: 50; display: flex; justify-content: space-around; gap: 2px; padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); background: var(--chrome); border-top: var(--line-w) solid var(--line); }
 .edbar[hidden] { display: none; }
+.edbar:not(.inline) { justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+.edbar:not(.inline) button { flex: none; width: 42px; }
 .edbar.inline { position: static; flex: none; justify-content: flex-start; padding: 4px 12px; border-top: 0; border-bottom: var(--line-w) solid var(--line); }
 .wide .edbar.inline { padding: 4px 24px; }
 .edbar.inline button { flex: none; width: 40px; height: 34px; }

@@ -18,6 +18,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("", "text/html; charset=utf-8", include_bytes!("app/index.html")),
     ("look.js", "text/javascript; charset=utf-8", include_bytes!("app/look.js")),
     ("app.js", "text/javascript; charset=utf-8", include_bytes!("app/app.js")),
+    ("md.js", "text/javascript; charset=utf-8", include_bytes!("app/md.js")),
     ("editor.js", "text/javascript; charset=utf-8", include_bytes!("app/editor.js")),
     ("prefs.js", "text/javascript; charset=utf-8", include_bytes!("app/prefs.js")),
     ("start.js", "text/javascript; charset=utf-8", include_bytes!("app/start.js")),
@@ -206,6 +207,54 @@ mod tests {
         assert_eq!((&got["roast"][0], &got["roast"][4]), (&json!("roast in the monitor"), &json!("date:Sunday")), "whole day names only; its chip lets it be kept as words");
         assert_eq!((&got["twice"][0], &got["twice"][2], &got["twice"][3]), (&json!("Say hi !high"), &json!(1), &json!("home")), "one priority, each tag once");
         assert_eq!((&got["kept"][0], &got["kept"][4]), (&json!("Buy sun cream"), &json!("date:sun")), "words kept as words aren't read");
+    }
+
+    // The web editor's Markdown commands (md.js) against the vectors Rivet Notes is tested on, so
+    // the same command writes the same Markdown in both. Run in Node where it's installed (CI's
+    // runners have it); elsewhere the test says so and passes.
+    #[test]
+    fn the_editor_writes_the_markdown_rivet_notes_does() {
+        let script = r#"
+            const vm = require("vm");
+            const ctx = { out: null, V: JSON.parse(process.argv[2]) };
+            vm.createContext(ctx);
+            vm.runInContext(process.argv[1], ctx);
+            vm.runInContext(process.argv[3], ctx);
+            console.log(ctx.out);
+        "#;
+        let check = r#"
+            const M = "\u25ae", bad = [];
+            const marks = (s) => { const at = []; let out = ""; for (const c of s) c === M ? at.push(out.length) : (out += c); return [out, at]; };
+            const put = (t, a, b) => (a === b ? t.slice(0, a) + M + t.slice(a) : t.slice(0, a) + M + t.slice(a, b) + M + t.slice(b));
+            const same = (what, have, want) => { if (JSON.stringify(have) !== JSON.stringify(want)) bad.push(what + ": " + JSON.stringify(have) + ", not " + JSON.stringify(want)); };
+            same("the blocks", MD_BLOCKS.map((i) => [i.kind, i.label, i.mark, i.hint]), V.items.map((i) => [i[0].toLowerCase(), i[1], i[2], i[3]]));
+            for (const v of V.format) { const [t, at] = marks(v.in); const [o, a, b] = mdFormat(t, at[0], at[at.length - 1], v.cmd); same(v.cmd + " on " + v.in, put(o, a, b), v.out); }
+            for (const [i, q] of V.typing) { const [t, at] = marks(i); const got = mdSlashTyping(t, at[0]); same("typing " + i, got ? got[1] : null, q); }
+            for (const v of V.matches) same("matching " + v.q, mdSlashMatches(v.q, v.super).map((i) => i.kind), v.kinds.map((k) => k.toLowerCase()));
+            for (const v of V.slash) { const [t, at] = marks(v.in); const [start] = mdSlashTyping(t, at[0]); const [o, c] = mdSlashApply(t, start, at[0], v.kind.toLowerCase(), v.tag, v.today); same(v.kind + " at " + v.in, put(o, c, c), v.out); }
+            for (const v of V.blocks) same("the block at line " + v.line + " of " + v.in, mdBlockAt(v.in, v.line), v.block);
+            for (const v of V.moves) same("moving in " + v.in, mdMoveBlock(v.in, v.a, v.b, v.gap), v.out);
+            for (const [l, tag, want] of V.super) same("a super todo from " + l, mdSuperTodo(l, tag), want);
+            // Move Up and Move Down, which only the web editor has: past the whole block beside it.
+            const gap = (t, n, dir) => { const [a, b] = mdBlockAt(t, n); const g = mdMoveGap(t, a, b, dir); return g == null ? null : mdMoveBlock(t, a, b, g); };
+            same("b up", gap("a\nb\nc\n", 1, -1), "b\na\nc\n");
+            same("b down", gap("a\nb\nc\n", 1, 1), "a\nc\nb\n");
+            same("a up", gap("a\nb\nc\n", 0, -1), null);
+            same("c down", gap("a\nb\nc\n", 2, 1), null);
+            same("z up past x and what's under it", gap("- x\n  - y\n- z", 2, -1), "- z\n- x\n  - y");
+            same("x down with what's under it", gap("- x\n  - y\n- z", 0, 1), "- z\n- x\n  - y");
+            same("a code block down", gap("\x60\x60\x60\ncode\n\x60\x60\x60\ntext", 0, 1), "text\n\x60\x60\x60\ncode\n\x60\x60\x60");
+            out = JSON.stringify(bad);
+        "#;
+        let md = std::str::from_utf8(include_bytes!("app/md.js")).unwrap();
+        let vectors = include_str!("../../rivet-notes/tests/editor-vectors.json");
+        let Ok(run) = std::process::Command::new("node").arg("-e").arg(script).arg(md).arg(vectors).arg(check).output() else {
+            eprintln!("node isn't installed, so the editor's commands weren't checked");
+            return;
+        };
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let bad: Vec<String> = serde_json::from_slice(&run.stdout).unwrap();
+        assert!(bad.is_empty(), "the web editor and Rivet Notes write different Markdown:\n{}", bad.join("\n"));
     }
 
     fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
