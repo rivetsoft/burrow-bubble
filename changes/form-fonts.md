@@ -1,0 +1,1 @@
+- Dropdowns, such as the Todos filters, the todo editor and the share forms, now use the app's font instead of the browser's.

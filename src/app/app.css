@@ -45,7 +45,9 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--view); }
 body { font: 15px/1.4 var(--font); color: var(--fg); -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
+optgroup, option { font: inherit; }
+code, kbd, pre, samp { font-family: var(--mono); }
 button { cursor: pointer; }
 a { color: var(--link); }
 ::selection { background: var(--sel); }
