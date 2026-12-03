@@ -90,8 +90,11 @@ fn has_memories(data: &std::path::Path, instance: &str) -> bool {
     store::instance_dir(data, instance).join("riveting").is_dir()
 }
 
-/// The Rivet's or room's memory a file in Rivet memories is: rivets/ID.md or rooms/ID.md.
+/// The memory a file in Rivet memories is: rivets/ID.md, rooms/ID.md or shared.md.
 fn memory_of(path: &str) -> Option<Whose> {
+    if path == "shared.md" {
+        return Some(Whose::Shared);
+    }
     let (kind, file) = path.split_once('/')?;
     let id = file.strip_suffix(".md")?;
     let whose = match kind {

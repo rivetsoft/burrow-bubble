@@ -888,11 +888,7 @@ async fn get_memory(State(app): State<App>, headers: HeaderMap, UrlPath(whose): 
     let whose = Whose::parse(&whose).ok_or(Error::NotFound)?;
     Ok(Json(
         i.call(move |p, _| {
-            let name = match &whose {
-                Whose::Rivet(id) => p.desk.rivet(id).map(|r| r.name.clone()),
-                Whose::Room(id) => p.desk.room(id).map(|r| r.name.clone()),
-            }
-            .ok_or(Error::NotFound)?;
+            let name = p.desk.memory_name(&whose).ok_or(Error::NotFound)?;
             let memory = Memories::at(p.data.join("memory")).read(&whose);
             let items: Vec<Value> = memory.items.iter().map(|it| json!({ "text": it.text, "pinned": it.pinned })).collect();
             Ok(json!({ "items": items, "used": memory.text(&rivet_team::memory::title(&whose, &name)).len(), "max": rivet_team::memory::FILE_MAX }))
@@ -908,11 +904,7 @@ async fn put_memory(State(app): State<App>, headers: HeaderMap, UrlPath(whose): 
     let whose = Whose::parse(&whose).ok_or(Error::NotFound)?;
     let memory = Memory::parse(&text(&body, "text"));
     i.call(move |p, _| {
-        let name = match &whose {
-            Whose::Rivet(id) => p.desk.rivet(id).map(|r| r.name.clone()),
-            Whose::Room(id) => p.desk.room(id).map(|r| r.name.clone()),
-        }
-        .ok_or(Error::NotFound)?;
+        let name = p.desk.memory_name(&whose).ok_or(Error::NotFound)?;
         Memories::at(p.data.join("memory")).write(&whose, &rivet_team::memory::title(&whose, &name), &memory).map_err(Error::Internal)?;
         Ok(Value::Null)
     })
@@ -928,11 +920,7 @@ pub(crate) async fn with_memory(app: &App, headers: &HeaderMap, whose: Whose, f:
     full(&s, "change a memory")?;
     let (instance, device) = (s.instance.clone().ok_or(Error::NotFound)?, s.device.clone());
     i.call(move |p, _| {
-        let known = match &whose {
-            Whose::Rivet(id) => p.desk.rivet(id).is_some(),
-            Whose::Room(id) => p.desk.room(id).is_some(),
-        };
-        if !known {
+        if p.desk.memory_name(&whose).is_none() {
             return Err(Error::NotFound);
         }
         f(&instance, &device)
@@ -987,11 +975,7 @@ async fn undo_note(State(app): State<App>, headers: HeaderMap, UrlPath((conv, in
     i.call(move |p, _| {
         let noted = p.desk.lines(&conv).get(index).and_then(|l| l.noted.clone()).ok_or(Error::NotFound)?;
         if let Some(whose) = Whose::parse(&noted.whose) {
-            let name = match &whose {
-                Whose::Rivet(id) => p.desk.rivet(id).map(|r| r.name.clone()),
-                Whose::Room(id) => p.desk.room(id).map(|r| r.name.clone()),
-            }
-            .unwrap_or_default();
+            let name = p.desk.memory_name(&whose).unwrap_or_default();
             let mems = Memories::at(p.data.join("memory"));
             let mut memory = mems.read(&whose);
             if memory.forget(&noted.text) {
