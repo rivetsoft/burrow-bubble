@@ -416,6 +416,7 @@ function limitsBox(limits) {
     num("storage", "Storage, GB", limits.storage),
     num("devices", "Devices", limits.devices),
     num("rivets", "Rivets", limits.rivets),
+    num("computer_hours", "Computer hours a month", limits.computer_hours),
     h("div", { class: "provs" }, [h("span", { class: "muted small", text: "Providers they can sign in to" }), ...Object.keys(PROVIDER_NAMES).map((id) => h("label", { class: "check" }, [h("input", { type: "checkbox", value: id, checked: !limits.providers || limits.providers.includes(id) }), PROVIDER_NAMES[id]]))]),
   ]);
 }
@@ -427,7 +428,7 @@ function readLimits(box) {
     return key === "storage" ? Math.round(parseFloat(v) * GB) : parseInt(v, 10);
   };
   const on = [...box.querySelectorAll(".provs input:checked")].map((i) => i.value);
-  return { storage: num("storage"), devices: num("devices"), rivets: num("rivets"), providers: on.length === 3 ? null : on };
+  return { storage: num("storage"), devices: num("devices"), rivets: num("rivets"), computer_hours: num("computer_hours"), providers: on.length === 3 ? null : on };
 }
 
 function limitWords(p) {

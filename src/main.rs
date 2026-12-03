@@ -10,6 +10,7 @@ mod ai;
 mod app;
 mod auth;
 mod bookmarks;
+mod computers;
 mod conflicts;
 mod dav;
 mod engines;
@@ -67,6 +68,14 @@ RIVET_CLOUD_ATTACHMENT_MB
 RIVET_CLOUD_SECRET_KEY
           A long random secret the server seals integration keys with. Without it the server
           keeps no keys. Keep it out of the data folder, and keep it: changing it loses the keys.
+RIVET_CLOUD_COMPUTERS_SOCKET
+          The rootless Podman socket of the machine the server runs on, so Rivets can have
+          computers of their own there. Without it no Rivet has a computer. Never give it a
+          Docker socket or a Podman that runs as root. compose.computers.yaml sets it.
+RIVET_CLOUD_COMPUTERS_RUNNING
+          How many computers run at once (by default 2). The next one waits for one to stop.
+RIVET_CLOUD_COMPUTER_MEMORY_MB, RIVET_CLOUD_COMPUTER_CPUS
+          The most memory and processors one computer gets (by default 2048 and 2).
 RIVET_CLOUD_ACTIVEPIECES_URL
           Where Activepieces runs beside the server, as an https address, so the Rivets can use
           its apps. compose.activepieces.yaml sets it.
@@ -81,6 +90,7 @@ fn main() {
         Some("health") => health(&listen),
         Some("reset-owner-pairing") => reset_owner_pairing(data_folder(flag("--data"))),
         Some("integration-mcp") => integrations::serve_tools(&args[1..]),
+        Some("computer-mcp") => computers::serve_tools(&args[1..]),
         Some("--version" | "-V") => {
             println!("rivet-cloud {VERSION}");
             Ok(())
@@ -117,7 +127,13 @@ fn serve(data: PathBuf, listen: &str, proxies: usize) -> Result<(), String> {
     cloud.proxies = proxies;
     let shared = Arc::new(Mutex::new(cloud));
     let push = push::Push::open(data.clone(), shared.clone())?;
-    let rivetings = Arc::new(riveting::Rivetings::new(data.clone(), push));
+    let computers = computers::Computers::from_env(&data);
+    if let Some(computers) = &computers {
+        let limits = shared.clone();
+        computers.hours_from(move |person| limits.lock().unwrap_or_else(|e| e.into_inner()).limits_of(person).ok().and_then(|l| l.computer_hours));
+        computers.start();
+    }
+    let rivetings = Arc::new(riveting::Rivetings::new(data.clone(), push).with_computers(computers));
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| format!("Couldn't start: {e}"))?;
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::bind(listen).await.map_err(|e| format!("Couldn't listen on {listen}: {e}"))?;
