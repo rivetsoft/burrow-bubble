@@ -679,7 +679,7 @@ function draw() {
   const scrolls = {};
   for (const el of app.querySelectorAll(".scroll[id]")) scrolls[el.id] = [el.scrollTop, el.scrollHeight - el.scrollTop - el.clientHeight < 60];
   const active = document.activeElement;
-  const focused = active && (active.id === "say" || active.id === "mark-q" || active.id === "ct-q" || active.id === "note-q" || active.id === "td-q" || active.id === "td-add" || active.id.startsWith("rv-")) ? active.id : "";
+  const focused = active && (active.id === "say" || active.id === "mark-q" || active.id === "ct-q" || active.id === "note-q" || active.id === "td-q" || active.id === "td-add" || active.id === "tf-title" || active.id === "tf-notes" || active.id === "tf-tag" || active.id.startsWith("rv-")) ? active.id : "";
   const sel = focused && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
   const card = active && active.classList.contains("tcard") ? [active.dataset.path, active.dataset.line] : null;
 
@@ -1707,7 +1707,7 @@ app.addEventListener("click", async (e) => {
   if (!el || el.disabled) return;
   const act = el.dataset.act;
   if (act.startsWith("rv-")) return rvClick(act, el);
-  if (act.startsWith("td-")) return tdClick(act, el);
+  if (act.startsWith("td-") || act.startsWith("tf-")) return tdClick(act, el);
   if (act.startsWith("ft-")) return ftClick(act, el);
   if (act.startsWith("ct-")) return ctClick(act, el);
   if (act.startsWith("mp-")) return mpClick(act, el);
