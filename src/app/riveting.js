@@ -25,7 +25,8 @@ const RV = {
   edit: null, // the open Rivet's details as typed: { id, name, title, soul }
   error: "",
   timer: 0,
-  mem: {}, // whose -> { items, used, max, add, error }
+  mem: {}, // whose -> { items, used, max, readers, add, error }
+  shared: false, // the Memory view shows the shared memory rather than the conversation's own
   open: {}, // folded lines that are open, by conv key + index and kind
   react: "", // the line whose reactions are being picked, by conv key + index
   filter: "", // the board's conversation, or every one
@@ -38,6 +39,8 @@ const fitsDetails = () => matchMedia("(min-width: 1240px)").matches;
 const openRivet = () => rivets().find((r) => r.conv === S.conv);
 const openRoom = () => ((S.ov && S.ov.rooms) || []).find((r) => r.conv === S.conv);
 const whoseOf = () => (openRivet() ? "rivet:" + openRivet().id : openRoom() ? "room:" + openRoom().id : null);
+// The memory the Memory view shows: the conversation's own, or the shared one.
+const memWhose = () => (RV.shared && whoseOf() ? "shared" : whoseOf());
 const detailsRivet = () => {
   const r = openRivet();
   return r && !r.archived ? r : null;
@@ -471,19 +474,29 @@ function rvBoard() {
 // --- Memory ------------------------------------------------------------------------------------
 
 function rvMemory() {
-  const whose = whoseOf();
+  const whose = memWhose();
+  const shared = whose === "shared";
   const m = RV.mem[whose];
   const r = openRivet();
   const name = r ? r.name : openRoom().name;
+  const tab = (on, text, title) => '<button type="button" data-act="rv-mem-tab" data-shared="' + (text === "Shared" ? 1 : 0) + '" aria-pressed="' + on + '" title="' + title + '">' + esc(text) + "</button>";
   let h = '<div class="scroll" id="rv-mem"><div class="rv-mem">';
-  h += "<h2>" + (r ? esc(name) + "'s memory" : "Room memory") + '</h2><p class="muted">' + (r ? esc(name) + " reads this before every answer, pinned and newest lines first." : "Every Rivet in the room reads this before it answers there, pinned and newest lines first.") + "</p>";
+  h += '<div class="seg rv-mem-tabs" role="group" aria-label="Which memory">' + tab(!shared, r ? name : "Room", "This conversation's own memory") + tab(shared, "Shared", "The memory your Rivets share") + "</div>";
+  const [title, hint] = shared
+    ? ["Shared memory", "The Rivets you choose read this before every answer, for what all of them should know."]
+    : r
+      ? [name + "'s memory", name + " reads this before every answer, pinned and newest lines first."]
+      : ["Room memory", "Every Rivet in the room reads this before it answers there, pinned and newest lines first."];
+  h += "<h2>" + esc(title) + '</h2><p class="muted">' + esc(hint) + "</p>";
   if (!m) {
     if (!RV.loading[whose]) loadMemory(whose);
     return h + '<div class="empty"><div class="spin"></div></div></div></div>';
   }
+  const ro = !computer() || (!shared && r && r.archived);
+  if (shared) h += rvReaders(m, ro);
   h += '<p class="muted small tnum">' + (m.used / 1024).toFixed(1) + " KB of " + Math.round(m.max / 1024) + " KB</p>";
-  const ro = !computer() || (r && r.archived);
-  if (!m.items.length) h += '<p class="muted">Nothing remembered yet. ' + (ro ? "" : "Add a line here, or " + (r ? esc(name) : "a Rivet in it") + " adds one while it works.") + "</p>";
+  const writer = shared ? "a Rivet that reads it" : r ? esc(name) : "a Rivet in it";
+  if (!m.items.length) h += '<p class="muted">Nothing remembered yet. ' + (ro ? "" : "Add a line here, or " + writer + " adds one while it works.") + "</p>";
   const order = m.items.map((it, i) => i).filter((i) => m.items[i].pinned).concat(m.items.map((it, i) => i).filter((i) => !m.items[i].pinned).reverse());
   order.forEach((i, n) => {
     const it = m.items[i];
@@ -499,6 +512,28 @@ function rvMemory() {
   return h + "</div></div>";
 }
 
+// Who reads the shared memory: every Rivet, or the ones chosen, as on a computer.
+function rvReaders(m, ro) {
+  const chosen = Array.isArray(m.readers);
+  const off = ro ? " disabled" : "";
+  const radio = (value, text) => '<label class="check"><input type="radio" name="rv-readers" value="' + value + '"' + ((value === "chosen") === chosen ? " checked" : "") + off + "> " + text + "</label>";
+  let h = '<div class="field rv-readers"><span>Who reads it</span>' + radio("all", "Every Rivet, and new ones") + radio("chosen", "Chosen Rivets");
+  if (chosen) {
+    h += '<div class="rv-members">';
+    for (const x of rivets().filter((x) => !x.archived)) h += '<label class="rv-member"><input type="checkbox" class="rv-reader" data-rivet="' + esc(x.id) + '"' + (m.readers.includes(x.id) ? " checked" : "") + off + "> " + esc(x.name) + "</label>";
+    h += "</div>";
+  }
+  return h + "</div>";
+}
+
+// Turns reading the shared memory on or off for one Rivet; turning one off while every Rivet
+// reads it keeps it for the others there are now.
+function setReader(m, id, on) {
+  const ids = rivets().filter((x) => !x.archived).map((x) => x.id);
+  const now = Array.isArray(m.readers) ? m.readers.slice() : ids;
+  return on ? (now.includes(id) ? now : now.concat([id])) : now.filter((x) => x !== id);
+}
+
 async function loadMemory(whose) {
   RV.loading[whose] = 1;
   try {
@@ -512,14 +547,16 @@ async function loadMemory(whose) {
 }
 
 // Writes the lines back as the memory file's own text, then reads what the server kept.
-async function putMemory(whose, items) {
+async function putMemory(whose, items, readers) {
   const m = RV.mem[whose];
   const part = (pinned, head) => {
     const here = items.filter((it) => it.pinned === pinned);
     return here.length ? "## " + head + "\n" + here.map((it) => "- " + it.text.replace(/\s+/g, " ").trim()).join("\n") + "\n" : "";
   };
   try {
-    await api("PUT", "/api/v1/riveting/memory/" + encodeURIComponent(whose), { text: part(true, "Pinned") + part(false, "Remembered") });
+    const body = { text: part(true, "Pinned") + part(false, "Remembered") };
+    if (readers !== undefined) body.readers = readers;
+    await api("PUT", "/api/v1/riveting/memory/" + encodeURIComponent(whose), body);
     m.error = "";
     await loadMemory(whose);
   } catch (e) {
@@ -712,7 +749,7 @@ async function rvClick(act, el) {
     RV.view = el.dataset.view;
     draw();
     if (RV.view === "board") await loadBoard().then(draw, (e) => toast(e.message));
-    if (RV.view === "memory") loadMemory(whoseOf());
+    if (RV.view === "memory") loadMemory(memWhose());
     if (RV.view === "chat" && S.conv) await loadConv(S.conv).then(draw, () => {});
     return;
   }
@@ -739,7 +776,12 @@ async function rvClick(act, el) {
     return api("POST", conversationPath(S.conv) + "/lines/" + i + "/reactions", { emoji: el.dataset.emoji }).catch((e) => toast(e.message));
   }
   if (act === "rv-undo") return api("POST", conversationPath(S.conv) + "/lines/" + i + "/undo-note").catch((e) => toast(e.message));
-  const whose = whoseOf();
+  if (act === "rv-mem-tab") {
+    RV.shared = el.dataset.shared === "1";
+    draw();
+    return loadMemory(memWhose());
+  }
+  const whose = memWhose();
   const m = whose && RV.mem[whose];
   if (!m) return;
   if (act === "rv-pin") return putMemory(whose, m.items.map((it, j) => (j === i ? { text: it.text, pinned: !it.pinned } : it)));
@@ -752,8 +794,8 @@ rvRoot.addEventListener("input", (e) => {
     RV.query = t.value;
     return draw();
   }
-  if (t.id === "rv-mem-add") return (RV.mem[whoseOf()].add = t.value);
-  if (t.id.startsWith("rv-mem-") && t.dataset.i != null) return (RV.mem[whoseOf()].drafts[t.dataset.i] = t.value);
+  if (t.id === "rv-mem-add") return (RV.mem[memWhose()].add = t.value);
+  if (t.id.startsWith("rv-mem-") && t.dataset.i != null) return (RV.mem[memWhose()].drafts[t.dataset.i] = t.value);
   if (t.id === "rv-token") return (RV.token = t.value);
   if (t.id === "say" && S.wide) return mentions(t);
   if (!RV.edit || !["rv-name", "rv-title", "rv-soul"].includes(t.id)) return;
@@ -770,8 +812,11 @@ rvRoot.addEventListener("change", (e) => {
   if (t.id === "rv-model" && r) return saveRivet(r.id, { model: t.value });
   if (t.id === "rv-replies" && r) return saveRivet(r.id, { replies: t.value });
   if (t.id === "rv-filter") return (RV.filter = t.value), draw();
+  const sm = RV.mem.shared;
+  if (t.name === "rv-readers" && sm) return putMemory("shared", sm.items, t.value === "chosen" ? rivets().filter((x) => !x.archived).map((x) => x.id) : null);
+  if (t.classList.contains("rv-reader") && sm) return putMemory("shared", sm.items, setReader(sm, t.dataset.rivet, t.checked));
   if (t.id && t.id.startsWith("rv-mem-") && t.dataset.i != null) {
-    const whose = whoseOf();
+    const whose = memWhose();
     const m = RV.mem[whose];
     const text = t.value.replace(/\s+/g, " ").trim();
     const i = +t.dataset.i;
@@ -783,7 +828,7 @@ rvRoot.addEventListener("change", (e) => {
 rvRoot.addEventListener("submit", (e) => {
   if (e.target.id === "rv-mem-form") {
     e.preventDefault();
-    const whose = whoseOf();
+    const whose = memWhose();
     const m = RV.mem[whose];
     const text = (m.add || "").replace(/\s+/g, " ").trim();
     if (!text) return;
