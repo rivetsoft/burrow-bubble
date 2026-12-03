@@ -933,3 +933,4 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .edbar button:active { background: var(--btn); }
 body.editing .tabs { display: none; }
 
+.rv-tag { display: inline-block; font-size: 11px; line-height: 16px; padding: 0 6px; margin-left: 4px; border: var(--line-w) solid var(--line); border-radius: 8px; color: var(--weak); font-weight: 400; vertical-align: 1px; }
