@@ -6,11 +6,13 @@
 
 use crate::auth::{Cloud, Error, Joined, Kind, Session};
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, FromRef, Json, Path, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRef, FromRequestParts, Json, Path, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use serde_json::{Value, json};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 pub type Shared = Arc<Mutex<Cloud>>;
@@ -62,6 +64,34 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .merge(crate::mcp::routes())
         .layer(axum::middleware::from_fn_with_state(app.clone(), crate::people::storage_gate))
         .with_state(app)
+}
+
+/// The address a request came from, so wrong codes lock out that address and not everyone.
+pub(crate) struct Client(pub String);
+
+impl<S: Send + Sync> FromRequestParts<S> for Client
+where
+    Shared: FromRef<S>,
+{
+    type Rejection = Error;
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Client, Error> {
+        let ConnectInfo(peer) = *parts.extensions.get::<ConnectInfo<SocketAddr>>().ok_or_else(|| Error::Internal("the connection's address is missing".into()))?;
+        let proxies = lock_cloud(&Shared::from_ref(state)).proxies;
+        Ok(Client(client(&parts.headers, peer.ip(), proxies)))
+    }
+}
+
+/// The client's address. Behind proxies, each adds the address it was reached from to
+/// X-Forwarded-For, so the client is that many places from the right; with no proxies set the
+/// header is ignored, since a client can write anything in it. An IPv6 address counts as its
+/// /64, which one home or server usually has to itself.
+pub(crate) fn client(headers: &HeaderMap, peer: IpAddr, proxies: usize) -> String {
+    let forwarded: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).filter(|s| !s.is_empty()).collect();
+    let told = if proxies == 0 { None } else { forwarded.get(forwarded.len().saturating_sub(proxies)).and_then(|s| s.parse::<IpAddr>().ok()) };
+    match told.unwrap_or(peer).to_canonical() {
+        IpAddr::V6(ip) => format!("{}/64", Ipv6Addr::from(u128::from(ip) & !(u64::MAX as u128))),
+        ip => ip.to_string(),
+    }
 }
 
 pub fn now() -> i64 {
@@ -130,13 +160,13 @@ async fn health(State(cloud): State<Shared>) -> Result<Json<Value>, Error> {
     Ok(Json(json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION"), "set_up": owner })))
 }
 
-async fn set_up(State(cloud): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
-    let j = lock_cloud(&cloud).set_up(&text(&body, "code"), &text(&body, "name"), &text(&body, "device"), now())?;
+async fn set_up(State(cloud): State<Shared>, headers: HeaderMap, Client(from): Client, Json(body): Json<Value>) -> Result<Response, Error> {
+    let j = lock_cloud(&cloud).set_up(&text(&body, "code"), &text(&body, "name"), &text(&body, "device"), &from, now())?;
     Ok(joined(&headers, &body, j))
 }
 
-async fn pair(State(cloud): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
-    let j = lock_cloud(&cloud).pair(&text(&body, "code"), &text(&body, "device"), now())?;
+async fn pair(State(cloud): State<Shared>, headers: HeaderMap, Client(from): Client, Json(body): Json<Value>) -> Result<Response, Error> {
+    let j = lock_cloud(&cloud).pair(&text(&body, "code"), &text(&body, "device"), &from, now())?;
     Ok(joined(&headers, &body, j))
 }
 
@@ -242,7 +272,7 @@ pub(crate) mod tests {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(async move {
                 let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-                axum::serve(listener, router(cloud, rivetings)).await.unwrap();
+                axum::serve(listener, router(cloud, rivetings).into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
             });
         });
         (addr, code, dir)
@@ -270,6 +300,22 @@ pub(crate) mod tests {
 
     pub(crate) fn bearer(token: &Value) -> String {
         format!("Bearer {}", token.as_str().unwrap())
+    }
+
+    #[test]
+    fn a_client_is_its_connection_unless_a_proxy_is_trusted() {
+        let peer: IpAddr = "172.18.0.5".parse().unwrap();
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", HeaderValue::from_static("6.6.6.6, 198.51.100.7"));
+        assert_eq!(client(&h, peer, 0), "172.18.0.5", "with no proxy, the header is only the client's word");
+        assert_eq!(client(&h, peer, 1), "198.51.100.7", "the entry the proxy added");
+        assert_eq!(client(&h, peer, 2), "6.6.6.6");
+        assert_eq!(client(&h, peer, 3), "6.6.6.6", "fewer entries than proxies: the first");
+        assert_eq!(client(&HeaderMap::new(), peer, 1), "172.18.0.5");
+        h.insert("x-forwarded-for", HeaderValue::from_static("not an address"));
+        assert_eq!(client(&h, peer, 1), "172.18.0.5");
+        assert_eq!(client(&HeaderMap::new(), "2001:db8:1:2:3:4:5:6".parse().unwrap(), 0), "2001:db8:1:2::/64");
+        assert_eq!(client(&HeaderMap::new(), "::ffff:198.51.100.7".parse().unwrap(), 0), "198.51.100.7");
     }
 
     #[test]

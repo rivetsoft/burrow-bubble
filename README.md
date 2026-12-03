@@ -25,7 +25,10 @@ Here now:
   minutes; a new one is printed after it expires or when the server restarts. A guide then walks
   you through pairing a computer and a phone.
 - **Pairing.** On a paired computer, open Preferences, then Devices, and choose Pair a Device. You get a six-digit
-  code and a link, good once for 2 minutes. Five wrong codes in a row stop pairing for 15 minutes.
+  code and a link, good once for 2 minutes. Five wrong codes from one address within 15 minutes
+  stop pairing from that address for 15 minutes, so a stranger at the pairing page can't lock you
+  out. A hundred wrong codes from anywhere in 15 minutes stop it for everyone, as a backstop. Setup
+  and invite codes work the same way, and each lockout is in the audit log with the address.
 - **Devices.** Each device has its own token, and the server keeps only its digest. A phone can do
   less than a computer: it can't pair other devices or forget them. Forgetting a device ends its
   token at once. Your last computer can't be forgotten, because only a computer can pair others.
@@ -331,6 +334,10 @@ is on HTTPS.
 5. Open the service's **Logs**, find the line with the setup code, then open your domain and
    enter it.
 
+Behind Coolify's proxy, the server reads each client's address from `X-Forwarded-For`, because
+`compose.yaml` sets `RIVET_CLOUD_TRUSTED_PROXIES=1`. With a second proxy in front, such as
+Cloudflare, set it to 2 under Environment Variables.
+
 Your data lives in the `rivet-cloud-data` volume. The server is held to 512 MB of memory and one
 processor, so it can't crowd out what else runs on the host.
 
@@ -371,6 +378,10 @@ the server, then copy the program over. `rivet-cloud --help` lists the commands.
 and `RIVET_CLOUD_LISTEN` do what `--data` and `--listen` do. `RIVET_CLOUD_ATTACHMENT_MB` sets the
 biggest file a message to a Rivet may carry (25 MB unless you set it; in Coolify, under
 Environment Variables).
+
+Behind Caddy or another proxy, add `--trusted-proxies 1` (or `RIVET_CLOUD_TRUSTED_PROXIES=1`) so a
+wrong pairing code locks out the client's address and not the proxy's, which is everyone's. Leave
+it out when nothing stands in front, or a client could claim any address.
 
 ## Rivets on the server
 

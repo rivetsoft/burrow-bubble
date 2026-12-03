@@ -18,9 +18,9 @@ use axum::body::{Body, Bytes};
 use axum::extract::{Json, Path as UrlPath, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 use rivet_engine::{Engine, Token};
-use rivet_team::desk::{Conv, Desk, Edit, Line, LineState, NewRivet, Replies, Rivet, RoomEdit};
+use rivet_team::desk::{Conv, Desk, Edit, Layout, Line, LineState, NewRivet, Replies, Rivet, RoomEdit};
 use rivet_team::memory::{Memories, Memory, Whose};
 use rivet_team::providers::Providers;
 use rivet_team::store;
@@ -37,7 +37,7 @@ const MOVE_LIMIT: usize = 100 * 1024 * 1024;
 
 /// What Move and Bring Back carry: Riveting's files, without each Rivet's engine folder, which
 /// is that engine's own and is made again where the Rivet runs.
-const MOVED: &[&str] = &["rivets.conf", "computers.conf", "chats", "rooms", "sides", "tasks", "seen", "memory", "files", "rivets"];
+const MOVED: &[&str] = &["rivets.conf", "computers.conf", "chats", "rooms", "sides", "tasks", "seen", "layout", "memory", "files", "rivets"];
 
 /// Events kept for a client that reconnects.
 const KEPT: usize = 1000;
@@ -427,6 +427,8 @@ impl Place {
                     event
                 }
                 Notice::Refused(name, detail) => json!({ "type": "refused", "name": name, "detail": detail }),
+                // The phone app has no integration card yet; it hears that one was asked for.
+                Notice::Integration(rivet, conv, p) => json!({ "type": "integration", "rivet": rivet, "conv": conv.key(), "name": p.name, "why": p.why }),
             };
             self.events.send(event);
         }
@@ -464,7 +466,7 @@ impl Place {
             })
             .collect();
         let rooms: Vec<Value> = self.desk.rooms.iter().map(|r| json!({ "id": r.id, "name": r.name, "members": r.members, "lead": r.lead, "conv": Conv::Room(r.id.clone()).key(), "lines": r.lines.len(), "last": last(&r.lines) })).collect();
-        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "rivets": rivets, "rooms": rooms, "busy": self.busy, "asks": self.asks.values().collect::<Vec<_>>() })
+        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "rivets": rivets, "rooms": rooms, "layout": self.desk.layout.json(), "busy": self.busy, "asks": self.asks.values().collect::<Vec<_>>() })
     }
 
     fn board(&self) -> Value {
@@ -549,6 +551,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/riveting/rivets/{id}", patch(edit_rivet).delete(delete_rivet))
         .route("/api/v1/riveting/rooms/{id}", patch(edit_room).delete(delete_room))
         .route("/api/v1/riveting/memory/{whose}", get(get_memory).put(put_memory))
+        .route("/api/v1/riveting/layout", put(put_layout))
         .route("/api/v1/riveting/chats/{conv}/lines/{index}/reactions", post(react))
         .route("/api/v1/riveting/chats/{conv}/lines/{index}/undo-note", post(undo_note))
         .route("/api/v1/riveting/board", get(board))
@@ -779,6 +782,23 @@ pub(crate) async fn with_memory(app: &App, headers: &HeaderMap, whose: Whose, f:
 }
 
 /// Adds the reaction to a line, or takes it off when it's there.
+/// The sidebar's pinned Rivets and sections, the whole of it at once, from a computer or a phone:
+/// it is only how the person's own list is laid out. Rivets that aren't here are left out.
+async fn put_layout(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let layout = Layout::from_json(&body);
+    if layout.sections.len() > 100 || layout.sections.iter().any(|s| s.name.chars().count() > 80 || s.id.len() > 100) {
+        return Err(Error::BadRequest("Keep to 100 sections, each with a name of 80 letters or fewer.".into()));
+    }
+    i.call(move |p, _| {
+        p.desk.set_layout(layout);
+        p.changed("layout");
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn react(State(app): State<App>, headers: HeaderMap, UrlPath((conv, index)): UrlPath<(String, usize)>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
     let (_, i) = instance(&app, &headers).await?;
     let conv = conv_of(&conv)?;
@@ -1544,6 +1564,38 @@ pub(crate) mod tests {
         assert_eq!(overview()["rivets"].as_array().map(Vec::len), Some(1));
         let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().path();
         assert!(!instance.join("riveting").join(&memory).exists(), "its memory goes with it");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn the_sidebar_layout_follows_the_person_to_every_device() {
+        let (addr, code, data) = start_in("riveting-layout");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        let rivet = |name: &str| call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": name, "title": "Helper", "model": "claude" }))).2["id"].as_str().unwrap().to_string();
+        let (nova, kai, ada) = (rivet("Nova"), rivet("Kai"), rivet("Ada"));
+        let overview = || call(&addr, "GET", "/api/v1/riveting", &a, None).2;
+        assert_eq!(overview()["layout"], json!({ "pinned": [], "sections": [] }));
+        let mut events = follow(&addr, &auth, None);
+
+        let layout = json!({ "pinned": [kai, "nobody"], "sections": [{ "id": "dev", "name": "Dev", "rivets": [nova, ada], "collapsed": true }, { "id": "clients", "name": "Clients", "rivets": [nova] }] });
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/layout", &a, Some(layout)).0, 204);
+        let told = until(&mut events, |e| e["type"] == "layout");
+        let kept = json!({ "pinned": [kai], "sections": [{ "id": "dev", "name": "Dev", "rivets": [nova, ada], "collapsed": true }, { "id": "clients", "name": "Clients", "rivets": [], "collapsed": false }] });
+        assert_eq!(told.last().unwrap().1["layout"], kept, "unknown Rivets are left out and a Rivet is in one section");
+        assert_eq!(overview()["layout"], kept);
+
+        let (_, _, p) = call(&addr, "POST", "/api/v1/pairings", &a, Some(json!({ "kind": "phone" })));
+        let (_, _, phone) = call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Phone" })));
+        let phone = bearer(&phone["token"]);
+        let folded = json!({ "pinned": [kai], "sections": [{ "id": "dev", "name": "Dev", "rivets": [nova, ada], "collapsed": false }] });
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/layout", &[("Authorization", phone.as_str())], Some(folded.clone())).0, 204, "a phone lays out its own list too");
+        assert_eq!(overview()["layout"], folded);
+
+        let (_, _, files) = call(&addr, "GET", "/api/v1/riveting/export", &a, None);
+        assert!(files["files"].as_array().unwrap().iter().any(|f| f["path"] == "layout"), "the layout moves with the Rivets");
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/riveting/rivets/{kai}"), &a, None).0, 204);
+        assert_eq!(overview()["layout"]["pinned"], json!([]), "a deleted Rivet leaves the layout");
         let _ = std::fs::remove_dir_all(&data);
     }
 

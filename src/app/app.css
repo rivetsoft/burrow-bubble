@@ -407,6 +407,14 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .item[aria-current="true"] { background: var(--sel); }
 .item[aria-current="true"] .sub { color: var(--fg); }
 [data-look="retro"] .item[aria-current="true"] { box-shadow: inset 4px 0 0 var(--pink); }
+/* Preferences' list of pages: an icon and a name on each row, the open page on the accent's tile. */
+.pnav { display: flex; flex-direction: column; gap: 2px; padding: 0 8px; }
+.pnav .item { min-height: 48px; padding: 0 12px; border: var(--line-w) solid transparent; border-radius: var(--r-sm); }
+.side .pnav .item { min-height: 40px; }
+.pnav .item .ttl { font-weight: 400; color: var(--fg); }
+.pnav .item[aria-current="true"] { border-color: color-mix(in srgb, var(--accent) 65%, transparent); box-shadow: none; }
+.pnav .item[aria-current="true"] .ttl { color: var(--strong); }
+[data-look="retro"] .pnav .item[aria-current="true"] { border-color: var(--outline); }
 .wide .cols { flex-direction: row; align-items: flex-start; gap: 6px; padding: 4px 10px 20px; min-width: min-content; }
 .wide .col { width: 300px; flex: none; }
 .wide .col .list { margin: 0 6px; }
@@ -591,10 +599,32 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .rv-side > .scroll > .rv-fold { margin: 14px 8px 4px; }
 .rv-fold:hover { background: var(--faint); color: var(--fg); }
 .rv-fold.small { font-weight: 400; font-size: 12.5px; margin: 2px 0 2px -6px; }
+.rv-group { font-size: 12.5px; color: var(--weak); margin: 6px 16px 2px; }
+.rv-section { display: flex; width: fit-content; max-width: calc(100% - 16px); }
+.rv-side > .scroll > .rv-section { margin: 10px 8px 2px; }
+.rv-rest { height: 0; border-top: var(--line-w) solid var(--line); margin: 8px 12px 6px; }
+.rv-row.drop-above, .boxed > .item.drop-above { box-shadow: inset 0 2px 0 var(--accent); }
+.rv-row.drop-below, .boxed > .item.drop-below { box-shadow: inset 0 -2px 0 var(--accent); }
+.rv-section.drop-below, .rv-group.drop-below { background: var(--sel); color: var(--strong); }
+.boxed > .rv-group, .boxed > .rv-section, .boxed > .rv-none { display: block; margin: 0; padding: 10px 14px 6px; width: 100%; text-align: left; border-radius: 0; }
+.boxed > .rv-section { display: flex; max-width: none; }
+.boxed > .rv-rest { height: 0; }
+.rv-menu { position: fixed; z-index: 60; min-width: 190px; padding: 4px; background: var(--surface); border: var(--line-w) solid var(--line); border-radius: var(--r-md); box-shadow: 0 8px 24px rgba(0, 0, 0, .25); display: flex; flex-direction: column; }
+[data-look="retro"] .rv-menu { border: 2px solid var(--outline); box-shadow: var(--lift-sm) var(--lift-sm) 0 var(--hard); }
+.rv-menu-item { border: 0; background: none; color: var(--fg); text-align: left; font-size: 14px; padding: 8px 10px; border-radius: var(--r-sm); }
+.rv-menu-item:hover:not([disabled]), .rv-menu-item:focus-visible { background: var(--faint); color: var(--strong); }
+.rv-menu-item[disabled] { color: var(--weak); }
+.rv-menu-item[aria-checked="true"]::after { content: "✓"; float: right; color: var(--accent); }
+.rv-menu-line { border-top: var(--line-w) solid var(--line); margin: 4px 2px; }
+.rv-menu-label { font-size: 12px; color: var(--weak); padding: 4px 10px 2px; }
+@media (pointer: coarse) { .rv-menu-item { padding: 12px 14px; font-size: 15px; } }
 .rv-foot { display: flex; gap: 6px; padding: 8px; border-top: var(--line-w) solid var(--line); background: var(--chrome); flex: none; }
 .rv-foot .btn { min-height: 32px; font-size: 14px; }
 .rv-top { gap: 10px; }
 .rv-top .face { width: 36px; height: 36px; }
+.rv-who { display: flex; align-items: center; gap: 10px; min-width: 0; border: 0; background: none; color: inherit; text-align: left; padding: 4px 8px 4px 4px; margin-left: -4px; border-radius: var(--r-md); }
+.rv-who:hover, .rv-who:focus-visible { background: var(--faint); }
+.rv-who > .i { color: var(--weak); flex: none; }
 .rv-search { display: flex; align-items: center; gap: 6px; width: 240px; padding: 0 10px; border-radius: var(--r-sm); border: var(--line-w) solid var(--line); background: var(--field); color: var(--weak); }
 .rv-search .input { border: 0; background: none; min-height: 34px; padding: 4px 0; font-size: 14px; box-shadow: none; }
 .rv-search:focus-within { border-color: var(--accent); }
