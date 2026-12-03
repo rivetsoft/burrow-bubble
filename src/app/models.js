@@ -25,9 +25,9 @@ const MP = {
   })(),
 };
 
-// The providers installed on the server, with their models.
+// The providers installed on the server, with their models that are on.
 function mpProviders() {
-  return ((S.ov && S.ov.engines) || []).filter((e) => e.installed && (e.models || []).length);
+  return ((S.ov && S.ov.engines) || []).filter((e) => e.installed).map((e) => Object.assign({}, e, { models: (e.models || []).filter((m) => m.on !== false) })).filter((e) => e.models.length);
 }
 
 function mpFind(p, model) {

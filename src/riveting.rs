@@ -42,6 +42,11 @@ const MOVED: &[&str] = &["rivets.conf", "computers.conf", "chats", "rooms", "sid
 /// Events kept for a client that reconnects.
 const KEPT: usize = 1000;
 
+/// The person's provider choices, beside their Riveting folder: the models turned off, as
+/// `models_off_<provider>=` lines like Riveting's own settings file. It stays put when the Rivets
+/// move or are set aside.
+const PROVIDERS_FILE: &str = "providers";
+
 /// How often the stream sends a comment, so proxies keep it open, and checks the device is still paired.
 const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(25);
 
@@ -105,6 +110,9 @@ pub struct Instance {
     tx: mpsc::Sender<Cmd>,
     pub events: Arc<Events>,
     pub signins: PathBuf,
+    /// The person's choices about providers: so far, the models turned off.
+    pub providers: Arc<Mutex<Providers>>,
+    providers_file: PathBuf,
 }
 
 /// Every instance's Riveting, opened when its person first asks, and the engines they share.
@@ -223,7 +231,7 @@ impl Rivetings {
 /// have no computer here yet; when they do, nothing of the instance that `crate::ai::allowed`
 /// hides may be put in one.
 struct Jobs {
-    providers: Providers,
+    providers: Arc<Mutex<Providers>>,
     data: PathBuf,
     signins: PathBuf,
     engines: Arc<Engines>,
@@ -235,7 +243,8 @@ struct Jobs {
 
 impl Jobs {
     fn job(&self, r: &Rivet) -> Result<Job, String> {
-        let mut job = team::job_for(r, &self.providers, true, None, &self.data)?;
+        let providers = self.providers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut job = team::job_for(r, &providers, true, None, &self.data)?;
         job.confine = Some(self.confine.clone());
         job.tools.clear();
         let (tools, line) = crate::integrations::for_rivet(&self.integrations, &r.id);
@@ -278,6 +287,7 @@ pub struct Place {
     pub(crate) hooks: crate::routines::Hooks,
     /// Routines Rivets suggested, waiting as cards until saved or dismissed.
     pub(crate) proposals: Vec<Value>,
+    pub(crate) providers: Arc<Mutex<Providers>>,
 }
 
 impl Instance {
@@ -308,14 +318,20 @@ impl Instance {
         let mut read = vec![engines.folder().to_path_buf(), data.join("memory")];
         read.extend(paths.read_by_tools());
         let confine = rivet_engine::Confine { hide: vec![root.to_path_buf()], open: Vec::new(), read, required: confinement_required() };
-        let jobs = Jobs { providers: Providers::default(), data: data.clone(), signins: signins.clone(), engines, integrations: paths, confine };
+        let mut read_providers = Providers::default();
+        let providers_file = dir.join(PROVIDERS_FILE);
+        for (k, v) in std::fs::read_to_string(&providers_file).unwrap_or_default().lines().filter_map(|l| l.split_once('=')) {
+            read_providers.read_models_off(k, v);
+        }
+        let providers = Arc::new(Mutex::new(read_providers));
+        let jobs = Jobs { providers: providers.clone(), data: data.clone(), signins: signins.clone(), engines, integrations: paths, confine };
         let (mut book, mut hooks) = (rivet_team::routines::Book::read(&data), crate::routines::Hooks::read(&data));
         book.interrupted("The server stopped before it finished.");
         hooks.interrupted("The server stopped before it finished.");
-        let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations, book, hooks, proposals: Vec::new() };
+        let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations, book, hooks, proposals: Vec::new(), providers: providers.clone() };
         place.shown = place.convs().into_iter().map(|c| (c.key(), place.desk.lines(&c).to_vec())).collect();
         std::thread::Builder::new().name("riveting".into()).spawn(move || place.run(rx, jobs)).map_err(|e| Error::Internal(format!("starting Riveting: {e}")))?;
-        Ok(Instance { tx, events, signins })
+        Ok(Instance { tx, events, signins, providers, providers_file })
     }
 
     /// Runs `f` on the instance's thread and waits for its answer.
@@ -369,6 +385,7 @@ impl Place {
             match cmd {
                 Cmd::Call(call, back) => {
                     let answer = call(&mut self, &pick);
+                    self.fall_back();
                     self.publish();
                     let _ = back.send(answer);
                 }
@@ -376,9 +393,20 @@ impl Place {
                     let notices = self.team.poll(&mut self.desk, &pick);
                     self.notices(notices);
                     self.integration_asks();
+                    self.fall_back();
                     self.publish();
                 }
             }
+        }
+    }
+
+    /// Moves Rivets set to a model that's turned off to their provider's default, whatever set
+    /// them there: the switch, an edit from an older page, an import or a suggestion.
+    fn fall_back(&mut self) {
+        let providers = self.providers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if rivet_team::providers::fall_back(&mut self.desk, &providers) {
+            self.changed("rivets");
+            self.changed("offers");
         }
     }
 
@@ -864,6 +892,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/riveting/engines/{engine}/install", post(install))
         .route("/api/v1/riveting/engines/{engine}/sign-in", post(sign_in).delete(sign_out))
         .route("/api/v1/riveting/engines/{engine}/sign-in/code", post(sign_in_code))
+        .route("/api/v1/riveting/engines/{engine}/models/{model}", put(put_model))
         .route("/api/v1/events", get(events))
         .route("/api/v1/shared-rooms", get(shared_rooms))
         .route("/api/v1/shared-rooms/{share}/lines", get(shared_lines))
@@ -881,7 +910,7 @@ async fn overview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
     // Read before or with the overview, so following from it misses nothing that changed after.
     v["event"] = json!(i.events.last());
     let limits = lock_cloud(&app.cloud).limits_of(&s.person)?;
-    v["engines"] = allowed(app.rivetings.engines.status(&i.signins), &limits);
+    v["engines"] = allowed(engines_of(&app, &i), &limits);
     v["attachment_max"] = json!(app.rivetings.attachment_max);
     Ok(Json(v))
 }
@@ -1665,7 +1694,37 @@ fn allowed(status: Value, limits: &crate::people::Limits) -> Value {
 async fn engine_list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
     let (s, i) = instance(&app, &headers).await?;
     let limits = lock_cloud(&app.cloud).limits_of(&s.person)?;
-    Ok(Json(json!({ "engines": allowed(app.rivetings.engines.status(&i.signins), &limits), "walled_off": rivet_engine::confinable().is_some() })))
+    Ok(Json(json!({ "engines": allowed(engines_of(&app, &i), &limits), "walled_off": rivet_engine::confinable().is_some() })))
+}
+
+/// The providers on the server, each model saying whether the person has it on.
+fn engines_of(app: &App, i: &Instance) -> Value {
+    let providers = i.providers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    app.rivetings.engines.status(&i.signins, &providers)
+}
+
+/// Turns one of a provider's models on or off for the person. A Rivet set to a model turned off
+/// moves to its provider's default, and every device hears the new list.
+async fn put_model(State(app): State<App>, headers: HeaderMap, UrlPath((engine, model)): UrlPath<(String, String)>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "turn models on and off")?;
+    let p = engine_of(&engine)?;
+    if !lock_cloud(&app.cloud).limits_of(&s.person)?.allows(&engine) {
+        return Err(Error::Forbidden(format!("{} isn't one of the providers you can use on this server.", rivet_team::providers::label(p))));
+    }
+    let on = body.get("on").and_then(Value::as_bool).ok_or_else(|| Error::BadRequest("Say whether the model is on.".into()))?;
+    let models = {
+        let mut all = i.providers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = all.clone();
+        next.set_model_on(p, &model, on).map_err(Error::BadRequest)?;
+        store::put(&i.providers_file, &next.models_off_lines()).map_err(|e| Error::Internal(format!("saving the models turned off: {e}")))?;
+        *all = next;
+        engines::models(p, &all)
+    };
+    i.events.send(json!({ "type": "engine", "engine": rivet_team::providers::id(p), "models": models }));
+    // The instance's thread moves the Rivets that were on it once it's off.
+    i.call(|_, _| Ok(Value::Null)).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn install(State(app): State<App>, headers: HeaderMap, UrlPath(engine): UrlPath<String>) -> Result<StatusCode, Error> {
@@ -2103,6 +2162,38 @@ pub(crate) mod tests {
         assert_eq!(overview["rivets"][1]["name"], "Juno");
         assert_eq!(overview["offers"], json!([]));
         assert_eq!(call(&addr, "POST", "/api/v1/riveting/offers/juno", &a, Some(json!({ "make": true }))).0, 404, "a card is answered once");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_model_turned_off_leaves_the_pickers_and_moves_its_rivets() {
+        let (addr, code, data) = start_in("riveting-models-off");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        let (status, _, kai) = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Kai", "title": "Writes", "model": "claude:claude-opus-5-5:high" })));
+        assert_eq!(status, 201);
+        let conv = kai["conv"].as_str().unwrap().to_string();
+        let mut events = follow(&addr, &auth, None);
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/engines/claude/models/claude-opus-5-5", &a, Some(json!({ "on": false }))).0, 204);
+        until(&mut events, |e| e["type"] == "engine" && e["models"][1]["on"] == false);
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
+        assert_eq!(overview["rivets"][0]["model"], "claude", "Kai moved to Claude's default");
+        let models = &overview["engines"][0]["models"];
+        assert_eq!((models[0]["on"].as_bool(), models[1]["on"].as_bool()), (Some(true), Some(false)));
+        let (_, _, lines) = call(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/lines"), &a, None);
+        let last = lines["lines"].as_array().unwrap().last().unwrap()["line"].clone();
+        assert_eq!((last["state"].as_str(), last["text"].as_str()), (Some("note"), Some("Kai's model, Claude Opus 5.5, is off, so Kai now uses Claude's default model.")));
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/engines/claude/models/claude-opus-5-5", &a, Some(json!({ "on": true }))).0, 204);
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
+        assert_eq!(overview["rivets"][0]["model"], "claude", "turning it back on doesn't move Kai back");
+        for m in ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] {
+            assert_eq!(call(&addr, "PUT", &format!("/api/v1/riveting/engines/claude/models/{m}"), &a, Some(json!({ "on": false }))).0, 204);
+        }
+        let (status, _, why) = call(&addr, "PUT", "/api/v1/riveting/engines/claude/models/claude-fable-5-1", &a, Some(json!({ "on": false })));
+        assert_eq!((status, why["error"].as_str()), (400, Some("Claude needs at least one model on.")));
+        let (_, _, engines) = call(&addr, "GET", "/api/v1/riveting/engines", &a, None);
+        assert_eq!(engines["engines"][0]["models"][4]["locked"], "Claude needs at least one model on.");
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/engines/claude/models/llama", &a, Some(json!({ "on": false }))).0, 400);
         let _ = std::fs::remove_dir_all(&data);
     }
 

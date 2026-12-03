@@ -1,0 +1,1 @@
+- Turn a provider's models on and off in Preferences, under Providers, from a paired computer. A model that's off isn't offered in any model picker in the web app, on your phone or in Riveting. A Rivet set to it moves to its provider's default model and says so once in its chat. Each provider keeps at least one model on.

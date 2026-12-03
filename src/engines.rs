@@ -12,7 +12,7 @@
 use crate::auth::Error;
 use crate::riveting::Events;
 use rivet_engine::Protocol;
-use rivet_team::providers::{catalog, id, label};
+use rivet_team::providers::{Providers, catalog, id, label};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
@@ -42,6 +42,12 @@ pub fn sign_in_folder(signins: &Path, p: Protocol) -> PathBuf {
 pub fn signed_in(signins: &Path, p: Protocol) -> bool {
     let file = if p == Protocol::Claude { ".credentials.json" } else { "auth.json" };
     sign_in_folder(signins, p).join(file).is_file()
+}
+
+/// A provider's models as the pickers and the Providers page read them: whether each is on, and
+/// why it can't be turned off when it can't.
+pub fn models(p: Protocol, providers: &Providers) -> Value {
+    json!(catalog(p).iter().map(|m| json!({ "id": m.id, "name": m.name, "older": m.older, "reasoning": m.reasoning, "on": providers.model_on(p, m.id), "locked": providers.locked(p, m.id) })).collect::<Vec<_>>())
 }
 
 /// A sign-in that is running: the command, and where a pasted code goes.
@@ -110,7 +116,7 @@ impl Engines {
         rest.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned())
     }
 
-    fn status_of(&self, signins: &Path, p: Protocol) -> Value {
+    fn status_of(&self, signins: &Path, p: Protocol, providers: &Providers) -> Value {
         let signing = lock(&self.signing).contains_key(&(signins.to_path_buf(), id(p)));
         json!({
             "id": id(p),
@@ -120,12 +126,12 @@ impl Engines {
             "installing": lock(&self.installing).contains(id(p)),
             "signed_in": signed_in(signins, p),
             "signing_in": signing,
-            "models": catalog(p).iter().map(|m| json!({ "id": m.id, "name": m.name, "older": m.older, "reasoning": m.reasoning })).collect::<Vec<_>>(),
+            "models": models(p, providers),
         })
     }
 
-    pub fn status(&self, signins: &Path) -> Value {
-        Value::Array(ALL.into_iter().map(|p| self.status_of(signins, p)).collect())
+    pub fn status(&self, signins: &Path, providers: &Providers) -> Value {
+        Value::Array(ALL.into_iter().map(|p| self.status_of(signins, p, providers)).collect())
     }
 
     /// Installs the newest build of an engine, or updates it, on a thread of its own. Every
