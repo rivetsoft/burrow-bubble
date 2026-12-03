@@ -37,7 +37,7 @@ const MOVE_LIMIT: usize = 100 * 1024 * 1024;
 
 /// What Move and Bring Back carry: Riveting's files, without each Rivet's engine folder, which
 /// is that engine's own and is made again where the Rivet runs.
-const MOVED: &[&str] = &["rivets.conf", "computers.conf", "chats", "rooms", "sides", "tasks", "seen", "layout", "memory", "files", "rivets", "offers"];
+const MOVED: &[&str] = &["rivets.conf", "computers.conf", "chats", "rooms", "sides", "tasks", "seen", "layout", "memory", "files", "rivets", "offers", "faces"];
 
 /// Events kept for a client that reconnects.
 const KEPT: usize = 1000;
@@ -547,7 +547,7 @@ impl Place {
             .map(|r| {
                 let [a, b, c] = r.face.color;
                 let lines = self.desk.lines(&Conv::Chat(r.id.clone()));
-                json!({ "id": r.id, "name": r.name, "title": r.title, "soul": r.soul, "model": r.model, "replies": r.replies.name(), "archived": r.archived, "conv": Conv::Chat(r.id.clone()).key(), "lines": lines.len(), "last": last(lines), "face": { "pose": r.face.pose, "color": format!("#{a:02x}{b:02x}{c:02x}") } })
+                json!({ "id": r.id, "name": r.name, "title": r.title, "soul": r.soul, "model": r.model, "replies": r.replies.name(), "archived": r.archived, "conv": Conv::Chat(r.id.clone()).key(), "lines": lines.len(), "last": last(lines), "face": { "pose": r.face.pose, "color": format!("#{a:02x}{b:02x}{c:02x}"), "picture": r.face.picture } })
             })
             .collect();
         let rooms: Vec<Value> = self.desk.rooms.iter().map(|r| json!({ "id": r.id, "name": r.name, "members": r.members, "lead": r.lead, "conv": Conv::Room(r.id.clone()).key(), "lines": r.lines.len(), "last": last(&r.lines) })).collect();
@@ -780,6 +780,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/riveting/chats/{conv}/files/{name}", get(download))
         .route("/api/v1/riveting/chats/{conv}/stop", post(stop))
         .route("/api/v1/riveting/rivets/{id}/token", post(token))
+        .route("/api/v1/riveting/rivets/{id}/face", get(face).put(put_face).delete(delete_face).layer(axum::extract::DefaultBodyLimit::max(rivet_team::desk::PICTURE_MAX)))
         .route("/api/v1/riveting/engines", get(engine_list))
         .route("/api/v1/riveting/engines/{engine}/install", post(install))
         .route("/api/v1/riveting/engines/{engine}/sign-in", post(sign_in).delete(sign_out))
@@ -921,6 +922,47 @@ async fn edit_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): Url
             _ => {}
         }
         p.changed("rivets");
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A Rivet's picture face, as the PNG it was sent as. The overview's `face.picture` stamp
+/// changes with it, so a page can ask for it with the stamp and keep it.
+async fn face(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<Response, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let path = i.call(move |p, _| Ok(json!(p.desk.rivet(&id).filter(|r| !r.face.picture.is_empty()).and_then(|_| p.desk.picture_file(&id)).ok_or(Error::NotFound)?.to_string_lossy()))).await?;
+    let bytes = std::fs::read(path.as_str().unwrap_or_default()).map_err(|_| Error::NotFound)?;
+    let headers = [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=31536000, immutable"), (header::CONTENT_SECURITY_POLICY, "sandbox"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")];
+    Ok((headers, bytes).into_response())
+}
+
+/// Makes a PNG a Rivet's face, from any device; the others hear of it as a change to the Rivets.
+async fn put_face(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, body: Body) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "change a Rivet's face")?;
+    let too_big = || Error::BadRequest("That picture is too big for a face. Pick one under 1 MB.".into());
+    let png = axum::body::to_bytes(body, rivet_team::desk::PICTURE_MAX).await.map_err(|_| too_big())?;
+    i.call(move |p, _| {
+        p.desk.rivet(&id).ok_or(Error::NotFound)?;
+        p.desk.set_picture(&id, &png).map_err(Error::BadRequest)?;
+        p.changed("rivets");
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Puts a Rivet's drawing back in place of its picture.
+async fn delete_face(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "change a Rivet's face")?;
+    i.call(move |p, _| {
+        p.desk.rivet(&id).ok_or(Error::NotFound)?;
+        if p.desk.clear_picture(&id) {
+            p.changed("rivets");
+        }
         Ok(Value::Null)
     })
     .await?;
@@ -1960,6 +2002,39 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_picture_face_is_kept_shown_everywhere_and_taken_off() {
+        let (addr, code, data) = start_in("riveting-face");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Travel", "model": "claude" }))).2["id"].as_str().unwrap().to_string();
+        let overview = || call(&addr, "GET", "/api/v1/riveting", &a, None).2;
+        assert_eq!(overview()["rivets"][0]["face"]["picture"], "", "a drawing to start");
+        let path = format!("/api/v1/riveting/rivets/{nova}/face");
+        assert_eq!(raw(&addr, "GET", &path, &auth, b"").0, 404);
+        let mut events = follow(&addr, &auth, None);
+
+        assert_eq!(raw(&addr, "PUT", &path, &auth, b"GIF89a").0, 400, "only a PNG");
+        let png = b"\x89PNG\r\n\x1a\nface";
+        assert_eq!(raw(&addr, "PUT", &path, &auth, png).0, 204);
+        let told = until(&mut events, |e| e["type"] == "rivets");
+        let stamp = rivet_team::desk::picture_stamp(png);
+        assert_eq!(told.last().unwrap().1["rivets"][0]["face"]["picture"], stamp.as_str(), "every device hears of it");
+        let (status, head, bytes) = raw(&addr, "GET", &path, &auth, b"");
+        assert_eq!((status, bytes.as_slice()), (200, &png[..]));
+        assert!(head.contains("image/png"), "{head}");
+        let patched = json!({ "face": { "pose": "docs", "color": "#e07aab", "picture": "" } });
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{nova}"), &a, Some(patched)).0, 204);
+        assert_eq!(overview()["rivets"][0]["face"]["picture"], stamp.as_str(), "a change to the drawing leaves the picture alone");
+
+        let (_, _, files) = call(&addr, "GET", "/api/v1/riveting/export?light=1", &a, None);
+        assert!(files["files"].as_array().unwrap().iter().any(|f| f["path"] == format!("faces/{nova}.png")), "the face moves with the Rivet and reaches the window");
+        assert_eq!(raw(&addr, "DELETE", &path, &auth, b"").0, 204);
+        assert_eq!(overview()["rivets"][0]["face"]["picture"], "");
+        assert_eq!(raw(&addr, "GET", &path, &auth, b"").0, 404, "back to the drawing");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
     fn attachments_are_kept_with_the_chat_sent_to_the_rivet_and_downloaded() {
         let (addr, code, data) = start_with("riveting-files", Some(1000));
         let auth = owner(&addr, &code);
@@ -2415,6 +2490,11 @@ pub(crate) mod tests {
         let folded = json!({ "pinned": [kai], "sections": [{ "id": "dev", "name": "Dev", "rivets": [nova, ada], "collapsed": false }] });
         assert_eq!(call(&addr, "PUT", "/api/v1/riveting/layout", &[("Authorization", phone.as_str())], Some(folded.clone())).0, 204, "a phone lays out its own list too");
         assert_eq!(overview()["layout"], folded);
+        let teams = json!({ "pinned": [kai], "sections": [{ "id": "dev", "name": "Dev", "rivets": [nova, ada], "collapsed": false, "lead": ada }, { "id": "ops", "name": "Ops", "rivets": [], "lead": kai }], "overall": nova });
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/layout", &[("Authorization", phone.as_str())], Some(teams)).0, 204);
+        let kept = overview()["layout"].clone();
+        assert_eq!((&kept["sections"][0]["lead"], &kept["overall"]), (&json!(ada), &json!(nova)), "teams and their leads follow too");
+        assert!(kept["sections"][1].get("lead").is_none(), "a lead that isn't on its team is dropped");
 
         let (_, _, files) = call(&addr, "GET", "/api/v1/riveting/export", &a, None);
         assert!(files["files"].as_array().unwrap().iter().any(|f| f["path"] == "layout"), "the layout moves with the Rivets");

@@ -1,0 +1,1 @@
+- Teams show in the phone and web app as they do on a computer: a team's heading names its lead, and the leads have a tag. You can choose a team's lead from a section's menu, and the Rivet that leads every team from a Rivet's menu.

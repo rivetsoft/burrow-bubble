@@ -548,6 +548,9 @@ const speaker = (key, name) => (sharedRoom(key) ? (sharedRoom(key).members || []
 const busy = (conv) => (S.ov && S.ov.busy || []).includes(conv);
 
 function face(r, small) {
+  // A picture face, by its stamp, so a new one is fetched and the old one stays cached.
+  const pic = r && r.id && r.face && /^[0-9a-f]{16}$/.test(r.face.picture || "");
+  if (pic) return '<span class="face pic' + (small ? " s" : "") + '"><img src="/api/v1/riveting/rivets/' + encodeURIComponent(r.id) + "/face?v=" + r.face.picture + '" alt=""></span>';
   const color = r && r.face && /^#[0-9a-f]{6}$/i.test(r.face.color) ? r.face.color.slice(1).toLowerCase() : "e9dee5";
   return '<span class="face' + (small ? " s" : "") + '"><img src="faces/' + color + '.svg" alt=""></span>';
 }
@@ -762,7 +765,7 @@ function roster() {
     const ask = askFor(r);
     return (
       '<button class="item" data-act="open" data-conv="' + esc(r.conv) + '" data-group="' + esc(group) + '" data-i="' + i + '" data-rivet="' + esc(r.id) + '" aria-current="' + (S.wide && S.conv === r.conv) + '">' + face(r) +
-      '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(r.name) + (r.title ? ' <span class="sub">' + esc(r.title) + "</span>" : "") + '</span><span class="sub tnum">' + when(r.last && r.last.at) + "</span></span>" +
+      '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(r.name) + (rvTag(r.id) ? ' <span class="rv-tag">' + rvTag(r.id) + "</span>" : "") + (r.title ? ' <span class="sub">' + esc(r.title) + "</span>" : "") + '</span><span class="sub tnum">' + when(r.last && r.last.at) + "</span></span>" +
       '<span class="row"><span class="sub ell grow">' + lastLine(r) + "</span>" + (ask ? '<span class="chip warn">Needs you</span>' : "") + "</span></span></button>"
     );
   });
