@@ -1,0 +1,5 @@
+- **Todos in smart groups.** Today, Upcoming, Overdue, Anytime and Done replace the filters, each with its count, and the top says how many are open, due today and overdue. Tags sit beside them as chips.
+- **Add a todo the way you'd say it.** Type "Call Sam fri #family !high" and the day, tag and priority show as chips before you press Enter. Tap a chip's x to keep those words as words. A time such as 5pm stays in the words, since a todo's due date is a day.
+- **Tick with a tap or a swipe.** The round box ticks with a short animation, or only a fade with reduced motion. On a phone, swipe right to tick a todo, or swipe left for Tomorrow, Move and Delete.
+- **Three panes on a wide screen.** The groups and tags, the list, and the todo you pick, which saves each change as you make it. Point at a row for Due Tomorrow, Open Note, Change and Delete.
+- **A tidier sheet.** A todo's words and notes come first, then its due date, priority, tags, note and progress, each with quick picks.

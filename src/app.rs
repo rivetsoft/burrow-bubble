@@ -163,6 +163,51 @@ mod tests {
         );
     }
 
+    // The line to add, read by todos.js in Node where it's installed (CI's runners have it);
+    // elsewhere the test says so and passes. Days are checked against today's, so it holds on any
+    // date.
+    #[test]
+    fn the_line_to_add_reads_days_tags_and_priority() {
+        let script = r#"
+            const vm = require("vm");
+            const ctx = { document: { addEventListener() {} }, recall: () => null, remember() {}, S: { web: {}, notes: {} }, out: null };
+            vm.createContext(ctx);
+            vm.runInContext(process.argv[1], ctx);
+            vm.runInContext(process.argv[2], ctx);
+            console.log(ctx.out);
+        "#;
+        let check = r#"
+            const t0 = tdToday(), dow = dateOf(t0).getDay(), fri = tdAdd(t0, (5 - dow + 7) % 7);
+            const read = (s, skip) => { const p = parseAdd(s, skip); return [p.title, p.due, p.priority, p.tags.join(" "), p.spans.map((x) => x.kind + ":" + s.slice(x.a, x.b)).join("|")]; };
+            out = JSON.stringify({
+                sam: read("Call Sam fri 5pm #family !high"),
+                days: [read("Call Sam fri")[1] === fri, read("Water the plants tomorrow")[1] === tdAdd(t0, 1), read("Pay rent today")[1] === t0,
+                       read("Plan the trip next week")[1] === nextWeek(), dateOf(nextWeek()).getDay() === 1, read("Book it next fri")[1] === tdAdd(t0, ((5 - dow + 7) % 7 || 7) + 7),
+                       read("Renew it in 3 days")[1] === tdAdd(t0, 3), read("Renew it in 2 weeks")[1] === tdAdd(t0, 14)],
+                dec: read("Party dec 12th"), may: read("Pay 1 may"), feb: read("Pay feb 30")[1],
+                colon: read("today: pay rent")[1], roast: read("Sunday roast in the monitor"),
+                twice: read("Say hi #home #home !low !high"),
+                kept: read("Buy sun cream sun", new Set(["4:sun"])),
+            });
+        "#;
+        let todos = std::str::from_utf8(include_bytes!("app/todos.js")).unwrap();
+        let Ok(run) = std::process::Command::new("node").arg("-e").arg(script).arg(todos).arg(check).output() else {
+            eprintln!("node isn't installed, so the line to add wasn't checked");
+            return;
+        };
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let got: Value = serde_json::from_slice(&run.stdout).unwrap();
+        let sam = &got["sam"];
+        assert_eq!((&sam[0], &sam[2], &sam[3], &sam[4]), (&json!("Call Sam 5pm"), &json!(3), &json!("family"), &json!("date:fri|tag:#family|prio:!high")), "a time stays in the words, since a due date is a day");
+        assert_eq!(got["days"], json!([true, true, true, true, true, true, true, true]), "fri, tomorrow, today, next week (a Monday), next fri, in 3 days, in 2 weeks");
+        assert_eq!((&got["dec"][0], &got["dec"][1].as_str().unwrap()[5..]), (&json!("Party"), "12-12"));
+        assert_eq!((&got["may"][0], &got["may"][1].as_str().unwrap()[5..]), (&json!("Pay"), "05-01"));
+        assert!(got["feb"].is_null() && got["colon"].is_null(), "no 30 February, and a word stuck to a colon stays a word");
+        assert_eq!((&got["roast"][0], &got["roast"][4]), (&json!("roast in the monitor"), &json!("date:Sunday")), "whole day names only; its chip lets it be kept as words");
+        assert_eq!((&got["twice"][0], &got["twice"][2], &got["twice"][3]), (&json!("Say hi !high"), &json!(1), &json!("home")), "one priority, each tag once");
+        assert_eq!((&got["kept"][0], &got["kept"][4]), (&json!("Buy sun cream"), &json!("date:sun")), "words kept as words aren't read");
+    }
+
     fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
         head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim()))
     }

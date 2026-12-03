@@ -157,12 +157,20 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
   Rivet Notes' Todos page does: tasks tagged `#task` (or the todo tags Rivet Notes syncs), with
   their due date and priority written in the line and their notes in the lines indented under it
   (`- [ ] Send the invoice #task #work due:2026-12-01 priority:high`, then `  Ask for the PO`).
-  A list groups them by when they're due, their priority or their note, filtered to open, in
-  progress, done or all, by when they're due and by tag; a board shows To do, In progress and
-  Done. A line at the top adds one with Enter; it goes in a note of its own, named after it, in
-  the vault's todos folder (`todos` unless Preferences, Todos, names another, or the top of the
-  vault), which is made with the first one. A sheet adds one with details or changes one: its
-  words, notes, due date, priority, tags and the note it's in, which moves it. Ticking, changing,
+  Smart groups sort them: Today (with what's overdue and what was done today), Upcoming by day,
+  Overdue, Anytime (no date) and Done, with their counts, and tags narrow any of them; a search
+  looks through them all, and a board shows To do, In progress and Done. On a phone the groups
+  are stickers over a card per todo; a swipe right ticks one and a swipe left offers Tomorrow,
+  Move and Delete. A wide window has three panes: the groups and tags, the list (with Due
+  Tomorrow, Open Note, Change and Delete on the row under the pointer), and the todo picked, whose
+  changes save as they're made. The line to add, pinned over the tabs on a phone, reads a day
+  (`today`, `tomorrow`, `fri`, `next fri`, `next week`, `in 3 days`, `dec 12`), `#tags` and
+  `!high`, `!medium` or `!low` as they're typed and shows them as chips, each of which can be
+  put back as words; a time such as `5pm` stays in the words, since a due date is a day. Each
+  added todo goes in a note of its own, named after it, in the vault's todos folder (`todos`
+  unless Preferences, Todos, names another, or the top of the vault), which is made with the
+  first one. A sheet adds one with details or changes one: its words, notes, due date, priority,
+  tags, progress and the note it's in, which moves it. Ticking, changing,
   moving and deleting are done by the server on the note as it has it, only while the line still
   reads as the device was shown, and each offers Undo, which writes the note back as it was. A
   vault shared to read shows its todos but changes none.
