@@ -8,17 +8,23 @@
 //! that changed since its last sync; a field keeps the value with the later clock. A clock more
 //! than a minute ahead of the server's is moved back to the server's time, so a device whose time
 //! is wrong can't keep winning.
+//!
+//! A group someone shares stays in their records and file. The person it's shared with gets it
+//! through the share, checked on every request: in their list and start page, named with who
+//! shared it, and at /api/v1/shared-bookmarks/<share>/changes, which changes only that group's
+//! links, only on a share to edit, and counts toward the sharer's storage.
 
-use crate::auth::Error;
+use crate::auth::{Cloud, Error, Session};
 use crate::http::{App, lock_cloud, now, session};
+use crate::shares::Grant;
 use crate::store;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Json, Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post};
-use rivet_marks::Book;
 use rivet_marks::sync::{self, Change, Clock, Records};
+use rivet_marks::{Book, Group};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
@@ -36,6 +42,7 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/v1/bookmarks", get(list))
         .route("/api/v1/bookmarks/changes", post(sync_with))
+        .route("/api/v1/shared-bookmarks/{share}/changes", post(shared_sync))
         .route("/api/v1/start-links", get(links).post(make_link))
         .route("/api/v1/start-links/{id}", delete(revoke_link))
         .route("/start", get(start))
@@ -63,6 +70,30 @@ pub(crate) fn book(db: &Connection, instance: &str) -> Result<Book, Error> {
     Ok(sync::build(&records(db, instance)?, &Book::default()))
 }
 
+/// A bookmark group's name in someone's bookmarks; None when there's no such group.
+pub(crate) fn group_name(db: &Connection, instance: &str, id: &str) -> Option<String> {
+    Some(book(db, instance).ok()?.groups.into_iter().find(|g| g.id == id)?.name)
+}
+
+/// The groups shared with this person that are still there, each with its share's id and grant.
+fn lent(cloud: &Cloud, who: &Session) -> Result<Vec<(String, Grant, Group)>, Error> {
+    let mut out = Vec::new();
+    for (id, g) in cloud.shared_with(&who.person, "bookmarks")? {
+        if let Some(group) = book(cloud.db(), &g.instance)?.groups.into_iter().find(|x| x.id == g.thing) {
+            out.push((id, g, group));
+        }
+    }
+    Ok(out)
+}
+
+fn group_json(g: &Group) -> Value {
+    json!({ "id": g.id, "name": g.name, "icon": g.icon, "links": g.links.iter().map(|l| json!({ "id": l.id, "name": l.name, "title": l.title(), "url": l.url, "note": l.note, "host": l.host(), "tags": l.tags, "favorite": l.favorite })).collect::<Vec<_>>() })
+}
+
+fn latest_clock(db: &Connection, instance: &str) -> Result<String, Error> {
+    Ok(db.query_row("SELECT COALESCE(MAX(clock), '') FROM bookmark_fields WHERE instance = ?1", [instance], |r| r.get(0))?)
+}
+
 fn change_of(v: &Value, now_ms: u64) -> Option<Change> {
     let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     let (record, field, value, clock) = (text("record")?, text("field")?, text("value")?, text("clock")?);
@@ -76,23 +107,24 @@ fn change_of(v: &Value, now_ms: u64) -> Option<Change> {
     Some(Change { record, field, value, clock: c.text() })
 }
 
-/// Takes a device's changes and answers with every field changed since its last sync.
-async fn sync_with(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
-    let who = session(&app.cloud, &headers)?;
-    let instance = who.instance.ok_or(Error::NotFound)?;
+/// The changes a request sends, each checked.
+fn changes_in(body: &Value) -> Result<Vec<Change>, Error> {
     let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     let sent = body.get("changes").and_then(Value::as_array).cloned().unwrap_or_default();
     if sent.len() > MAX_CHANGES {
         return Err(Error::BadRequest(format!("Send at most {MAX_CHANGES} changes at once.")));
     }
-    let changes: Vec<Change> = sent.iter().map(|c| change_of(c, now_ms)).collect::<Option<_>>().ok_or_else(|| Error::BadRequest("A change isn't one this server keeps.".into()))?;
-    let since = body.get("since").and_then(Value::as_i64).unwrap_or(0);
-    let cloud = lock_cloud(&app.cloud);
+    sent.iter().map(|c| change_of(c, now_ms)).collect::<Option<_>>().ok_or_else(|| Error::BadRequest("A change isn't one this server keeps.".into()))
+}
+
+/// Keeps the changes newer than what an instance has, and writes its file again. Gives how many
+/// were kept.
+fn take(cloud: &Cloud, instance: &str, changes: &[Change]) -> Result<usize, Error> {
     let db = cloud.db();
     let tx = db.unchecked_transaction()?;
-    let mut next = version(db, &instance)? + 1;
+    let mut next = version(db, instance)? + 1;
     let mut taken = 0;
-    for c in &changes {
+    for c in changes {
         let current: Option<String> = db.query_row("SELECT clock FROM bookmark_fields WHERE instance = ?1 AND record = ?2 AND field = ?3", params![instance, c.record, c.field], |r| r.get(0)).ok();
         if current.is_some_and(|cur| c.clock <= cur) {
             continue;
@@ -107,27 +139,88 @@ async fn sync_with(State(app): State<App>, headers: HeaderMap, Json(body): Json<
     }
     tx.commit()?;
     if taken > 0 {
-        let dir = store::instance_dir(&cloud.data, &instance).join("bookmarks");
+        let dir = store::instance_dir(&cloud.data, instance).join("bookmarks");
         store::make_private_dir(&dir).map_err(Error::Internal)?;
-        rivet_marks::write_atomic(&dir.join("bookmarks"), &book(db, &instance)?.text()).map_err(|e| Error::Internal(e.to_string()))?;
+        rivet_marks::write_atomic(&dir.join("bookmarks"), &book(db, instance)?.text()).map_err(|e| Error::Internal(e.to_string()))?;
     }
+    Ok(taken)
+}
+
+/// Takes a device's changes and answers with every field changed since its last sync.
+async fn sync_with(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
+    let who = session(&app.cloud, &headers)?;
+    let instance = who.instance.ok_or(Error::NotFound)?;
+    let changes = changes_in(&body)?;
+    let since = body.get("since").and_then(Value::as_i64).unwrap_or(0);
+    let cloud = lock_cloud(&app.cloud);
+    let taken = take(&cloud, &instance, &changes)?;
+    let db = cloud.db();
     let mut stmt = db.prepare("SELECT record, field, value, clock FROM bookmark_fields WHERE instance = ?1 AND version > ?2 ORDER BY version")?;
     let back: Vec<Value> = stmt.query_map(params![instance, since], |r| Ok(json!({ "record": r.get::<_, String>(0)?, "field": r.get::<_, String>(1)?, "value": r.get::<_, String>(2)?, "clock": r.get::<_, String>(3)? })))?.collect::<Result<_, _>>()?;
     Ok(Json(json!({ "version": version(db, &instance)?, "taken": taken, "changes": back })))
 }
 
+/// Changes to a group shared with this person, then the group's fields changed since. Only its
+/// links change here, and only on a share to edit: its name, icon and place stay with the person
+/// who shared it.
+async fn shared_sync(State(app): State<App>, headers: HeaderMap, Path(share): Path<String>, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
+    let who = session(&app.cloud, &headers)?;
+    let changes = changes_in(&body)?;
+    let since = body.get("since").and_then(Value::as_i64).unwrap_or(0);
+    let cloud = lock_cloud(&app.cloud);
+    let g = cloud.granted(&who, &share, "bookmarks")?;
+    group_name(cloud.db(), &g.instance, &g.thing).ok_or(Error::NotFound)?;
+    let mut taken = 0;
+    if !changes.is_empty() {
+        if !g.edit {
+            return Err(Error::Forbidden(format!("{} shared this group with you to read only, so it can't be changed.", g.by)));
+        }
+        let have = records(cloud.db(), &g.instance)?;
+        for c in &changes {
+            if !c.record.starts_with("l:") {
+                return Err(Error::Forbidden(format!("Only {} can rename, reorder or remove this group.", g.by)));
+            }
+            // A link that's in the group, or a new one going into it, and staying there.
+            let inside = match have.get(&c.record).and_then(|f| f.get("group")) {
+                Some((group, _)) => *group == g.thing,
+                None => changes.iter().any(|o| o.record == c.record && o.field == "group" && o.value == g.thing),
+            };
+            if !inside || (c.field == "group" && c.value != g.thing) {
+                return Err(Error::Forbidden("Only the links in the group shared with you can be changed here.".into()));
+            }
+        }
+        cloud.has_room(&g.instance).map_err(|_| Error::Forbidden(format!("{}'s Rivet Cloud is full, so nothing more fits in what they share. Ask them to make room.", g.by)))?;
+        taken = take(&cloud, &g.instance, &changes)?;
+    }
+    let db = cloud.db();
+    let have = records(db, &g.instance)?;
+    let group = format!("g:{}", g.thing);
+    let ours = |record: &str| record == group || have.get(record).and_then(|f| f.get("group")).is_some_and(|(v, _)| *v == g.thing);
+    let mut stmt = db.prepare("SELECT record, field, value, clock FROM bookmark_fields WHERE instance = ?1 AND version > ?2 ORDER BY version")?;
+    let back: Vec<Value> = stmt
+        .query_map(params![g.instance, since], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
+        .filter_map(Result::ok)
+        .filter(|(record, ..)| ours(record))
+        .map(|(record, field, value, clock)| json!({ "record": record, "field": field, "value": value, "clock": clock }))
+        .collect();
+    Ok(Json(json!({ "version": version(db, &g.instance)?, "taken": taken, "changes": back })))
+}
+
 /// The bookmarks, for the phone app: groups with their links and ids, the version, and the latest
-/// clock, which the phone's own clock starts after so its edits come after what it saw.
+/// clock, which the phone's own clock starts after so its edits come after what it saw. Groups
+/// shared with the person come in "shared", each with its share, who shared it and their access.
 async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
     let who = session(&app.cloud, &headers)?;
-    let instance = who.instance.ok_or(Error::NotFound)?;
     let cloud = lock_cloud(&app.cloud);
     let db = cloud.db();
-    let book = book(db, &instance)?;
-    let clock: String = db.query_row("SELECT COALESCE(MAX(clock), '') FROM bookmark_fields WHERE instance = ?1", [&instance], |r| r.get(0))?;
-    let groups: Vec<Value> =
-        book.groups.iter().map(|g| json!({ "id": g.id, "name": g.name, "icon": g.icon, "links": g.links.iter().map(|l| json!({ "id": l.id, "name": l.name, "title": l.title(), "url": l.url, "note": l.note, "host": l.host(), "tags": l.tags, "favorite": l.favorite })).collect::<Vec<_>>() })).collect();
-    Ok(Json(json!({ "groups": groups, "version": version(db, &instance)?, "clock": clock })))
+    let mut shared = Vec::new();
+    for (id, g, group) in lent(&cloud, &who)? {
+        shared.push(json!({ "share": id, "by": g.by, "access": if g.edit { "edit" } else { "read" }, "clock": latest_clock(db, &g.instance)?, "group": group_json(&group) }));
+    }
+    // A guest has no bookmarks of their own, only the groups shared with them.
+    let Some(instance) = &who.instance else { return Ok(Json(json!({ "groups": [], "version": 0, "clock": "", "shared": shared }))) };
+    let groups: Vec<Value> = book(db, instance)?.groups.iter().map(group_json).collect();
+    Ok(Json(json!({ "groups": groups, "version": version(db, instance)?, "clock": latest_clock(db, instance)?, "shared": shared })))
 }
 
 /// Rivet's own colors for the page, light and, when the browser asks, dark.
@@ -142,24 +235,37 @@ fn page(book: &Book, stamp: &str, stamp_url: &str, uri: &Uri) -> Response {
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, POLICY), (header::REFERRER_POLICY, "no-referrer"), (header::X_FRAME_OPTIONS, "DENY")], html).into_response()
 }
 
-fn stamp_text(stamp: i64) -> Response {
-    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], stamp.to_string()).into_response()
+fn stamp_text(stamp: String) -> Response {
+    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], stamp).into_response()
+}
+
+/// A person's start page: their own groups, then those shared with them, each named with who
+/// shared it, and the stamp that changes when any of them does.
+fn own_page(cloud: &Cloud, who: &Session) -> Result<(Book, String), Error> {
+    let (mut b, mut stamp) = match &who.instance {
+        Some(i) => (book(cloud.db(), i)?, version(cloud.db(), i)?.to_string()),
+        None => (Book::default(), "0".to_string()),
+    };
+    for (_, g, mut group) in lent(cloud, who)? {
+        stamp.push_str(&format!("-{}", version(cloud.db(), &g.instance)?));
+        group.name = format!("{} ({})", group.name, g.by);
+        b.groups.push(group);
+    }
+    Ok((b, stamp))
 }
 
 /// The start page for a paired browser; any other goes to the server's page to pair.
 async fn start(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Response {
     let Ok(who) = session(&app.cloud, &headers) else { return Redirect::to("/").into_response() };
-    let Some(instance) = who.instance else { return Error::NotFound.into_response() };
-    let cloud = lock_cloud(&app.cloud);
-    match (book(cloud.db(), &instance), version(cloud.db(), &instance)) {
-        (Ok(b), Ok(v)) => page(&b, &v.to_string(), "/start/stamp", &uri),
-        (Err(e), _) | (_, Err(e)) => e.into_response(),
+    match own_page(&lock_cloud(&app.cloud), &who) {
+        Ok((b, stamp)) => page(&b, &stamp, "/start/stamp", &uri),
+        Err(e) => e.into_response(),
     }
 }
 
 async fn start_stamp(State(app): State<App>, headers: HeaderMap) -> Result<Response, Error> {
-    let instance = session(&app.cloud, &headers)?.instance.ok_or(Error::NotFound)?;
-    Ok(stamp_text(version(lock_cloud(&app.cloud).db(), &instance)?))
+    let who = session(&app.cloud, &headers)?;
+    Ok(stamp_text(own_page(&lock_cloud(&app.cloud), &who)?.1))
 }
 
 /// The start page through a link made for a browser that isn't paired: read only.
@@ -173,7 +279,7 @@ async fn start_shared(State(app): State<App>, Path(secret): Path<String>, uri: U
 async fn shared_stamp(State(app): State<App>, Path(secret): Path<String>) -> Result<Response, Error> {
     let cloud = lock_cloud(&app.cloud);
     let instance = cloud.start_link_instance(&secret, now())?;
-    Ok(stamp_text(version(cloud.db(), &instance)?))
+    Ok(stamp_text(version(cloud.db(), &instance)?.to_string()))
 }
 
 async fn links(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
@@ -393,5 +499,145 @@ mod tests {
         sam.sync(&addr, "Bearer sam-token", NOW);
         assert_eq!(sam.book.link_count(), 0);
         assert!(get(&addr, "/start", Some("Bearer sam-token")).2.contains("No bookmarks yet"));
+    }
+    /// A share's invite, used by someone new: they join as a guest. Gives their token and the share.
+    fn join_share(addr: &str, by: &str, share: Value, name: &str) -> (String, Value) {
+        let (s, _, inv) = call(addr, "POST", "/api/v1/shares", &[("Authorization", by)], Some(share));
+        assert_eq!(s, 201, "{inv}");
+        let (s, _, joined) = call(addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": name, "device": "Laptop" })));
+        assert_eq!(s, 201, "{joined}");
+        let auth = bearer(&joined["token"]);
+        let (_, _, shares) = call(addr, "GET", "/api/v1/shares", &[("Authorization", &auth)], None);
+        (auth, shares["with_me"][0].clone())
+    }
+
+    fn link(record: &str, fields: &[(&str, &str)]) -> Vec<Value> {
+        fields.iter().map(|(f, v)| json!({ "record": record, "field": f, "value": v, "clock": format!("{NOW}.0000.web") })).collect()
+    }
+
+    fn send(addr: &str, auth: &str, share: &str, changes: Vec<Value>) -> (u16, Value) {
+        let (s, _, back) = call(addr, "POST", &format!("/api/v1/shared-bookmarks/{share}/changes"), &[("Authorization", auth)], Some(json!({ "since": 0, "changes": changes })));
+        (s, back)
+    }
+
+    #[test]
+    fn a_shared_group_reaches_the_guest_to_read_or_edit_and_nothing_else_does() {
+        let (addr, code, data) = start_in("bookmarks-share");
+        let aaron = owner(&addr, &code);
+        let mut a = Device::new("a", sample());
+        a.sync(&addr, &aaron, NOW);
+        let (daily, work) = (a.book.groups[0].id.clone(), a.book.groups[1].id.clone());
+        let mail = a.book.groups[0].links[0].id.clone();
+        let docs = a.book.groups[1].links[0].id.clone();
+        assert_eq!(call(&addr, "POST", "/api/v1/shares", &[("Authorization", &aaron)], Some(json!({ "kind": "bookmarks", "thing": "nope", "access": "read", "name": "x" }))).0, 404);
+
+        // Sam joins as a guest with Work to read: that group, named, and nothing else.
+        let (sam, share) = join_share(&addr, &aaron, json!({ "kind": "bookmarks", "thing": work, "access": "read", "name": "Sam" }), "Sam");
+        assert_eq!((share["name"].as_str(), share["kind"].as_str(), share["by"].as_str()), (Some("Work"), Some("bookmarks"), Some("Aaron")));
+        let id = share["id"].as_str().unwrap().to_string();
+        let (s, _, list) = call(&addr, "GET", "/api/v1/bookmarks", &[("Authorization", &sam)], None);
+        assert_eq!(s, 200);
+        assert_eq!(list["groups"], json!([]));
+        assert_eq!((list["shared"][0]["share"].as_str(), list["shared"][0]["by"].as_str(), list["shared"][0]["access"].as_str()), (Some(id.as_str()), Some("Aaron"), Some("read")));
+        assert_eq!(list["shared"][0]["group"]["links"][0]["name"], "Docs");
+        assert!(!list.to_string().contains("mail.example.org") && !list.to_string().contains("Daily"), "{list}");
+        let (_, back) = send(&addr, &sam, &id, vec![]);
+        let records: Vec<&str> = back["changes"].as_array().unwrap().iter().map(|c| c["record"].as_str().unwrap()).collect();
+        assert!(records.contains(&format!("g:{work}").as_str()) && records.contains(&format!("l:{docs}").as_str()), "{back}");
+        assert!(!records.iter().any(|r| *r == format!("g:{daily}") || *r == format!("l:{mail}")), "{back}");
+        let (s, _, page) = get(&addr, "/start", Some(&sam));
+        assert_eq!(s, 200);
+        assert!(page.contains("Work (Aaron)") && page.contains("docs.example.com") && !page.contains("mail.example.org"), "{page}");
+
+        // To read: no changes. Not through the share, not through Sam's own bookmarks.
+        let (s, back) = send(&addr, &sam, &id, link("l:sam-1", &[("group", &work), ("name", "Wiki"), ("url", "https://wiki.example.com")]));
+        assert_eq!(s, 403);
+        assert!(back["error"].as_str().unwrap().contains("Aaron shared this group with you to read only"), "{back}");
+        assert_eq!(call(&addr, "POST", "/api/v1/bookmarks/changes", &[("Authorization", &sam)], Some(json!({ "since": 0, "changes": [] }))).0, 404);
+        assert_eq!(send(&addr, &sam, "nope", vec![]).0, 404);
+        assert_eq!(send(&addr, &aaron, &id, vec![]).0, 404, "a share is the guest's, not the sharer's");
+
+        // To edit: Sam's new link lands in Aaron's file and on Aaron's computer.
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/shares/{id}"), &[("Authorization", &aaron)], Some(json!({ "access": "edit" }))).0, 204);
+        let (s, back) = send(&addr, &sam, &id, link("l:sam-1", &[("group", &work), ("order", "000001"), ("name", "Wiki"), ("url", "https://wiki.example.com")]));
+        assert_eq!((s, back["taken"].as_i64()), (200, Some(4)), "{back}");
+        let home = std::fs::read_dir(data.join("instances")).unwrap().next().unwrap().unwrap().path();
+        assert!(std::fs::read_to_string(home.join("bookmarks/bookmarks")).unwrap().contains("url=https://wiki.example.com"));
+        a.sync(&addr, &aaron, NOW + 1000);
+        assert_eq!(a.book.groups[1].links.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Docs", "Wiki"]);
+
+        // Only the group's links: not the group itself, not a link moving in or out of it.
+        for (changes, says) in [
+            (link(&format!("g:{work}"), &[("name", "Mine")]), "Only Aaron can rename"),
+            (link(&format!("l:{docs}"), &[("group", &daily)]), "Only the links in the group"),
+            (link(&format!("l:{mail}"), &[("name", "Webmail")]), "Only the links in the group"),
+            (link(&format!("l:{mail}"), &[("group", &work)]), "Only the links in the group"),
+            (link("l:sam-2", &[("group", &daily), ("url", "https://x.example")]), "Only the links in the group"),
+        ] {
+            let (s, back) = send(&addr, &sam, &id, changes);
+            assert_eq!(s, 403, "{back}");
+            assert!(back["error"].as_str().unwrap().contains(says), "{back}");
+        }
+        assert_eq!(send(&addr, &sam, &id, link("l:sam-1", &[("deleted", "yes")])).0, 200);
+        a.sync(&addr, &aaron, NOW + 2000);
+        assert_eq!(a.book.groups[1].links.len(), 1);
+        assert_eq!(a.book.groups[0].links.len(), 2, "Daily as it was");
+
+        // Aaron stops sharing: gone at once.
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/shares/{id}"), &[("Authorization", &aaron)], None).0, 204);
+        assert_eq!(send(&addr, &sam, &id, vec![]).0, 404);
+        let (_, _, list) = call(&addr, "GET", "/api/v1/bookmarks", &[("Authorization", &sam)], None);
+        assert_eq!(list["shared"], json!([]));
+        assert!(!get(&addr, "/start", Some(&sam)).2.contains("docs.example.com"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_shared_group_counts_toward_the_sharer_and_ends_when_left_or_the_sharer_is_removed() {
+        let (addr, code, data) = start_in("bookmarks-share-rules");
+        let aaron = owner(&addr, &code);
+        let (_, _, inv) = call(&addr, "POST", "/api/v1/invites", &[("Authorization", &aaron)], Some(json!({ "name": "Kim", "limits": { "storage": 20000 } })));
+        let (_, _, kim) = call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": "Kim", "device": "Desk" })));
+        let kim = bearer(&kim["token"]);
+        let mut k = Device::new("k", sample());
+        k.sync(&addr, &kim, NOW);
+        let daily = k.book.groups[0].id.clone();
+
+        // Kim shares Daily with Aaron, a teammate, to edit: it's beside his own groups.
+        let (_, _, list) = call(&addr, "GET", "/api/v1/shares", &[("Authorization", &kim)], None);
+        let aaron_id = list["people"].as_array().unwrap().iter().find(|p| p["name"] == "Aaron").unwrap()["id"].as_str().unwrap().to_string();
+        let (s, _, made) = call(&addr, "POST", "/api/v1/shares", &[("Authorization", &kim)], Some(json!({ "kind": "bookmarks", "thing": daily, "access": "edit", "person": aaron_id })));
+        assert_eq!((s, made["name"].as_str()), (201, Some("Daily")), "{made}");
+        let id = made["id"].as_str().unwrap().to_string();
+        assert_eq!(send(&addr, &aaron, &id, link("l:aaron-1", &[("group", &daily), ("url", "https://maps.example.org")])).0, 200);
+        k.sync(&addr, &kim, NOW + 1000);
+        assert_eq!(k.book.groups[0].links.len(), 3);
+
+        // Once Kim's Rivet Cloud is full, nothing more goes in, whoever adds it.
+        for i in std::fs::read_dir(data.join("instances")).unwrap().flatten() {
+            std::fs::write(i.path().join("filler"), vec![b'x'; 30000]).unwrap();
+            crate::people::remeasure(&i.file_name().to_string_lossy());
+        }
+        let (s, back) = send(&addr, &aaron, &id, link("l:aaron-2", &[("group", &daily), ("url", "https://more.example.org")]));
+        assert_eq!(s, 403);
+        assert!(back["error"].as_str().unwrap().contains("Kim's Rivet Cloud is full"), "{back}");
+
+        // Aaron leaves it: gone at once, Kim's group as it was.
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/shares/{id}"), &[("Authorization", &aaron)], None).0, 204);
+        assert_eq!(send(&addr, &aaron, &id, vec![]).0, 404);
+        k.sync(&addr, &kim, NOW + 2000);
+        assert_eq!(k.book.groups[0].links.len(), 3);
+
+        // Kim shares it with a guest; removing Kim ends it.
+        let (sam, share) = join_share(&addr, &kim, json!({ "kind": "bookmarks", "thing": daily, "access": "read", "name": "Sam" }), "Sam");
+        let sid = share["id"].as_str().unwrap().to_string();
+        assert_eq!(send(&addr, &sam, &sid, vec![]).0, 200);
+        let (_, _, people) = call(&addr, "GET", "/api/v1/people", &[("Authorization", &aaron)], None);
+        let kim_id = people["people"].as_array().unwrap().iter().find(|p| p["name"] == "Kim").unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/people/{kim_id}"), &[("Authorization", &aaron)], None).0, 204);
+        assert_eq!(send(&addr, &sam, &sid, vec![]).0, 404);
+        let (_, _, list) = call(&addr, "GET", "/api/v1/bookmarks", &[("Authorization", &sam)], None);
+        assert_eq!(list["shared"], json!([]));
+        let _ = std::fs::remove_dir_all(&data);
     }
 }
