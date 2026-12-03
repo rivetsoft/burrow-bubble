@@ -15,6 +15,25 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p rivet-cloud && \
     cp target/release/rivet-cloud /usr/local/bin/rivet-cloud
 
+# 1Password's CLI (op), which the 1Password integration runs. The version is pinned, and each
+# download is checked against the sum taken when it was pinned (its op.sig also verified then,
+# against 1Password's code-signing key 3FEF 9748 469A DBE1 5DA7 CA80 AC2D 6274 2012 EA22). To move
+# to a new version, change all three lines together.
+FROM debian:trixie-slim AS op
+ARG TARGETARCH
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl unzip && \
+    version=2.43.0 && \
+    case "$TARGETARCH" in \
+      amd64) sum=bf8618bc435d44f024459f31c7e6c55f7497dcc4f05caf0168c59edd1facc751 ;; \
+      arm64) sum=1c346b87679da8e9457a0a2895501c5a3b9289f00f3bfdfdfdffd485eddf9857 ;; \
+      *) echo "There's no pinned 1Password CLI for $TARGETARCH." >&2; exit 1 ;; \
+    esac && \
+    curl -fsSLo /tmp/op.zip "https://cache.agilebits.com/dist/1P/op2/pkg/v$version/op_linux_${TARGETARCH}_v$version.zip" && \
+    echo "$sum  /tmp/op.zip" | sha256sum -c - && \
+    unzip -q /tmp/op.zip op -d /tmp/op && \
+    install -m 755 /tmp/op/op /usr/local/bin/op
+
 FROM debian:trixie-slim
 # curl and brotli are how the server fetches and unpacks the engines (claude, codex, grok) when
 # the owner installs them; they live in /data/tools, not in the image.
@@ -24,6 +43,7 @@ RUN apt-get update && \
 RUN useradd --system --uid 10001 --user-group --home-dir /data --no-create-home rivet && \
     mkdir /data && chown rivet:rivet /data && chmod 700 /data
 COPY --from=build /usr/local/bin/rivet-cloud /usr/local/bin/rivet-cloud
+COPY --from=op /usr/local/bin/op /usr/local/bin/op
 USER rivet
 ENV RIVET_CLOUD_DATA=/data \
     RIVET_CLOUD_LISTEN=0.0.0.0:8080 \
