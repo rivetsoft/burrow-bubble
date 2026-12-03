@@ -126,11 +126,17 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
   joins it. While the window is open, it syncs a few seconds after each save and every few
   seconds. Turning it off leaves every file here and on the server.
 - **The web app's Notes**: vaults, including those shared with you, search, reading a note,
-  ticking tasks, quick edits and new notes. The vault's name heads the list of notes; choosing it
-  opens a menu of your vaults and those shared with you, to switch. Each note is one row, as in
-  Rivet Notes on a computer: its title and open todos, then its tags, folder and first words. In a
-  wide window the open note sits beside the list; on a phone it opens on its own, with Back to the
-  list. A browser paired as a computer can make a new vault (New Vault, in the vault menu); it's kept
+  ticking todos, quick edits and new notes. The vault's name heads the list of notes; choosing it
+  opens a menu of your vaults and those shared with you, to switch. The notes are in their folders:
+  a wide window shows a tree whose folders open and close in place (drag a note or a folder onto
+  another folder to move it), and a phone shows one folder at a time with the folders above it as a
+  trail. Each folder shows how many notes are in it, and each note its title and open todos, then
+  its tags and first words. New notes and new folders go in the folder shown; a new folder stays
+  on that device until a note is put in it, since a vault's folders are only where its files are.
+  Rename, Move To and Delete are on each row's menu, and Delete and moves offer Undo (Delete brings
+  the files back from the server's trash). The folder shown and the folders left open are kept on
+  the device for each vault. Search still looks through the whole vault. In a wide window the open
+  note sits beside the list; on a phone it opens on its own, with Back to the list. A browser paired as a computer can make a new vault (New Vault, in the vault menu); it's kept
   on the server, and Rivet Notes on a computer joins it once a vault of the same name there has
   Sync with Rivet Cloud on. It keeps the last lists and notes it saw, and a save made with no
   connection waits until the server answers.
@@ -601,7 +607,7 @@ that its own script can't read.
 | `POST /api/v1/shares` | `{"kind": "vault", "room", "calendar", "contacts" or "bookmarks", "thing" (a vault's name, a room's id, a calendar's or address book's folder, or a bookmark group's id), "access": "read" or "edit"}` from a computer, for a room with `"memory"` and `"board"` (true to show them), with `"person"` (someone on the server) or `"name"` and `"hours"` for an invite, whose `code` and `path` are shown once |
 | `PATCH /api/v1/shares/ID` | The sharer: `{"access": "read" or "edit"}`, and for a room `"memory"` and `"board"` (true or false) to show or hide them; what's left out stays |
 | `DELETE /api/v1/shares/ID` | The sharer stops sharing, or the person it's shared with leaves it |
-| `GET /api/v1/shared-notes/ID/changes`, `/notes`, `/file`, `/todos` | A vault shared with you, through its share: the same calls as `/api/v1/notes/VAULT/…`. Shared to read, `PUT` and `DELETE` answer 403 |
+| `GET /api/v1/shared-notes/ID/changes`, `/notes`, `/file`, `/todos`, `/move`, `/remove`, `/restore` | A vault shared with you, through its share: the same calls as `/api/v1/notes/VAULT/…`. Shared to read, `PUT` and `DELETE` answer 403 |
 | `GET /api/v1/shared-rooms` | `attachment_max`, the biggest attachment the server takes, and the rooms shared with you: each one's `share`, `conv` (`share:ID`), name, `by`, `access`, its Rivets' names and faces, last line, whether it's `busy`, and the `event` to follow from |
 | `GET /api/v1/shared-rooms/ID/lines` | A shared room's lines, as `/api/v1/riveting/chats/CONV/lines` gives them, with the sharer's lines under the sharer's name |
 | `POST /api/v1/shared-rooms/ID/messages` | `{"text", "files"}` under your name, shared to write only (403 otherwise); the room's Rivets answer on the sharer's sign-ins. `files` names attachments already sent |
@@ -654,6 +660,9 @@ that its own script can't read.
 | `POST /api/v1/notes` | `{"name"}`, from a computer: adds a vault, or answers 200 if it's there |
 | `GET /api/v1/notes/VAULT/changes` | `?since=VERSION`: every file changed since, with its version, hash, size and whether it's deleted |
 | `GET /api/v1/notes/VAULT/notes` | For the phone: the notes with their titles, first lines, tags and open todos; `?q=` keeps those with every word; `?tasks=1` adds each note's todo lines (`tasks`, each with its line in the file) and the todo tags (`todo_tags`) |
+| `POST /api/v1/notes/VAULT/move` | `{"from", "to"}`: moves or renames a note or a folder, with every file in it, each written at its new place and deleted from the old one. 409 when something is there already; a folder can't go inside itself. Rivet memories answer 403 |
+| `POST /api/v1/notes/VAULT/remove` | `{"path"}`: deletes a note or a folder, every file in it, into the trash; `undo` lists each with its version before and after |
+| `POST /api/v1/notes/VAULT/restore` | `{"items"}`: `remove`'s `undo`, to bring those files back from the trash |
 | `GET /api/v1/notes/VAULT/todos` | The vault's todos: each with its note's path, title and version, its line, the line as written (`raw`), its words, box, tags, due date, priority (0 to 3) and notes, with the todo tags and whether the vault is read only |
 | `POST /api/v1/notes/VAULT/todos` | `{"title", "notes", "due", "priority", "tags", "path", "folder"}`: adds a todo at the end of the note `path`, else in a note of its own in `folder` (`todos` when left out, `""` for the top) |
 | `PUT /api/v1/notes/VAULT/todos` | `{"path", "line", "raw", …}`: changes a todo if its line still reads `raw`; only `mark` (`" "`, `"/"` or `"x"`) sets its box, the fields set the rest, and `to` moves it to another note (`""`: a note of its own). 409 when the line changed. `undo` has each note as it was, with its version, to write back |

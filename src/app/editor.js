@@ -1044,8 +1044,9 @@ async function newNote() {
   if (title == null || !title.trim()) return;
   const name = title.trim().replace(/[\/\\:*?"<>|#^[\]]/g, " ").split(/\s+/).filter(Boolean).join(" ") || "Untitled";
   const taken = new Set((S.notes.lists[vault] || []).map((x) => x.path));
-  let path = name + ".md";
-  for (let k = 2; taken.has(path); k++) path = name + " " + k + ".md";
+  const folder = vault === S.vault && ftFolder() ? FT.shown + "/" : "";
+  let path = folder + name + ".md";
+  for (let k = 2; taken.has(path); k++) path = folder + name + " " + k + ".md";
   const d = new Date();
   const two = (x) => String(x).padStart(2, "0");
   const made = d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes());

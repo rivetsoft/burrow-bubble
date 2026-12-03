@@ -1,0 +1,3 @@
+- **Notes shows your folders.** Notes are in their folders now, with how many notes each holds, in place of one long list. On a wide screen, folders open and close in place. On a phone, you go into one folder at a time and use the trail above it to go back up. Search still looks through the whole vault.
+- **New notes and folders go where you are.** Add them in the folder you're looking at. Notes remembers where you were in each vault.
+- **Rename, move and delete notes and folders.** Each row's menu has Rename, Move To and Delete. On a wide screen you can also drag a note or folder onto another folder. Moves and deletes offer Undo, and Rivet Notes on your computer gets the same change.

@@ -383,6 +383,49 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .nform { flex: 1; min-height: 0; }
 .nform textarea { flex: 1; min-height: 260px; resize: none; font: 15px/1.5 var(--mono); }
 
+/* Notes' folders: a tree in a wide window, one folder at a time with a trail on a phone. */
+.ft-row { display: flex; align-items: stretch; border-bottom: var(--line-w) solid var(--line); }
+.ft-row > .nrow { flex: 1; min-width: 0; border-bottom: 0; }
+.ft-row:hover > .nrow { background: var(--faint); }
+.ft-row:has(> .nrow[aria-current="true"]) { background: var(--sel); }
+.ft-row > .nrow[aria-current="true"] { background: none; }
+.ft-folder:has(> .nrow[aria-current="true"]) { background: var(--faint); }
+.ft-folder > .nrow { min-height: 48px; align-items: center; }
+.ft-folder > .nrow > .i { margin-top: 0; color: var(--link); }
+.ft-folder .ttl { font-weight: 600; }
+.ft-count { flex: none; font-size: 12.5px; }
+.ft-chev { display: grid; place-items: center; width: 16px; margin-right: -4px; color: var(--weak); transition: transform .12s ease; }
+.ft-chev .i { width: 14px; height: 14px; }
+.ft-chev.open { transform: rotate(90deg); }
+.ft-go { display: grid; place-items: center; color: var(--weak); }
+.ft-more { flex: none; align-self: center; margin-right: 6px; color: var(--weak); }
+.wide .ft-more { opacity: 0; }
+.wide .ft-row:hover .ft-more, .wide .ft-more:focus-visible { opacity: 1; }
+@media (hover: none) { .wide .ft-more { opacity: 1; } }
+.ft-row.d1 > .nrow { padding-left: 34px; } .ft-row.d2 > .nrow { padding-left: 52px; } .ft-row.d3 > .nrow { padding-left: 70px; } .ft-row.d4 > .nrow { padding-left: 88px; }
+.ft-row.d5 > .nrow { padding-left: 106px; } .ft-row.d6 > .nrow { padding-left: 124px; } .ft-row.d7 > .nrow { padding-left: 142px; } .ft-row.d8 > .nrow { padding-left: 160px; }
+.ft-row.dragging { opacity: .45; }
+.ft-over > .nrow, #notes.ft-over { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+[data-look="retro"] .ft-over > .nrow { outline: 2px dashed var(--outline); outline-offset: -3px; }
+.ft-trail { display: flex; align-items: center; gap: 2px; padding: 6px 10px; overflow-x: auto; background: var(--chrome); border-bottom: var(--line-w) solid var(--line); flex: none; scrollbar-width: none; }
+.ft-crumb { flex: none; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--link); font-size: 14px; }
+.ft-crumb.here { color: var(--strong); font-weight: 600; }
+button.ft-crumb:hover { background: var(--faint); }
+.ft-sep { flex: none; display: grid; place-items: center; color: var(--weak); }
+[data-look="retro"] .ft-trail { border-bottom: 2px solid var(--outline); font-family: var(--mono); }
+.ft-here { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 16px; font-size: 13px; background: var(--chrome); border-bottom: var(--line-w) solid var(--line); flex: none; }
+.ft-acts { display: flex; flex-direction: column; gap: 4px; }
+.ft-acts .btn { justify-content: flex-start; gap: 10px; min-height: 48px; }
+.ft-acts .btn:last-child { justify-content: center; margin-top: 6px; }
+.rv-dialog .ft-acts { max-width: 360px; }
+.ft-dests { max-height: 55vh; overflow: auto; margin-top: 8px; border: var(--line-w) solid var(--line); border-radius: var(--r-sm); }
+.ft-dest { min-height: 46px; align-items: center; }
+.ft-dest > .i { margin-top: 0; color: var(--link); }
+.ft-dest[disabled] { opacity: .6; }
+.ft-dest.d1 { padding-left: 34px; } .ft-dest.d2 { padding-left: 52px; } .ft-dest.d3 { padding-left: 70px; } .ft-dest.d4 { padding-left: 88px; }
+.ft-dest.d5 { padding-left: 106px; } .ft-dest.d6 { padding-left: 124px; } .ft-dest.d7 { padding-left: 142px; } .ft-dest.d8 { padding-left: 160px; }
+@media (prefers-reduced-motion: reduce) { .ft-chev { transition: none; } }
+
 /* Todos: the vaults' todos as a list in sections, or a board of three columns, with a line to add
    one and a sheet to change one. */
 .tfind { display: flex; gap: 8px; }

@@ -13,6 +13,7 @@ mod bookmarks;
 mod dav;
 mod engines;
 mod favicons;
+mod folders;
 mod http;
 mod integrations;
 mod mcp;

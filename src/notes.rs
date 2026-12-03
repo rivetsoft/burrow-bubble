@@ -29,7 +29,7 @@ use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Json, Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use ring::digest::{SHA256, digest};
 use rivet_team::memory::{FILE_MAX, Memories, Unfit};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -61,6 +61,12 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/shared-notes/{share}/changes", get(changes))
         .route("/api/v1/shared-notes/{share}/notes", get(list))
         .route("/api/v1/shared-notes/{share}/file", get(read).put(write).delete(remove))
+        .route("/api/v1/notes/{vault}/move", post(crate::folders::move_files))
+        .route("/api/v1/notes/{vault}/remove", post(crate::folders::remove))
+        .route("/api/v1/notes/{vault}/restore", post(crate::folders::restore))
+        .route("/api/v1/shared-notes/{share}/move", post(crate::folders::move_files))
+        .route("/api/v1/shared-notes/{share}/remove", post(crate::folders::remove))
+        .route("/api/v1/shared-notes/{share}/restore", post(crate::folders::restore))
         .route("/api/v1/notes/{vault}/todos", get(crate::todos::list).post(crate::todos::add).put(crate::todos::edit).delete(crate::todos::remove))
         .route("/api/v1/shared-notes/{share}/todos", get(crate::todos::list).post(crate::todos::add).put(crate::todos::edit).delete(crate::todos::remove))
         .layer(DefaultBodyLimit::max(MAX_FILE))

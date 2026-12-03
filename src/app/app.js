@@ -7,7 +7,7 @@
 // app's last list, the Contacts app's last list, and the Notes app's last lists and the notes last read, with any edits to
 // either that are waiting for the server. Setup, pairing and joining are in start.js,
 // Preferences in prefs.js, the Rivets app in a wide window in riveting.js, Todos in todos.js,
-// and Contacts in contacts.js.
+// Notes' folders in tree.js, and Contacts in contacts.js.
 
 const ICONS = {
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
@@ -661,7 +661,7 @@ function viewKey() {
   if (S.tab === "contacts") return "t:contacts/" + (CT.open || "");
   if (S.tab === "todos") return "d:" + tdVault();
   if (S.tab === "notes" && S.note) return "n:" + S.note.vault + "/" + S.note.path + "|" + (S.vault || "");
-  if (S.tab === "notes") return "t:notes/" + (S.vault || "");
+  if (S.tab === "notes") return "t:notes/" + (S.vault || "") + (S.vault && !S.wide ? "/" + ftPlace().folder : "");
   return "t:" + S.tab;
 }
 
@@ -1191,15 +1191,18 @@ function noteRows(notes) {
 }
 
 function noteList() {
-  const add = readOnly(S.vault) ? '<span class="chip">To read</span>' : '<button class="btn ghost icon tall" data-act="note-new" aria-label="New Note" title="New Note">' + I("plus") + "</button>";
+  const add = readOnly(S.vault) ? '<span class="chip">To read</span>' : (ftMayChange() ? '<button class="btn ghost icon tall" data-act="ft-new-folder" aria-label="New Folder" title="New Folder">' + I("folder-new") + "</button>" : "") + '<button class="btn ghost icon tall" data-act="note-new" aria-label="New Note" title="New Note">' + I("plus") + "</button>";
   const list = S.notes.lists[S.vault];
   const waiting = S.notesWaiting.length ? '<div class="banner info" role="status">' + I("info") + '<div class="grow">' + (S.notesWaiting.length === 1 ? "1 note waits" : S.notesWaiting.length + " notes wait") + " for Rivet Cloud, and syncs when it answers.</div></div>" : "";
-  const rows = S.noteQuery.trim() ? (S.found ? noteRows(S.found) : '<div class="empty"><div class="spin"></div></div>') : list ? noteRows(list) : '<div class="empty"><div class="spin"></div></div>';
+  const query = S.noteQuery.trim();
+  const rows = query ? (S.found ? noteRows(S.found) : '<div class="empty"><div class="spin"></div></div>') : notesTree();
+  const top = !query && (S.wide || !FT.shown);
   return (
     '<header class="top">' + vaultPicker() + add + "</header>" +
     offlineBanner() + waiting +
     '<div class="search"><input id="note-q" class="input" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off" value="' + esc(S.noteQuery) + '"></div>' +
-    '<div class="scroll" id="notes">' + (S.noteQuery.trim() ? "" : todosEntry()) + rows + "</div>"
+    (query || S.wide ? "" : ftTrail()) + ftHere() +
+    '<div class="scroll" id="notes">' + (top ? todosEntry() : "") + rows + "</div>"
   );
 }
 
@@ -1705,6 +1708,7 @@ app.addEventListener("click", async (e) => {
   const act = el.dataset.act;
   if (act.startsWith("rv-")) return rvClick(act, el);
   if (act.startsWith("td-")) return tdClick(act, el);
+  if (act.startsWith("ft-")) return ftClick(act, el);
   if (act.startsWith("ct-")) return ctClick(act, el);
   if (act.startsWith("mp-")) return mpClick(act, el);
   if (act.startsWith("rt-")) return rtClick(act, el);

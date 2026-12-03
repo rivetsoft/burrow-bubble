@@ -26,6 +26,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("models.js", "text/javascript; charset=utf-8", include_bytes!("app/models.js")),
     ("schemes.js", "text/javascript; charset=utf-8", include_bytes!(concat!(env!("OUT_DIR"), "/schemes.js"))),
     ("todos.js", "text/javascript; charset=utf-8", include_bytes!("app/todos.js")),
+    ("tree.js", "text/javascript; charset=utf-8", include_bytes!("app/tree.js")),
     ("contacts.js", "text/javascript; charset=utf-8", include_bytes!("app/contacts.js")),
     ("qr.js", "text/javascript; charset=utf-8", include_bytes!("app/qr.js")),
     ("app.css", "text/css; charset=utf-8", include_bytes!("app/app.css")),
@@ -126,6 +127,40 @@ mod tests {
         let at = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
         let head = String::from_utf8_lossy(&reply[..at]).to_string();
         (head[9..12].parse().unwrap(), head, reply[at + 4..].to_vec())
+    }
+
+    // The folder tree Notes draws, built from the notes' paths by tree.js, run in Node where it's
+    // installed (CI's runners have it); elsewhere the test says so and passes.
+    #[test]
+    fn notes_folders_are_built_from_their_paths() {
+        let script = r#"
+            const vm = require("vm");
+            const ctx = { document: { addEventListener() {} }, recall: () => null, remember() {}, S: { vault: "Work", notes: { lists: {} } }, out: null };
+            vm.createContext(ctx);
+            vm.runInContext(process.argv[1], ctx);
+            vm.runInContext('const t = ftTree([{ path: "b.md", title: "b" }, { path: "Projects/Site/Launch.md", title: "Launch" }, { path: "Projects/Plan.md", title: "Plan" }, { path: "a.md", title: "A" }, { path: "projects 2/x.md", title: "x" }], ["Projects/Drafts", "New"]); out = JSON.stringify({ top: t.root.folders.map((f) => f.name + ":" + f.count), notes: t.root.notes.map((n) => n.path), projects: t.at["Projects"].folders.map((f) => f.path + ":" + f.count), site: t.at["Projects/Site"].notes.map((n) => n.title), all: t.root.count, parent: [ftParent("a/b/c.md"), ftParent("c.md")], name: ftName("a/b/c.md") });', ctx);
+            console.log(ctx.out);
+        "#;
+        let tree = std::str::from_utf8(include_bytes!("app/tree.js")).unwrap();
+        let Ok(run) = std::process::Command::new("node").arg("-e").arg(script).arg(tree).output() else {
+            eprintln!("node isn't installed, so the folder tree wasn't checked");
+            return;
+        };
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let got: Value = serde_json::from_slice(&run.stdout).unwrap();
+        assert_eq!(
+            got,
+            json!({
+                "top": ["New:0", "Projects:2", "projects 2:1"],
+                "notes": ["a.md", "b.md"],
+                "projects": ["Projects/Drafts:0", "Projects/Site:1"],
+                "site": ["Launch"],
+                "all": 5,
+                "parent": ["a/b", ""],
+                "name": "c.md",
+            }),
+            "folders first by name, with every note under them counted, then notes by title; new folders with nothing in them yet"
+        );
     }
 
     fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
