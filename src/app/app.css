@@ -490,6 +490,15 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .pnav .item[aria-current="true"] { border-color: color-mix(in srgb, var(--accent) 65%, transparent); box-shadow: none; }
 .pnav .item[aria-current="true"] .ttl { color: var(--strong); }
 [data-look="retro"] .pnav .item[aria-current="true"] { border-color: var(--outline); }
+/* The sidebar's sections: a small muted heading over plain rows, and the search above them. */
+.pnav-sec { display: flex; flex-direction: column; gap: 2px; }
+.pnav-sec + .pnav-sec { margin-top: 10px; }
+.pnav [hidden] { display: none; }
+.pnav-hd { padding: 6px 12px 2px; font-size: 12px; font-weight: 600; color: var(--weak); }
+[data-look="retro"] .pnav-hd { font: 700 11px/1.4 var(--mono); text-transform: lowercase; }
+.pnav-find { padding: 0 8px 8px; }
+.pnav-find .input { min-height: 40px; }
+.pnav-none { padding: 6px 12px; margin: 0; }
 .wide .cols { flex-direction: row; align-items: flex-start; gap: 6px; padding: 4px 10px 20px; min-width: min-content; }
 .wide .col { width: 300px; flex: none; }
 .wide .col .list { margin: 0 6px; }

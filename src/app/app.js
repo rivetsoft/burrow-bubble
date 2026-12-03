@@ -149,6 +149,7 @@ const S = {
   web: recall(WEB) || {}, // the web app's settings: an app's id -> "off", welcome -> "done"
   wide: matchMedia("(min-width: 900px)").matches, // the ribbon and panes side by side
   page: null, // the Preferences page open
+  prefsQuery: "", // what's typed in the Preferences search
   skew: 0, // how far the server's clock is ahead of this one, in seconds
 };
 
@@ -209,7 +210,7 @@ async function boot() {
   loadLook();
   if (!shown(S.tab)) S.tab = (appsShown()[0] || { id: "prefs" }).id;
   await refresh();
-  if (S.tab === "prefs" && S.wide) openPage(S.page || pages()[0][0]);
+  if (S.tab === "prefs" && S.wide) openPage(S.page || firstPage());
   if (S.welcome || (S.me.device.scope === "full" && S.me.person.role !== "guest" && S.web.welcome !== "done" && (await firstDevice()))) openWelcome();
   // The share sheet sent a page: add it as a bookmark.
   const shared = new URLSearchParams(location.search);
@@ -1518,7 +1519,7 @@ app.addEventListener("click", async (e) => {
   if (act === "tab") {
     if (S.tab === el.dataset.tab && S.tab === "prefs" && !S.wide && S.page) S.page = null;
     S.tab = el.dataset.tab;
-    if (S.tab === "prefs" && S.wide && !S.page) S.page = pages()[0][0];
+    if (S.tab === "prefs" && S.wide && !S.page) S.page = firstPage();
     draw();
     if (S.tab === "board") await loadBoard().then(draw, (err) => toast(err.message));
     if (S.tab === "rivets" && S.wide && S.conv) await loadConv(S.conv).then(draw, () => {});
@@ -1716,7 +1717,7 @@ window.addEventListener("appinstalled", () => {
 // A window made wide or narrow changes between the ribbon and the tabs.
 matchMedia("(min-width: 900px)").addEventListener("change", (m) => {
   S.wide = m.matches;
-  if (S.wide && S.tab === "prefs" && !S.page) S.page = pages()[0][0];
+  if (S.wide && S.tab === "prefs" && !S.page) S.page = firstPage();
   draw();
 });
 window.addEventListener("online", () => S.me && refresh());
