@@ -677,7 +677,7 @@ pub async fn storage_gate(State(app): State<App>, req: Request, next: Next) -> R
     let (m, p) = (req.method().as_str(), req.uri().path());
     let adds = match m {
         "PUT" => p.starts_with("/api/v1/notes/") || p.starts_with("/api/v1/riveting/memory/"),
-        "POST" => p == "/api/v1/notes" || p == "/api/v1/riveting/rivets" || p == "/api/v1/riveting/rooms" || p == "/api/v1/riveting/import" || (p.starts_with("/api/v1/riveting/chats/") && p.ends_with("/messages")),
+        "POST" => p == "/api/v1/notes" || p == "/api/v1/riveting/rivets" || p == "/api/v1/riveting/rooms" || p == "/api/v1/riveting/import" || p.starts_with("/api/v1/riveting/offers/") || (p.starts_with("/api/v1/riveting/chats/") && p.ends_with("/messages")),
         _ => false,
     };
     if adds
