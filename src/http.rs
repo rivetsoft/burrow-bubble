@@ -61,6 +61,7 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .merge(crate::bookmarks::routes())
         .merge(crate::favicons::routes())
         .merge(crate::notes::routes())
+        .merge(crate::home::routes())
         .merge(crate::settings::routes())
         .merge(crate::look::routes())
         .merge(crate::agents::routes())
@@ -259,12 +260,18 @@ pub(crate) mod tests {
 
     /// The same, taking attachments up to `attachment_max` bytes when it's set.
     pub(crate) fn start_with(name: &str, attachment_max: Option<u64>) -> (String, String, std::path::PathBuf) {
+        start_all(name, attachment_max, |_| None)
+    }
+
+    /// The same, with the Rivets' computers `computers` makes for the data folder.
+    pub(crate) fn start_all(name: &str, attachment_max: Option<u64>, computers: impl FnOnce(&std::path::Path) -> Option<Arc<crate::computers::Computers>>) -> (String, String, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("rivet-cloud-http-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let cloud = Cloud::open(dir.clone(), now()).unwrap();
         let code = cloud.setup_code().unwrap().to_string();
         let cloud = Arc::new(Mutex::new(cloud));
         let rivetings = crate::riveting::Rivetings::new(dir.clone(), crate::push::Push::open(dir.clone(), cloud.clone()).unwrap());
+        let rivetings = rivetings.with_computers(computers(&dir));
         let rivetings = Arc::new(match attachment_max {
             Some(max) => rivetings.with_attachment_max(max),
             None => rivetings,

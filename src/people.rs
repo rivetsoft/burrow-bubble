@@ -47,6 +47,8 @@ pub struct Limits {
     pub rivets: Option<usize>,
     /// The providers they may sign in to, by id.
     pub providers: Option<Vec<String>>,
+    /// Hours their Rivets' computers may run in a month.
+    pub computer_hours: Option<u64>,
 }
 
 impl Limits {
@@ -65,11 +67,11 @@ impl Limits {
             }
             _ => return Err(Error::BadRequest("Providers must be a list of claude, codex and grok, or no limit.".into())),
         };
-        Ok(Limits { storage: count("storage", "Storage")?, devices: count("devices", "Devices")?.map(|n| n as i64), rivets: count("rivets", "Rivets")?.map(|n| n as usize), providers })
+        Ok(Limits { storage: count("storage", "Storage")?, devices: count("devices", "Devices")?.map(|n| n as i64), rivets: count("rivets", "Rivets")?.map(|n| n as usize), providers, computer_hours: count("computer_hours", "Computer hours")? })
     }
 
     pub fn to_json(&self) -> Value {
-        json!({ "storage": self.storage, "devices": self.devices, "rivets": self.rivets, "providers": self.providers })
+        json!({ "storage": self.storage, "devices": self.devices, "rivets": self.rivets, "providers": self.providers, "computer_hours": self.computer_hours })
     }
 
     fn read(text: Option<String>) -> Limits {
@@ -703,7 +705,7 @@ mod tests {
     #[test]
     fn limits_read_and_say_themselves() {
         let l = Limits::parse(&json!({ "storage": 5_000_000_000u64, "devices": 3, "rivets": null, "providers": ["claude", "nothing"] })).unwrap();
-        assert_eq!(l, Limits { storage: Some(5_000_000_000), devices: Some(3), rivets: None, providers: Some(vec!["claude".into()]) });
+        assert_eq!(l, Limits { storage: Some(5_000_000_000), devices: Some(3), rivets: None, providers: Some(vec!["claude".into()]), computer_hours: None });
         assert!(l.allows("claude") && !l.allows("grok"));
         assert!(Limits::default().allows("grok"));
         assert!(Limits::parse(&json!({ "devices": 0 })).is_err());

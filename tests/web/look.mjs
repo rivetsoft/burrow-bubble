@@ -9,7 +9,7 @@
 //      "Follow NAME's Desktop" appears, recolors the page, and recolors it again, with no
 //      reload, when the colors change, on a wide screen and a phone at once;
 //   3. checks a change on one device shows on the other, and not on one keeping its own look;
-//   4. walks the chat, Todos, Notes and Look in several palettes, both looks, wide and at
+//   4. walks Home, the chat, Todos, Notes and Look in several palettes, both looks, wide and at
 //      390x844, and fails if any text is under WCAG AA against what's behind it.
 //
 //   cargo build -p rivet-cloud
@@ -170,10 +170,17 @@ async function main() {
     page.on("pageerror", (e) => failures.push("page error: " + e.message));
     return page;
   };
+  // A view opens from the bar, or on a phone from Menu when it isn't pinned there.
+  const toTab = async (page, id) => {
+    const there = page.locator("[data-act=tab][data-tab=" + id + "]:visible");
+    if (await there.count()) return there.first().click();
+    await page.locator(".tabs [data-act=menu]:visible").click();
+    await page.locator('.dr-go[data-id="' + id + '"]').click();
+  };
   const toLook = async (page, q = "") => {
     await page.goto(base + "/app/" + q);
     await page.waitForSelector("[data-act=tab]");
-    await page.locator("[data-act=tab][data-tab=prefs]:visible").first().click();
+    await toTab(page, "prefs");
     await page.locator("[data-act=page][data-page=look]").first().click();
     await page.waitForSelector(".lookprev");
   };
@@ -328,9 +335,11 @@ async function main() {
         const tab = async (id) => {
           await page.goto(base + "/app/");
           await page.waitForSelector("[data-act=tab]");
-          await page.locator("[data-act=tab][data-tab=" + id + "]:visible").first().click();
+          await toTab(page, id);
           await page.waitForTimeout(300);
         };
+        await tab("home");
+        await see("home");
         await tab("rivets");
         await page.locator("[data-act=open][data-conv='chat:" + nova + "']").first().click();
         await see("chat");

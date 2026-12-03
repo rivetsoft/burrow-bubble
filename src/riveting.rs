@@ -127,6 +127,8 @@ pub struct Rivetings {
     pub attachment_max: u64,
     /// Seals integration keys, when the owner set `RIVET_CLOUD_SECRET_KEY`.
     sealer: Option<crate::integrations::Sealer>,
+    /// The Rivets' computers, when the owner set them up ([`crate::computers`]).
+    pub computers: Option<Arc<crate::computers::Computers>>,
 }
 
 /// What the owner sets to change the biggest attachment, in MB.
@@ -168,7 +170,13 @@ impl Rivetings {
             (None, "") => {}
             (None, given) => eprintln!("Rivet Cloud: RIVET_CLOUD_ACTIVEPIECES_URL is {given}, which isn't an https address, so Activepieces is left out."),
         }
-        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false), attachment_max, sealer: crate::integrations::Sealer::from_env() }
+        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false), attachment_max, sealer: crate::integrations::Sealer::from_env(), computers: None }
+    }
+
+    /// With the Rivets' computers the owner set up, or none.
+    pub fn with_computers(mut self, computers: Option<Arc<crate::computers::Computers>>) -> Rivetings {
+        self.computers = computers;
+        self
     }
 
     /// The same with another attachment limit, in bytes.
@@ -218,8 +226,9 @@ impl Rivetings {
             return Ok(i.clone());
         }
         let (push, person) = (self.push.clone(), person.to_string());
+        let seats = self.computers.clone().map(|all| Seats { all, instance: id.to_string(), person: person.clone() });
         let alert: Alert = Box::new(move |title, body, conv, tag, urgent| push.notify(crate::push::Note { person: person.clone(), title, body, conv, tag, urgent }));
-        let i = Arc::new(Instance::open(&self.data, &crate::store::instance_dir(&self.data, id), name, self.engines.clone(), alert, self.sealer.clone())?);
+        let i = Arc::new(Instance::open(&self.data, &crate::store::instance_dir(&self.data, id), name, self.engines.clone(), alert, self.sealer.clone(), seats)?);
         open.insert(id.to_string(), i.clone());
         Ok(i)
     }
@@ -227,10 +236,12 @@ impl Rivetings {
 
 /// How a Rivet's turn runs on the server: as on the desktop, with the engine the server
 /// installed and the person's sign-in from `signins`, and confined so it reads nothing of the
-/// server's data but its own folders and the memories (`handoffs/ai-access/design.md`). Rivets
-/// have no computer here yet; when they do, nothing of the instance that `crate::ai::allowed`
-/// hides may be put in one.
+/// server's data but its own folders and the memories (`handoffs/ai-access/design.md`). A Rivet
+/// whose computer is on gets its tool server when the owner set computers up
+/// ([`crate::computers`]); nothing of the instance is ever put in one.
 struct Jobs {
+    /// The server's computers, and whose Rivets these are.
+    seats: Option<Seats>,
     providers: Arc<Mutex<Providers>>,
     data: PathBuf,
     signins: PathBuf,
@@ -241,12 +252,23 @@ struct Jobs {
     confine: rivet_engine::Confine,
 }
 
+/// The server's computers as one instance uses them.
+#[derive(Clone)]
+pub(crate) struct Seats {
+    pub(crate) all: Arc<crate::computers::Computers>,
+    pub(crate) instance: String,
+    pub(crate) person: String,
+}
+
 impl Jobs {
     fn job(&self, r: &Rivet) -> Result<Job, String> {
         let providers = self.providers.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut job = team::job_for(r, &providers, true, None, &self.data)?;
         job.confine = Some(self.confine.clone());
         job.tools.clear();
+        if let Some(s) = &self.seats {
+            job.tools.extend(s.all.tools_for(&s.instance, &s.person, &r.id, &r.computer, &job.home));
+        }
         let (tools, line) = crate::integrations::for_rivet(&self.integrations, &r.id);
         job.tools.extend(tools);
         job.system = line;
@@ -288,11 +310,13 @@ pub struct Place {
     /// Routines Rivets suggested, waiting as cards until saved or dismissed.
     pub(crate) proposals: Vec<Value>,
     pub(crate) providers: Arc<Mutex<Providers>>,
+    /// The server's computers, when the owner set them up.
+    pub(crate) seats: Option<Seats>,
 }
 
 impl Instance {
     /// The instance in `dir`, inside the server's data folder `root`.
-    fn open(root: &Path, dir: &Path, person: &str, engines: Arc<Engines>, alert: Alert, sealer: Option<crate::integrations::Sealer>) -> Result<Instance, Error> {
+    fn open(root: &Path, dir: &Path, person: &str, engines: Arc<Engines>, alert: Alert, sealer: Option<crate::integrations::Sealer>, seats: Option<Seats>) -> Result<Instance, Error> {
         let data = dir.join("riveting");
         let signins = dir.join("signins");
         for d in [&data, &signins] {
@@ -317,18 +341,26 @@ impl Instance {
         let paths = integrations.paths();
         let mut read = vec![engines.folder().to_path_buf(), data.join("memory")];
         read.extend(paths.read_by_tools());
-        let confine = rivet_engine::Confine { hide: vec![root.to_path_buf()], open: Vec::new(), read, required: confinement_required() };
+        let mut hide = vec![root.to_path_buf()];
+        if let Some(s) = &seats {
+            // The tool server's socket is reached, and Podman's never is.
+            read.push(s.all.socket());
+            hide.extend(s.all.hidden().map(Path::to_path_buf));
+        }
+        let confine = rivet_engine::Confine { hide, open: Vec::new(), read, required: confinement_required() };
         let mut read_providers = Providers::default();
         let providers_file = dir.join(PROVIDERS_FILE);
         for (k, v) in std::fs::read_to_string(&providers_file).unwrap_or_default().lines().filter_map(|l| l.split_once('=')) {
             read_providers.read_models_off(k, v);
         }
         let providers = Arc::new(Mutex::new(read_providers));
-        let jobs = Jobs { providers: providers.clone(), data: data.clone(), signins: signins.clone(), engines, integrations: paths, confine };
+        let jobs = Jobs { seats: seats.clone(), providers: providers.clone(), data: data.clone(), signins: signins.clone(), engines, integrations: paths, confine };
         let (mut book, mut hooks) = (rivet_team::routines::Book::read(&data), crate::routines::Hooks::read(&data));
         book.interrupted("The server stopped before it finished.");
         hooks.interrupted("The server stopped before it finished.");
-        let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations, book, hooks, proposals: Vec::new(), providers: providers.clone() };
+        // A Rivet whose computer was on where it came from has none here until the owner sets them up.
+        desk.no_computers = seats.is_none();
+        let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations, book, hooks, proposals: Vec::new(), providers: providers.clone(), seats };
         place.shown = place.convs().into_iter().map(|c| (c.key(), place.desk.lines(&c).to_vec())).collect();
         std::thread::Builder::new().name("riveting".into()).spawn(move || place.run(rx, jobs)).map_err(|e| Error::Internal(format!("starting Riveting: {e}")))?;
         Ok(Instance { tx, events, signins, providers, providers_file })
@@ -625,6 +657,14 @@ impl Place {
         }
     }
 
+    /// A Rivet's computer as the web app shows it: null on a server with no computers set up.
+    /// Whether it runs is asked of the server's own count, never of the provider, so the
+    /// overview doesn't wait on one.
+    fn computer_json(&self, r: &Rivet) -> Value {
+        let Some(s) = &self.seats else { return Value::Null };
+        json!({ "on": r.computer.on, "memory_mb": r.computer.memory_mb.min(s.all.caps.memory_mb), "cpus": r.computer.cpus.min(s.all.caps.cpus), "network": r.computer.network, "running": r.computer.on && s.all.running(&s.instance, &r.id) })
+    }
+
     fn overview(&self) -> Value {
         // The last line worth showing in a list, as the phone's roster shows it.
         let last = |lines: &[Line]| lines.iter().rev().find(|l| !l.text.is_empty() || l.state == LineState::Working).map(|l| json!({ "speaker": l.speaker, "text": rivet_team::desk::short(&l.text, 140), "at": l.at, "state": line_json(l)["state"] }));
@@ -635,11 +675,12 @@ impl Place {
             .map(|r| {
                 let [a, b, c] = r.face.color;
                 let lines = self.desk.lines(&Conv::Chat(r.id.clone()));
-                json!({ "id": r.id, "name": r.name, "title": r.title, "soul": r.soul, "model": r.model, "replies": r.replies.name(), "archived": r.archived, "conv": Conv::Chat(r.id.clone()).key(), "lines": lines.len(), "last": last(lines), "face": { "pose": r.face.pose, "color": format!("#{a:02x}{b:02x}{c:02x}"), "picture": r.face.picture }, "may": { "own": r.may.own, "others": r.may.others } })
+                json!({ "id": r.id, "name": r.name, "title": r.title, "soul": r.soul, "model": r.model, "replies": r.replies.name(), "archived": r.archived, "conv": Conv::Chat(r.id.clone()).key(), "lines": lines.len(), "last": last(lines), "face": { "pose": r.face.pose, "color": format!("#{a:02x}{b:02x}{c:02x}"), "picture": r.face.picture }, "may": { "own": r.may.own, "others": r.may.others }, "computer": self.computer_json(r) })
             })
             .collect();
         let rooms: Vec<Value> = self.desk.rooms.iter().map(|r| json!({ "id": r.id, "name": r.name, "members": r.members, "lead": r.lead, "conv": Conv::Room(r.id.clone()).key(), "lines": r.lines.len(), "last": last(&r.lines) })).collect();
-        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "rivets": rivets, "rooms": rooms, "layout": self.desk.layout.json(), "busy": self.busy, "asks": self.asks.values().collect::<Vec<_>>(), "offers": self.offers(), "changes": self.changes() })
+        let computers = self.seats.as_ref().map(|s| s.all.status(&s.person));
+        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "computers": computers, "rivets": rivets, "rooms": rooms, "layout": self.desk.layout.json(), "busy": self.busy, "asks": self.asks.values().collect::<Vec<_>>(), "offers": self.offers(), "changes": self.changes() })
     }
 
     /// Rivets' changes to Rivets, as every device shows them: the cards waiting, and the ones
@@ -1039,7 +1080,8 @@ async fn add_room(State(app): State<App>, headers: HeaderMap, Json(body): Json<V
 
 /// Rivet Settings from a computer: any of name, title, soul, model, replies, face and what its
 /// changes to Rivets may do without a card (`may`), and archived to archive or restore it. Only a
-/// device the person paired reaches this, so a Rivet can't turn its own switches on. A Rivet whose model changes, or that is archived, stops its engine.
+/// device the person paired reaches this, so a Rivet can't turn its own switches on. `computer`
+/// turns the Rivet's computer on or off and sets its size, on a server whose owner set computers up. A Rivet whose model changes, or that is archived, stops its engine.
 async fn edit_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
     let (s, i) = instance(&app, &headers).await?;
     full(&s, "change a Rivet")?;
@@ -1067,6 +1109,31 @@ async fn edit_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): Url
             && let Some(r) = p.desk.rivets.iter_mut().find(|r| r.id == id)
         {
             r.may = rivet_team::changes::Allow { own: may["own"].as_bool().unwrap_or(r.may.own), others: may["others"].as_bool().unwrap_or(r.may.others) };
+        }
+        if let Some(c) = body.get("computer") {
+            let Some(s) = p.seats.clone() else {
+                return Err(Error::Conflict("This server has no computers for Rivets. Its owner can set them up.".into()));
+            };
+            let num = |k: &str, old: u32, most: u32| c[k].as_u64().map_or(old, |n| (n as u32).clamp(1, most));
+            let new = rivet_computer::Settings {
+                on: c["on"].as_bool().unwrap_or(r.computer.on),
+                memory_mb: num("memory_mb", r.computer.memory_mb, s.all.caps.memory_mb).max(256),
+                cpus: num("cpus", r.computer.cpus, s.all.caps.cpus),
+                network: c["network"].as_bool().unwrap_or(r.computer.network),
+                host: false,
+                shared: None,
+                disk_gb: r.computer.disk_gb,
+            };
+            if new != r.computer {
+                // The provider starts again with or without the computer's tools.
+                p.team.close(&mut p.desk, &id);
+                if !new.on {
+                    s.all.end(&s.instance, &id, false);
+                }
+                if let Some(r) = p.desk.rivets.iter_mut().find(|r| r.id == id) {
+                    r.computer = new;
+                }
+            }
         }
         match body.get("archived").and_then(Value::as_bool) {
             Some(true) if !r.archived => {
@@ -1137,6 +1204,11 @@ async fn delete_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): U
         let _ = Memories::at(p.data.join("memory")).delete(&Whose::Rivet(id.clone()));
         for dir in ["engines", "rivets"] {
             let _ = std::fs::remove_dir_all(p.data.join(dir).join(&id));
+        }
+        if let Some(s) = p.seats.clone() {
+            // Removing a computer waits on its provider, so it isn't done on this thread.
+            let id = id.clone();
+            std::thread::spawn(move || s.all.end(&s.instance, &id, true));
         }
         p.asked(&id, None);
         p.changed("rivets");

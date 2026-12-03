@@ -1,0 +1,4 @@
+- **The web app opens on Home.** Home gathers today from every app that's on: what's waiting on you, todos overdue and due today, today's events and the next few, new replies from your Rivets and their routines, the notes you changed last, your bookmarks and what's newly shared with you. Each tile opens its app, and one with nothing to show stays away.
+- **Tick and add todos from Home.** Tick a todo where it is, or type a new one for today.
+- **Pick what's on the phone's bar.** The bar holds Home, up to four views you pin, and Menu. Menu lists every view, and the pin beside each one puts it on the bar or takes it off. Your pins follow you to your other devices.
+- The server's owner gets one line at the foot of Home: whether it's in sync, how much it stores, the providers signed in and its version. It opens Preferences.

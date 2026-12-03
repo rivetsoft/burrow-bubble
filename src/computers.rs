@@ -1,0 +1,812 @@
+//! Computers for the Rivets that run on this server: one each, at a provider (`rivet_computer`),
+//! off unless the owner sets it up. The first provider is this server itself: rootless Podman on
+//! the machine Rivet Cloud runs on, reached over the socket the owner gives it
+//! (`RIVET_CLOUD_COMPUTERS_SOCKET`). Without that, no Rivet has a computer and nothing here runs.
+//!
+//! A Rivet's provider (claude, codex or grok) never reaches Podman. It gets one tool server,
+//! `rivet-cloud computer-mcp SOCKET TOKEN`, which only passes its messages to this module over
+//! the server's own socket, with a token kept in that Rivet's own folder. Everything else is
+//! decided here: whose computer a token means, how many run at once, each person's hours for the
+//! month, when an idle one stops, and which are removed because their Rivet is gone. The Podman
+//! socket is hidden from every provider along with the rest of the server's data.
+//!
+//! A computer here has no folder of the server's or the person's in it and can't reach programs
+//! on the server's own address, whatever its settings say, so nothing a person keeps from AI can
+//! be put in one.
+
+use std::collections::{BTreeSet, HashMap};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use rivet_computer::{Computer, Local, Provider, Runtime, Settings, State, mcp};
+use serde_json::{Value, json};
+
+/// The rootless Podman socket of the machine the server runs on. Unset, Rivets have no computers.
+pub const SOCKET_ENV: &str = "RIVET_CLOUD_COMPUTERS_SOCKET";
+/// How many computers run at once (by default 2).
+pub const RUNNING_ENV: &str = "RIVET_CLOUD_COMPUTERS_RUNNING";
+/// The most memory one computer gets, in MB (by default 2048).
+pub const MEMORY_ENV: &str = "RIVET_CLOUD_COMPUTER_MEMORY_MB";
+/// The most processors one computer gets (by default 2).
+pub const CPUS_ENV: &str = "RIVET_CLOUD_COMPUTER_CPUS";
+
+const USAGE_FILE: &str = "computers-usage";
+const ID_FILE: &str = "computers-id";
+const SOCKET_FILE: &str = "computers.sock";
+const TOKEN_FILE: &str = "computer-token";
+/// How long a tool call waits for a computer to stop when all that may run are in use.
+const WAIT: Duration = Duration::from_secs(90);
+const SWEEP: Duration = Duration::from_secs(30);
+
+/// What the server allows its computers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Caps {
+    pub running: usize,
+    pub memory_mb: u32,
+    pub cpus: u32,
+    /// How long a computer stays awake with no tool call.
+    pub idle: Duration,
+    pub wait: Duration,
+}
+
+impl Default for Caps {
+    fn default() -> Self {
+        Caps { running: 2, memory_mb: 2048, cpus: 2, idle: mcp::IDLE, wait: WAIT }
+    }
+}
+
+impl Caps {
+    fn from_env() -> Caps {
+        let d = Caps::default();
+        let num = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| *n > 0);
+        Caps { running: num(RUNNING_ENV).map_or(d.running, |n| n as usize), memory_mb: num(MEMORY_ENV).unwrap_or(d.memory_mb).max(256), cpus: num(CPUS_ENV).unwrap_or(d.cpus), ..d }
+    }
+}
+
+/// Whose computer a token means.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Seat {
+    instance: String,
+    person: String,
+    rivet: String,
+    settings: Settings,
+}
+
+impl Seat {
+    /// The computer's Rivet tag at the provider: the instance and the Rivet, since two people's
+    /// Rivets may share an id.
+    fn tag(&self) -> String {
+        tag(&self.instance, &self.rivet)
+    }
+}
+
+fn tag(instance: &str, rivet: &str) -> String {
+    format!("{instance}.{rivet}")
+}
+
+struct Awake {
+    computer: Computer,
+    person: String,
+    /// Tool calls running in it now.
+    calls: usize,
+    used: Instant,
+    /// Since when its time is still to be counted.
+    counted: Instant,
+}
+
+#[derive(Default)]
+struct Inner {
+    /// Seats by token, and each seat's token by its tag.
+    seats: HashMap<String, Seat>,
+    tokens: HashMap<String, String>,
+    awake: HashMap<String, Awake>,
+    /// The month the seconds are for, as 2026-12, and each person's seconds awake in it.
+    month: String,
+    seconds: HashMap<String, u64>,
+}
+
+/// A person's computer hours for the month, when they have a limit.
+type Hours = Box<dyn Fn(&str) -> Option<u64> + Send + Sync>;
+
+pub struct Computers {
+    provider: Arc<dyn Provider>,
+    /// This server's tag on its computers.
+    server: String,
+    data: PathBuf,
+    pub caps: Caps,
+    /// The Podman socket, which no provider may reach.
+    hidden: Option<PathBuf>,
+    inner: Mutex<Inner>,
+    freed: Condvar,
+    hours: OnceLock<Hours>,
+    now: fn() -> i64,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn month_of(now: i64) -> String {
+    chrono::DateTime::from_timestamp(now, 0).map(|t| t.format("%Y-%m").to_string()).unwrap_or_default()
+}
+
+fn safe(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+impl Computers {
+    /// The computers the owner set up, or None when they set none up, which is how a server starts.
+    /// A socket that's named but doesn't work is said in the log, and leaves computers off.
+    pub fn from_env(data: &Path) -> Option<Arc<Computers>> {
+        let socket = PathBuf::from(std::env::var(SOCKET_ENV).ok().filter(|s| !s.trim().is_empty())?.trim());
+        let runtime = match Runtime::at_socket(&socket) {
+            Ok(r) => r,
+            Err(why) => {
+                eprintln!("Rivet Cloud: {SOCKET_ENV} is set, but Rivets get no computers: {why}");
+                return None;
+            }
+        };
+        if runtime.rootless() != Some(true) {
+            eprintln!("Rivet Cloud: the Podman on {} runs as root, so Rivets get no computers: a computer there could take over the machine. Give the server a rootless Podman socket instead.", socket.display());
+            return None;
+        }
+        let caps = Caps::from_env();
+        let all = Computers::new(Arc::new(Local::new(runtime)), data, caps.clone(), Some(socket.clone()));
+        eprintln!("Rivet Cloud: Rivets can have computers on this server, through the Podman on {}: {} at once, each with up to {} MB and {} processors.", socket.display(), caps.running, caps.memory_mb, caps.cpus);
+        if !rivet_engine::hides_sockets() {
+            eprintln!(
+                "Rivet Cloud: WARNING: this kernel can't keep a provider from connecting to a socket, so a provider that got around its own limits could reach the Podman socket and through it every Rivet's computer. Rivets' providers run with their own tools off. Linux 7.1 or later closes this; until then, give the socket's user nothing else on the machine."
+            );
+        }
+        Some(all)
+    }
+
+    pub fn new(provider: Arc<dyn Provider>, data: &Path, caps: Caps, hidden: Option<PathBuf>) -> Arc<Computers> {
+        let id_file = data.join(ID_FILE);
+        let server = std::fs::read_to_string(&id_file).ok().map(|s| s.trim().to_string()).filter(|s| safe(s)).unwrap_or_else(|| {
+            let id = format!("s{}", random_hex(5));
+            let _ = std::fs::write(&id_file, &id);
+            id
+        });
+        let (month, seconds) = read_usage(&data.join(USAGE_FILE));
+        Arc::new(Computers { provider, server, data: data.to_path_buf(), caps, hidden, inner: Mutex::new(Inner { month, seconds, ..Inner::default() }), freed: Condvar::new(), hours: OnceLock::new(), now: crate::http::now })
+    }
+
+    /// Where a person's hours for the month come from: their limits.
+    pub fn hours_from(&self, hours: impl Fn(&str) -> Option<u64> + Send + Sync + 'static) {
+        let _ = self.hours.set(Box::new(hours));
+    }
+
+    /// The socket the tool servers talk to, which every provider may reach.
+    pub fn socket(&self) -> PathBuf {
+        self.data.join(SOCKET_FILE)
+    }
+
+    /// What no provider may reach: the Podman socket.
+    pub fn hidden(&self) -> Option<&Path> {
+        self.hidden.as_deref()
+    }
+
+    /// Starts listening for tool servers, stopping idle computers, and clearing out computers
+    /// whose Rivets are gone: now, and each hour.
+    pub fn start(self: &Arc<Computers>) {
+        let path = self.socket();
+        let _ = std::fs::remove_file(&path);
+        match UnixListener::bind(&path) {
+            Ok(listener) => {
+                let all = self.clone();
+                std::thread::spawn(move || {
+                    for stream in listener.incoming().flatten() {
+                        let all = all.clone();
+                        std::thread::spawn(move || all.serve(stream));
+                    }
+                });
+            }
+            Err(e) => eprintln!("Rivet Cloud: Rivets' computers can't be reached: {e}"),
+        }
+        let all = self.clone();
+        std::thread::spawn(move || {
+            let mut tidied: Option<Instant> = None;
+            loop {
+                if tidied.is_none_or(|t| t.elapsed() > Duration::from_secs(60 * 60)) {
+                    match all.tidy() {
+                        Ok(gone) if !gone.is_empty() => eprintln!("Rivet Cloud: removed {} computers whose Rivets are gone.", gone.len()),
+                        Ok(_) => {}
+                        Err(e) => eprintln!("Rivet Cloud: couldn't look for computers to remove: {e}"),
+                    }
+                    tidied = Some(Instant::now());
+                }
+                std::thread::sleep(SWEEP);
+                all.sweep();
+            }
+        });
+    }
+
+    /// The settings a computer on this server is made from: the Rivet's, within the server's
+    /// sizes, with no folder shared and nothing of the server's own address.
+    fn within(&self, s: &Settings) -> Settings {
+        Settings { on: true, cpus: s.cpus.min(self.caps.cpus), memory_mb: s.memory_mb.min(self.caps.memory_mb), disk_gb: s.disk_gb, network: s.network, host: false, shared: None }
+    }
+
+    /// The tool server for a Rivet whose computer is on, with its token written in the Rivet's
+    /// own folder `home`, which only that Rivet's provider can read.
+    pub fn tools_for(&self, instance: &str, person: &str, rivet: &str, settings: &Settings, home: &Path) -> Option<rivet_engine::Tools> {
+        if !settings.on || !safe(instance) || !safe(rivet) {
+            return None;
+        }
+        let seat = Seat { instance: instance.to_string(), person: person.to_string(), rivet: rivet.to_string(), settings: self.within(settings) };
+        let token = {
+            let mut inner = lock(&self.inner);
+            let token = inner.tokens.entry(seat.tag()).or_insert_with(|| random_hex(32)).clone();
+            inner.seats.insert(token.clone(), seat.clone());
+            token
+        };
+        crate::store::make_private_dir(home).ok()?;
+        let file = home.join(TOKEN_FILE);
+        write_private(&file, token.as_bytes()).ok()?;
+        let program = std::env::current_exe().ok()?;
+        Some(rivet_engine::Tools { name: mcp::NAME.into(), program, args: vec!["computer-mcp".into(), self.socket().display().to_string(), file.display().to_string(), seat.settings.record()] })
+    }
+
+    fn computer(&self, seat: &Seat) -> Computer {
+        Computer::at(self.provider.clone(), &self.server, &seat.tag(), seat.settings.clone(), None)
+    }
+
+    /// One tool server's connection: its token, then its messages, each answered on a line.
+    fn serve(&self, stream: UnixStream) {
+        let Ok(mut out) = stream.try_clone() else { return };
+        let mut lines = BufReader::new(stream).lines();
+        let Some(Ok(token)) = lines.next() else { return };
+        let used = Mutex::new(Instant::now());
+        let mut tag = None;
+        for line in lines {
+            let Ok(line) = line else { break };
+            let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+            // Looked up for each message, so a Rivet whose computer was turned off loses it at once.
+            let Some(seat) = lock(&self.inner).seats.get(token.trim()).cloned() else { break };
+            tag = Some(seat.tag());
+            let reply = if message.get("method").and_then(Value::as_str) == Some("tools/call") {
+                match self.enter(&seat) {
+                    Ok(computer) => {
+                        let reply = mcp::handle(&computer, &message, &used);
+                        self.leave(&seat.tag());
+                        reply
+                    }
+                    Err(why) => Some(json!({"jsonrpc": "2.0", "id": message.get("id").cloned().unwrap_or(Value::Null), "result": {"content": [{"type": "text", "text": why}], "isError": true}})),
+                }
+            } else {
+                mcp::handle(&self.computer(&seat), &message, &used)
+            };
+            if let Some(reply) = reply
+                && writeln!(out, "{reply}").and_then(|_| out.flush()).is_err()
+            {
+                break;
+            }
+        }
+        // The provider closed its tool server: the computer sleeps, as it does on a desktop.
+        if let Some(tag) = tag {
+            self.rest(&tag);
+        }
+    }
+
+    /// Counts what awake computers ran since the last count, into this month's seconds.
+    fn count(&self, inner: &mut Inner) {
+        let month = month_of((self.now)());
+        if inner.month != month {
+            inner.month = month;
+            inner.seconds.clear();
+        }
+        let mut changed = false;
+        let Inner { awake, seconds, .. } = inner;
+        for a in awake.values_mut() {
+            let ran = a.counted.elapsed().as_secs();
+            if ran > 0 {
+                *seconds.entry(a.person.clone()).or_default() += ran;
+                a.counted += Duration::from_secs(ran);
+                changed = true;
+            }
+        }
+        if changed {
+            write_usage(&self.data.join(USAGE_FILE), &inner.month, &inner.seconds);
+        }
+    }
+
+    /// The person's hours used this month, and their limit when they have one.
+    pub fn hours(&self, person: &str) -> (f64, Option<u64>) {
+        let mut inner = lock(&self.inner);
+        self.count(&mut inner);
+        (inner.seconds.get(person).copied().unwrap_or(0) as f64 / 3600.0, self.hours.get().and_then(|h| h(person)))
+    }
+
+    /// Takes a place among the running computers for a tool call, stopping the one unused the
+    /// longest when all places are taken, or waiting for one. Err is a sentence for the Rivet.
+    fn enter(&self, seat: &Seat) -> Result<Computer, String> {
+        let tag = seat.tag();
+        let deadline = Instant::now() + self.caps.wait;
+        let mut inner = lock(&self.inner);
+        loop {
+            self.count(&mut inner);
+            if let Some(limit) = self.hours.get().and_then(|h| h(&seat.person))
+                && inner.seconds.get(&seat.person).copied().unwrap_or(0) >= limit * 3600
+            {
+                return Err("This month's computer time on this server is used up, so your computer stays off until next month. Tell the person.".into());
+            }
+            if let Some(a) = inner.awake.get_mut(&tag) {
+                a.calls += 1;
+                a.used = Instant::now();
+                // New settings make the computer again on its next wake.
+                a.computer = a.computer.with_settings(seat.settings.clone());
+                return Ok(a.computer.clone());
+            }
+            if inner.awake.len() < self.caps.running {
+                let computer = self.computer(seat);
+                inner.awake.insert(tag, Awake { computer: computer.clone(), person: seat.person.clone(), calls: 1, used: Instant::now(), counted: Instant::now() });
+                return Ok(computer);
+            }
+            let idle = inner.awake.iter().filter(|(_, a)| a.calls == 0).min_by_key(|(_, a)| a.used).map(|(t, _)| t.clone());
+            if let Some(idle) = idle {
+                let stopped = inner.awake.remove(&idle).expect("just found");
+                drop(inner);
+                let _ = stopped.computer.sleep();
+                inner = lock(&self.inner);
+                continue;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(format!("This server runs {} computers at a time, and all of them are in use. Try again in a few minutes.", self.caps.running));
+            }
+            inner = self.freed.wait_timeout(inner, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
+
+    fn leave(&self, tag: &str) {
+        let mut inner = lock(&self.inner);
+        if let Some(a) = inner.awake.get_mut(tag) {
+            a.calls = a.calls.saturating_sub(1);
+            a.used = Instant::now();
+        }
+        self.freed.notify_all();
+    }
+
+    /// Puts a computer to sleep when no call runs in it.
+    fn rest(&self, tag: &str) {
+        let stopped = {
+            let mut inner = lock(&self.inner);
+            self.count(&mut inner);
+            if inner.awake.get(tag).is_some_and(|a| a.calls == 0) { inner.awake.remove(tag) } else { None }
+        };
+        if let Some(a) = stopped {
+            let _ = a.computer.sleep();
+            self.freed.notify_all();
+        }
+    }
+
+    /// Stops the computers nobody used for a while, and those of a person whose month is used up.
+    pub fn sweep(&self) {
+        let stopped: Vec<Awake> = {
+            let mut inner = lock(&self.inner);
+            self.count(&mut inner);
+            let over = |inner: &Inner, person: &str| self.hours.get().and_then(|h| h(person)).is_some_and(|limit| inner.seconds.get(person).copied().unwrap_or(0) >= limit * 3600);
+            let tags: Vec<String> = inner.awake.iter().filter(|(_, a)| a.calls == 0 && (a.used.elapsed() > self.caps.idle || over(&inner, &a.person))).map(|(t, _)| t.clone()).collect();
+            tags.iter().filter_map(|t| inner.awake.remove(t)).collect()
+        };
+        for a in &stopped {
+            let _ = a.computer.sleep();
+        }
+        if !stopped.is_empty() {
+            self.freed.notify_all();
+        }
+    }
+
+    /// A Rivet's computer is turned off or the Rivet is deleted: its provider's tool server stops
+    /// being answered. `remove` also deletes the computer and its home folder.
+    pub fn end(&self, instance: &str, rivet: &str, remove: bool) {
+        let tag = tag(instance, rivet);
+        let awake = {
+            let mut inner = lock(&self.inner);
+            self.count(&mut inner);
+            if let Some(token) = inner.tokens.remove(&tag) {
+                inner.seats.remove(&token);
+            }
+            inner.awake.remove(&tag)
+        };
+        if let Some(a) = awake {
+            let _ = if remove { a.computer.remove() } else { a.computer.sleep() };
+            self.freed.notify_all();
+            return;
+        }
+        // Found by its tag, since only a provider that names its computers knows the id unasked.
+        let Ok(tagged) = self.provider.list_tagged(&self.server) else { return };
+        for c in tagged.iter().filter(|c| c.rivet == tag) {
+            let _ = if remove {
+                self.provider.delete(&c.id)
+            } else if c.state == State::Awake {
+                self.provider.stop(&c.id)
+            } else {
+                Ok(())
+            };
+        }
+    }
+
+    /// Whether a Rivet's computer is running, by this server's own count.
+    pub fn running(&self, instance: &str, rivet: &str) -> bool {
+        lock(&self.inner).awake.contains_key(&tag(instance, rivet))
+    }
+
+    /// The Rivets an instance has, archived ones too. An instance whose folder is gone has none;
+    /// None when its Rivets can't be read, and then none of its computers is touched.
+    fn rivets_of(&self, instance: &str) -> Option<BTreeSet<String>> {
+        let dir = crate::store::instance_dir(&self.data, instance);
+        if !self.data.join("instances").is_dir() {
+            return None;
+        }
+        if !dir.exists() {
+            return Some(BTreeSet::new());
+        }
+        let riveting = dir.join("riveting");
+        if !riveting.join("rivets.conf").is_file() {
+            // No Rivets file: a person with no Rivets, whose folder still exists.
+            return riveting.is_dir().then(BTreeSet::new);
+        }
+        let mut desk = rivet_team::desk::Desk::empty();
+        rivet_team::store::read_data(&mut desk, rivet_team::store::Old::default(), &riveting);
+        Some(desk.rivets.iter().map(|r| r.id.clone()).collect())
+    }
+
+    /// The cleanup pass: of the computers at the provider that carry this server's tag, stops
+    /// those left running by a server that stopped, and deletes those whose Rivet is gone.
+    /// Returns the ids deleted.
+    pub fn tidy(&self) -> Result<Vec<String>, String> {
+        let mut gone = Vec::new();
+        for c in self.provider.list_tagged(&self.server)? {
+            let Some((instance, rivet)) = c.rivet.split_once('.') else { continue };
+            match self.rivets_of(instance) {
+                Some(rivets) if !rivets.contains(rivet) => {
+                    lock(&self.inner).awake.remove(&c.rivet);
+                    self.provider.delete(&c.id)?;
+                    gone.push(c.id);
+                }
+                _ if c.state == State::Awake && !lock(&self.inner).awake.contains_key(&c.rivet) => {
+                    let _ = self.provider.stop(&c.id);
+                }
+                _ => {}
+            }
+        }
+        Ok(gone)
+    }
+
+    /// What the web app shows about computers on this server, for one person.
+    pub fn status(&self, person: &str) -> Value {
+        let (used, limit) = self.hours(person);
+        let running = lock(&self.inner).awake.len();
+        json!({ "where": "server", "running": running, "most": self.caps.running, "memory_mb": self.caps.memory_mb, "cpus": self.caps.cpus, "hours_used": (used * 10.0).round() / 10.0, "hours": limit })
+    }
+}
+
+/// `n` random bytes as hex.
+fn random_hex(n: usize) -> String {
+    use ring::rand::SecureRandom;
+    let mut b = vec![0u8; n];
+    ring::rand::SystemRandom::new().fill(&mut b).expect("the system's random numbers");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Writes a file only this server's user can read.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?.write_all(bytes)
+}
+
+fn read_usage(path: &Path) -> (String, HashMap<String, u64>) {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut lines = text.lines();
+    let month = lines.next().unwrap_or("").to_string();
+    (month, lines.filter_map(|l| l.split_once('\t')).filter_map(|(p, s)| Some((p.to_string(), s.parse().ok()?))).collect())
+}
+
+fn write_usage(path: &Path, month: &str, seconds: &HashMap<String, u64>) {
+    let mut people: Vec<_> = seconds.iter().collect();
+    people.sort();
+    let text: String = std::iter::once(month.to_string()).chain(people.iter().map(|(p, s)| format!("{p}\t{s}"))).collect::<Vec<_>>().join("\n");
+    let _ = write_private(path, text.as_bytes());
+}
+
+/// `rivet-cloud computer-mcp SOCKET TOKEN [STAMP]`: the tool server a Rivet's provider starts for
+/// its computer. It holds nothing and decides nothing: it sends the token in the file TOKEN, then
+/// passes every message to the server and every answer back. STAMP only makes the provider start
+/// again when the computer's settings change.
+pub fn serve_tools(args: &[String]) -> Result<(), String> {
+    let (Some(socket), Some(token)) = (args.first(), args.get(1)) else {
+        return Err("computer-mcp needs the server's socket and the Rivet's token file.".into());
+    };
+    let token = std::fs::read_to_string(token).map_err(|_| "computer-mcp couldn't read the Rivet's token.".to_string())?;
+    let mut stream = UnixStream::connect(socket).map_err(|e| format!("computer-mcp couldn't reach the server: {e}"))?;
+    writeln!(stream, "{}", token.trim()).map_err(|e| e.to_string())?;
+    let back = stream.try_clone().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let mut out = std::io::stdout().lock();
+        for line in BufReader::new(back).lines().map_while(Result::ok) {
+            if writeln!(out, "{line}").and_then(|_| out.flush()).is_err() {
+                break;
+            }
+        }
+        std::process::exit(0);
+    });
+    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        if writeln!(stream, "{line}").is_err() {
+            break;
+        }
+    }
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    // The answers still on their way are written by the other thread, which then ends the program.
+    std::thread::sleep(Duration::from_secs(5));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::tests::{bearer, call, start_all};
+    use rivet_computer::fake::Fake;
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rivet-cloud-computers-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("instances")).unwrap();
+        dir
+    }
+
+    fn on() -> Settings {
+        Settings { on: true, ..Settings::default() }
+    }
+
+    /// A Rivet with its computer on, in an instance whose Rivets file names it.
+    fn seat(all: &Computers, data: &Path, instance: &str, person: &str, rivet: &str) -> String {
+        let home = data.join("instances").join(instance).join("riveting/engines").join(rivet);
+        let tools = all.tools_for(instance, person, rivet, &on(), &home).expect("a tool server");
+        assert_eq!(tools.args[0], "computer-mcp");
+        std::fs::read_to_string(&tools.args[2]).unwrap()
+    }
+
+    /// What a tool server with this token gets back for these messages.
+    fn ask(all: &Arc<Computers>, token: &str, messages: &[Value]) -> Vec<Value> {
+        let (mut ours, theirs) = UnixStream::pair().unwrap();
+        let server = {
+            let all = all.clone();
+            std::thread::spawn(move || all.serve(theirs))
+        };
+        writeln!(ours, "{token}").unwrap();
+        for m in messages {
+            writeln!(ours, "{m}").unwrap();
+        }
+        ours.shutdown(std::net::Shutdown::Write).unwrap();
+        let replies = BufReader::new(ours).lines().map_while(Result::ok).map(|l| serde_json::from_str(&l).unwrap()).collect();
+        server.join().unwrap();
+        replies
+    }
+
+    fn run(n: u64, command: &str) -> Value {
+        json!({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": "run", "arguments": {"command": command}}})
+    }
+
+    fn said(reply: &Value) -> (String, bool) {
+        (reply["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string(), reply["result"]["isError"].as_bool().unwrap_or(false))
+    }
+
+    #[test]
+    fn a_tool_call_runs_in_the_tokens_own_computer_and_no_other() {
+        let data = folder("token");
+        let fake = Arc::new(Fake::new());
+        let all = Computers::new(fake.clone(), &data, Caps::default(), None);
+        let ada = seat(&all, &data, "i1", "p1", "ada");
+        let kim = seat(&all, &data, "i2", "p2", "ada");
+        assert_ne!(ada, kim, "two people's Rivets of one id have a token each");
+        let replies = ask(&all, &ada, &[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), run(2, "ls")]);
+        assert_eq!(replies[0]["result"]["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(said(&replies[1]), ("bash -lc ls".to_string(), false));
+        let made: Vec<_> = fake.computers().into_values().map(|c| (c.spec.server, c.spec.rivet, c.running)).collect();
+        assert_eq!(made, [(all.server.clone(), "i1.ada".to_string(), false)], "only Ada's computer was made, and it sleeps once its tool server closes");
+        assert!(ask(&all, "not-a-token", &[run(1, "ls")]).is_empty(), "a token the server didn't make is answered nothing");
+        assert!(ask(&all, "", &[run(1, "ls")]).is_empty());
+        all.end("i1", "ada", false);
+        assert!(ask(&all, &ada, &[run(1, "ls")]).is_empty(), "a computer turned off stops answering its old token");
+        assert_eq!(fake.computers().len(), 1, "and turning it off keeps its files");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_servers_computer_shares_no_folder_and_stays_within_the_servers_sizes() {
+        let data = folder("within");
+        let fake = Arc::new(Fake::new());
+        let all = Computers::new(fake.clone(), &data, Caps { memory_mb: 1024, cpus: 1, ..Caps::default() }, None);
+        let wide = Settings { on: true, cpus: 8, memory_mb: 16_384, host: true, shared: Some(rivet_computer::Shared { path: data.join("instances"), writable: true }), ..Settings::default() };
+        let tools = all.tools_for("i1", "p1", "ada", &wide, &data.join("home")).unwrap();
+        let token = std::fs::read_to_string(&tools.args[2]).unwrap();
+        ask(&all, &token, &[run(1, "ls")]);
+        let made = fake.computers().into_values().next().unwrap().spec.settings;
+        assert_eq!((made.cpus, made.memory_mb, made.host, made.shared), (1, 1024, false, None));
+        assert!(all.tools_for("i1", "p1", "ada", &Settings::default(), &data.join("home")).is_none(), "a Rivet whose computer is off gets no tool server");
+        assert!(all.tools_for("../i1", "p1", "ada", &on(), &data.join("home")).is_none());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn only_so_many_run_at_once_and_the_one_unused_longest_makes_room() {
+        let data = folder("cap");
+        let fake = Arc::new(Fake::new());
+        let all = Computers::new(fake.clone(), &data, Caps { running: 2, wait: Duration::from_millis(300), ..Caps::default() }, None);
+        let seats: Vec<Seat> = ["ada", "kai", "nova"].iter().map(|r| Seat { instance: "i1".into(), person: "p1".into(), rivet: r.to_string(), settings: on() }).collect();
+        let running = || fake.computers().into_values().filter(|c| c.running).map(|c| c.spec.rivet).collect::<Vec<_>>();
+        for s in &seats[..2] {
+            all.enter(s).unwrap().wake().unwrap();
+        }
+        assert_eq!(running(), ["i1.ada", "i1.kai"]);
+        let busy = all.enter(&seats[2]).unwrap_err();
+        assert_eq!(busy, "This server runs 2 computers at a time, and all of them are in use. Try again in a few minutes.");
+        all.leave("i1.ada");
+        all.enter(&seats[2]).unwrap().wake().unwrap();
+        assert_eq!(running(), ["i1.kai", "i1.nova"], "Ada's, which no call was using, was stopped to make room");
+        all.leave("i1.kai");
+        all.leave("i1.nova");
+        assert_eq!(all.status("p1")["running"], 2);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_call_waits_for_a_place_and_takes_it_when_one_frees() {
+        let data = folder("wait");
+        let fake = Arc::new(Fake::new());
+        let all = Computers::new(fake.clone(), &data, Caps { running: 1, wait: Duration::from_secs(20), ..Caps::default() }, None);
+        let seat = |r: &str| Seat { instance: "i1".into(), person: "p1".into(), rivet: r.into(), settings: on() };
+        all.enter(&seat("ada")).unwrap().wake().unwrap();
+        let waiting = {
+            let (all, kai) = (all.clone(), seat("kai"));
+            std::thread::spawn(move || all.enter(&kai).map(|c| c.wake()))
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        all.leave("i1.ada");
+        assert!(waiting.join().unwrap().is_ok());
+        assert!(all.running("i1", "kai") && !all.running("i1", "ada"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn idle_computers_stop_and_their_time_counts_toward_the_persons_month() {
+        let data = folder("hours");
+        let fake = Arc::new(Fake::new());
+        let all = Computers::new(fake.clone(), &data, Caps { idle: Duration::ZERO, ..Caps::default() }, None);
+        all.hours_from(|person| (person == "p2").then_some(1));
+        let seat = |p: &str, r: &str| Seat { instance: "i1".into(), person: p.into(), rivet: r.into(), settings: on() };
+        all.enter(&seat("p2", "kai")).unwrap().wake().unwrap();
+        all.sweep();
+        assert!(fake.computers().values().all(|c| c.running), "a computer with a call running isn't stopped");
+        all.leave("i1.kai");
+        std::thread::sleep(Duration::from_millis(5));
+        all.sweep();
+        assert!(fake.computers().values().all(|c| !c.running), "one nobody uses is");
+        lock(&all.inner).seconds.insert("p2".into(), 3600);
+        assert_eq!(all.enter(&seat("p2", "kai")).unwrap_err(), "This month's computer time on this server is used up, so your computer stays off until next month. Tell the person.");
+        assert!(all.enter(&seat("p1", "ada")).is_ok(), "someone with no limit, or hours left, carries on");
+        assert_eq!(all.hours("p2"), (1.0, Some(1)));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn the_months_seconds_are_kept_and_start_over_next_month() {
+        let data = folder("usage");
+        fn november() -> i64 {
+            1_796_000_000
+        }
+        fn january() -> i64 {
+            1_799_000_000
+        }
+        assert_eq!((month_of(november()), month_of(january())), ("2026-11".to_string(), "2027-01".to_string()));
+        write_usage(&data.join(USAGE_FILE), "2026-11", &HashMap::from([("p1".to_string(), 7200)]));
+        let mut all = Computers::new(Arc::new(Fake::new()), &data, Caps::default(), None);
+        Arc::get_mut(&mut all).unwrap().now = november;
+        assert_eq!(all.hours("p1").0, 2.0, "what was counted before the server stopped is still counted");
+        Arc::get_mut(&mut all).unwrap().now = january;
+        assert_eq!(all.hours("p1").0, 0.0);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn the_cleanup_pass_removes_computers_whose_rivets_are_gone_and_no_others() {
+        let data = folder("tidy");
+        let fake = Arc::new(Fake::new());
+        let all = Computers::new(fake.clone(), &data, Caps::default(), None);
+        let spec = |server: &str, rivet: &str| rivet_computer::Spec { server: server.into(), rivet: rivet.into(), settings: on() };
+        // Kept: a Rivet that's there, one whose instance can't be read, and another server's.
+        let riveting = data.join("instances/i1/riveting");
+        std::fs::create_dir_all(&riveting).unwrap();
+        let mut desk = rivet_team::desk::Desk::empty();
+        desk.add(rivet_team::desk::NewRivet { name: "Ada".into(), title: "Researcher".into(), ..Default::default() }).unwrap();
+        let ada = desk.rivets[0].id.clone();
+        rivet_team::store::write_data(&desk, &riveting).unwrap();
+        assert!(riveting.join("rivets.conf").is_file());
+        std::fs::create_dir_all(data.join("instances/i3")).unwrap();
+        let kept = [fake.create(&spec(&all.server, &format!("i1.{ada}"))).unwrap().id, fake.create(&spec(&all.server, "i3.kai")).unwrap().id, fake.create(&spec("another-server", "i9.nova")).unwrap().id];
+        fake.start(&kept[0]).unwrap();
+        // Gone: a deleted Rivet's, and one whose person's folder was removed.
+        let gone = [fake.create(&spec(&all.server, "i1.deleted")).unwrap().id, fake.create(&spec(&all.server, "i2.ada")).unwrap().id];
+        assert_eq!(all.tidy().unwrap(), gone);
+        assert_eq!(fake.computers().into_keys().collect::<Vec<_>>(), kept);
+        assert!(!fake.computer(&kept[0]).unwrap().running, "one left running by a server that stopped is put to sleep");
+        assert!(all.tidy().unwrap().is_empty(), "nothing tagged with a Rivet that's gone is left");
+        // A data folder that didn't mount removes nothing.
+        std::fs::rename(data.join("instances"), data.join("elsewhere")).unwrap();
+        assert!(all.tidy().unwrap().is_empty());
+        assert_eq!(fake.computers().len(), 3);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_server_with_no_computers_set_up_is_as_it_was() {
+        let (addr, code, _) = start_all("computers-off", None, |_| None);
+        let (_, _, owner) = call(&addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Laptop" })));
+        let auth = bearer(&owner["token"]);
+        let a = [("Authorization", auth.as_str())];
+        let (status, _, made) = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Ada", "title": "Researcher" })));
+        assert_eq!(status, 201);
+        let id = made["id"].as_str().unwrap();
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
+        assert!(overview["computers"].is_null() && overview["rivets"][0]["computer"].is_null());
+        let (status, _, why) = call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{id}"), &a, Some(json!({ "computer": { "on": true } })));
+        assert_eq!((status, why["error"].as_str().unwrap_or_default()), (409, "This server has no computers for Rivets. Its owner can set them up."));
+    }
+
+    #[test]
+    fn a_rivet_whose_computer_was_on_elsewhere_is_told_it_has_none_on_a_server_without_computers() {
+        let mut desk = rivet_team::desk::Desk::sample();
+        desk.rivets[0].computer.on = true;
+        let id = desk.rivets[0].id.clone();
+        assert!(!desk.system_for(&id).contains("You have no computer of your own here"));
+        desk.no_computers = true;
+        assert!(desk.system_for(&id).contains("You have no computer of your own here"));
+        assert!(!desk.system_for(&id).contains("You have a computer of your own"));
+    }
+
+    #[test]
+    fn a_person_turns_a_rivets_computer_on_from_a_computer_and_deleting_the_rivet_removes_it() {
+        let fake = Arc::new(Fake::new());
+        let held = Arc::new(Mutex::new(None));
+        let (addr, code, data) = {
+            let (fake, held) = (fake.clone(), held.clone());
+            start_all("computers-on", None, move |data| {
+                let all = Computers::new(fake, data, Caps::default(), None);
+                *lock(&held) = Some(all.clone());
+                Some(all)
+            })
+        };
+        let all = lock(&held).clone().unwrap();
+        let (_, _, owner) = call(&addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Laptop" })));
+        let auth = bearer(&owner["token"]);
+        let a = [("Authorization", auth.as_str())];
+        let (_, _, made) = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Ada", "title": "Researcher" })));
+        let id = made["id"].as_str().unwrap().to_string();
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
+        assert_eq!(overview["rivets"][0]["computer"]["on"], false, "off until a person turns it on");
+        assert_eq!(overview["computers"]["most"], 2);
+        let (status, _, _) = call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{id}"), &a, Some(json!({ "computer": { "on": true, "memory_mb": 99_999, "network": false } })));
+        assert_eq!(status, 204);
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
+        assert_eq!(overview["rivets"][0]["computer"], json!({ "on": true, "memory_mb": 2048, "cpus": 2, "network": false, "running": false }));
+        // The Rivet's provider would get this tool server on its next turn.
+        let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().file_name().to_string_lossy().to_string();
+        let token = seat(&all, &data, &instance, "p", &id);
+        assert_eq!(said(&ask(&all, &token, &[run(1, "ls")])[0]), ("bash -lc ls".to_string(), false));
+        assert_eq!(fake.computers().len(), 1);
+        let (status, _, _) = call(&addr, "DELETE", &format!("/api/v1/riveting/rivets/{id}"), &a, None);
+        assert_eq!(status, 204);
+        for _ in 0..100 {
+            if fake.computers().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(fake.computers().is_empty(), "the computer goes with its Rivet");
+    }
+}

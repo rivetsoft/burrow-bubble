@@ -1,0 +1,3 @@
+- **Rivets can have computers of their own on the server.** Once the server's owner sets it up, turn on Computer in a Rivet's details and it gets its own Linux computer beside the server, with a shell, files and the internet, and none of your files in it. It stops when idle and starts on the next use. Off unless the owner sets it up: `compose.computers.yaml` and the README's "Computers for Rivets" say how, with a rootless Podman socket and never a Docker socket.
+- The owner chooses how many computers run at once and how big each may be, and can give a teammate a number of computer hours a month. Computers whose Rivets are gone are removed.
+- On Linux 7.1 or later, a Rivet's provider can no longer connect to sockets in folders it's kept out of.
