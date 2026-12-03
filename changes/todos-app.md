@@ -1,0 +1,3 @@
+- **Todos has its own place.** Todos sits beside Notes in the ribbon and the phone's tabs, and you can turn it off on the Apps page. Pick one vault or All vaults.
+- **Add a todo from one line.** Type it and press Enter. It gets a note of its own in the vault's todos folder, so Rivet Notes on your computer shows it too. Preferences, Todos, sets the vault and the folder.
+- **Change a todo in a sheet.** Change its words, notes, due date, priority and tags, or the note it's in. Tick, change and delete each offer Undo.

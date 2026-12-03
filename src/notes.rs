@@ -42,7 +42,7 @@ const MAX_FILE: usize = 64 * 1024 * 1024;
 /// How long a deleted note is kept in the data folder's trash.
 const TRASH_DAYS: i64 = 30;
 /// The most notes the phone's list reads for titles and search.
-const MAX_LISTED: usize = 5000;
+pub(crate) const MAX_LISTED: usize = 5000;
 /// The largest note the server merges, and keeps past versions of to merge from.
 const MAX_MERGED: usize = 1024 * 1024;
 /// How many past versions of each note are kept to merge from.
@@ -61,6 +61,8 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/shared-notes/{share}/changes", get(changes))
         .route("/api/v1/shared-notes/{share}/notes", get(list))
         .route("/api/v1/shared-notes/{share}/file", get(read).put(write).delete(remove))
+        .route("/api/v1/notes/{vault}/todos", get(crate::todos::list).post(crate::todos::add).put(crate::todos::edit).delete(crate::todos::remove))
+        .route("/api/v1/shared-notes/{share}/todos", get(crate::todos::list).post(crate::todos::add).put(crate::todos::edit).delete(crate::todos::remove))
         .layer(DefaultBodyLimit::max(MAX_FILE))
 }
 
@@ -146,14 +148,14 @@ fn instance_of(app: &App, headers: &HeaderMap) -> Result<(String, crate::auth::S
 
 /// The vault a request is for: one of the person's own, by name, or one shared with them, by
 /// the share's id. With whether they may change it, and who shared it.
-struct Target {
-    instance: String,
-    vault: String,
-    edit: Option<String>,
-    who: crate::auth::Session,
+pub(crate) struct Target {
+    pub(crate) instance: String,
+    pub(crate) vault: String,
+    pub(crate) edit: Option<String>,
+    pub(crate) who: crate::auth::Session,
 }
 
-fn target(app: &App, headers: &HeaderMap, at: &HashMap<String, String>) -> Result<Target, Error> {
+pub(crate) fn target(app: &App, headers: &HeaderMap, at: &HashMap<String, String>) -> Result<Target, Error> {
     let who = session(&app.cloud, headers)?;
     if let Some(id) = at.get("share") {
         let g = lock_cloud(&app.cloud).granted(&who, id, "vault")?;
@@ -165,7 +167,7 @@ fn target(app: &App, headers: &HeaderMap, at: &HashMap<String, String>) -> Resul
 
 impl Target {
     /// Refuses a change to a vault shared to read only.
-    fn may_change(&self) -> Result<(), Error> {
+    pub(crate) fn may_change(&self) -> Result<(), Error> {
         match &self.edit {
             Some(by) => Err(Error::Forbidden(format!("{by} shared this vault with you to read. Ask them if you need to change it."))),
             None => Ok(()),
@@ -311,7 +313,7 @@ fn plain(line: &str) -> String {
 }
 
 /// A Markdown task's line (`- [ ] …`, `- [/] …` or `- [x] …`), as Rivet Notes reads one.
-fn is_task(line: &str) -> bool {
+pub(crate) fn is_task(line: &str) -> bool {
     let b = line.trim_start().as_bytes();
     b.len() >= 5 && matches!(b[0], b'-' | b'*' | b'+') && b[1] == b' ' && b[2] == b'[' && matches!(b[3], b' ' | b'x' | b'X' | b'/') && b[4] == b']' && (b.len() == 5 || b[5] == b' ')
 }
@@ -338,7 +340,7 @@ fn notes_setting(db: &Connection, instance: Option<&str>, key: &str) -> Option<S
 }
 
 /// The tags that make a task a super todo, from Rivet Notes' synced settings, else its default.
-fn todo_tags(db: &Connection, instance: Option<&str>) -> Vec<String> {
+pub(crate) fn todo_tags(db: &Connection, instance: Option<&str>) -> Vec<String> {
     let tags: Vec<String> = notes_setting(db, instance, "todo_tags").unwrap_or_default().split(',').map(|t| t.trim().trim_start_matches('#').to_lowercase()).filter(|t| !t.is_empty()).collect();
     if tags.is_empty() { vec!["task".into()] } else { tags }
 }
@@ -390,7 +392,7 @@ async fn list(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap
 }
 
 /// The request's ?key=value pairs, decoded.
-fn query(uri: &Uri) -> HashMap<String, String> {
+pub(crate) fn query(uri: &Uri) -> HashMap<String, String> {
     uri.query().unwrap_or("").split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.to_string(), crate::dav::percent_decode(v).unwrap_or_default())).collect()
 }
 

@@ -145,7 +145,7 @@ fn tools_for(cloud: &Cloud, agent: &Agent) -> Vec<Value> {
             &["query"],
             true,
         ));
-        out.push(tool("notes_open_tasks", "Open tasks", "Tasks not ticked yet (\"- [ ]\" lines), with the note and line each is on.", json!({ "vault": vault }), &[], true));
+        out.push(tool("notes_open_tasks", "Open todos", "Todos not ticked yet (\"- [ ]\" lines), with the note and line each is on.", json!({ "vault": vault }), &[], true));
         out.push(tool("notes_backlinks", "Backlinks", "The notes that link to a note, by [[its name]] or a Markdown link.", json!({ "vault": vault, "path": path }), &["vault", "path"], true));
     }
     if agent.may("notes:change") {
@@ -159,12 +159,12 @@ fn tools_for(cloud: &Cloud, agent: &Agent) -> Vec<Value> {
             false,
         ));
         out.push(tool("notes_move", "Move or rename a note", "Moves a note to a new path in the same vault. Links to it in other notes aren't changed.", json!({ "vault": vault, "path": path, "to": { "type": "string" } }), &["vault", "path", "to"], false));
-        out.push(tool("notes_add_task", "Add a task", "Adds \"- [ ] text\" at the end of a note.", json!({ "vault": vault, "path": path, "text": { "type": "string" } }), &["vault", "path", "text"], false));
+        out.push(tool("notes_add_task", "Add a todo", "Adds \"- [ ] text\" at the end of a note.", json!({ "vault": vault, "path": path, "text": { "type": "string" } }), &["vault", "path", "text"], false));
         out.push(tool(
             "notes_tick_task",
-            "Tick a task",
-            "Ticks the task whose text matches (or unticks it with done: false).",
-            json!({ "vault": vault, "path": path, "task": { "type": "string", "description": "The task's words." }, "done": { "type": "boolean" } }),
+            "Tick a todo",
+            "Ticks the todo whose text matches (or unticks it with done: false).",
+            json!({ "vault": vault, "path": path, "task": { "type": "string", "description": "The todo's words." }, "done": { "type": "boolean" } }),
             &["vault", "path", "task"],
             false,
         ));
@@ -306,7 +306,7 @@ fn call(cloud: &Cloud, agent: &Agent, name: &str, args: &Value) -> Result<String
                 .flat_map(|(v, p, t)| t.lines().enumerate().filter_map(|(i, l)| l.trim_start().strip_prefix("- [ ]").map(|task| json!({ "vault": v, "path": p, "line": i + 1, "task": task.trim() }))).collect::<Vec<_>>())
                 .take(MAX_RESULTS * 2)
                 .collect();
-            with_hidden(if tasks.is_empty() { "No open tasks.".into() } else { pretty(json!(tasks)) }, cloud, agent, vault.is_none())
+            with_hidden(if tasks.is_empty() { "No open todos.".into() } else { pretty(json!(tasks)) }, cloud, agent, vault.is_none())
         }
         "notes_backlinks" => {
             let vault = vault_of(cloud, agent, args)?;
@@ -380,8 +380,8 @@ fn call(cloud: &Cloud, agent: &Agent, name: &str, args: &Value) -> Result<String
             let exact = hits.iter().copied().filter(|i| lines[*i].trim_start()[from.len()..].trim().to_lowercase() == want.trim()).collect::<Vec<_>>();
             let i = match (exact.as_slice(), hits.as_slice()) {
                 ([i], _) | (_, [i]) => *i,
-                (_, []) => return Err(format!("No {} task in {path} matches \"{want}\".", if done { "open" } else { "ticked" })),
-                _ => return Err(format!("{} tasks in {path} match \"{want}\". Give more of the task's words.", hits.len())),
+                (_, []) => return Err(format!("No {} todo in {path} matches \"{want}\".", if done { "open" } else { "ticked" })),
+                _ => return Err(format!("{} todos in {path} match \"{want}\". Give more of the todo's words.", hits.len())),
             };
             let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
             out[i] = out[i].replacen(from, to, 1);

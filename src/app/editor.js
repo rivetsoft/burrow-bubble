@@ -1051,7 +1051,6 @@ async function newNote() {
   const made = d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes());
   const text = "---\ntitle: " + JSON.stringify(title.trim()) + "\ncreated: " + made + "\ntags: []\n---\n\n";
   edFlush();
-  S.todos = false;
   S.noteFrom = null;
   S.note = { vault, path, version: 0, text };
   ED.focused = true;

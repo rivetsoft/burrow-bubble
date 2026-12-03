@@ -19,6 +19,7 @@ function pages() {
     ["look", "Look", "palette", true, "you", "theme dark light colors palette accent wallpaper retro modern style"],
     ["devices", "Devices", "computer", true, "you", "pair phone computer browser code sign out forget"],
     ["apps", "Apps", "grid", !g, "data", "sync notes calendar bookmarks todos rivets show hide"],
+    ["todos", "Todos", "check", !g, "data", "default vault folder new todos tasks checkbox"],
     ["dav", "Calendars and contacts", "cal", !g || S.lent.includes("calendar") || S.lent.includes("contacts"), "data", "caldav carddav app password davx5 thunderbird sync"],
     ["start", "Start page", "globe", !g, "data", "bookmarks home page browser link"],
     ["shares", "Shares", "share", true, "data", "share vault room calendar address book bookmark group teammate guest"],
@@ -302,6 +303,25 @@ PAGES.apps = async (box) => {
     await setWeb(a.id, on ? "on" : "off");
     drawNav();
   }))))));
+};
+
+// Where todos added in Todos go: the vault, and the folder of the note each gets.
+PAGES.todos = async (box) => {
+  if (!S.notes.vaults) await loadVaults();
+  const vaults = todoVaults().filter((v) => !v.read_only);
+  put(box, intro("", "Todos live in your notes, so Rivet Notes shows them too. A todo you add on its own gets a note of its own in this folder."));
+  if (!vaults.length) return put(box, h("p", { class: "pnote pad-x", text: "No vaults yet. Turn on Sync with Rivet Cloud for a vault in Rivet Notes on a computer." }));
+  const vault = h("select", { class: "input", "aria-label": "Vault for new todos" }, vaults.map((v) => new Option(v.name, keyOf(v), false, keyOf(v) === defaultVault())));
+  vault.onchange = () => act(() => setWeb("todo_vault", vault.value));
+  const folder = input({ value: todoFolder(), placeholder: "Top of the vault", "aria-label": "Folder for new todos", maxlength: "200" });
+  const hint = h("span", { class: "hint", text: folder.value.trim() ? "New todos go in " + folder.value.trim().replace(/^\/+|\/+$/g, "") + "/. It's made with the first one." : "New todos go at the top of the vault." });
+  folder.oninput = () => (hint.textContent = folder.value.trim() ? "New todos go in " + folder.value.trim().replace(/^\/+|\/+$/g, "") + "/. It's made with the first one." : "New todos go at the top of the vault.");
+  folder.onchange = () => {
+    const f = folder.value.trim().replace(/^\/+|\/+$/g, "");
+    if (f.split("/").some((c) => !c || c.startsWith(".")) && f) return (P.error = "Use folder names with / between them, none starting with a dot."), showPage();
+    act(() => setWeb("todo_folder", f));
+  };
+  put(box, h("div", { class: "card pad stack pcard" }, [h("label", { class: "field" }, [h("span", { text: "Vault for new todos" }), vault]), h("label", { class: "field" }, [h("span", { text: "Folder for new todos" }), folder, hint])]));
 };
 
 PAGES.devices = async (box) => {

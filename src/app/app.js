@@ -1,13 +1,13 @@
 "use strict";
 // Rivet Cloud's web app, for phones and browsers. It pairs with a code, then shows the person's
-// Rivets, rooms, board, notes, calendar, contacts and bookmarks through the same API and event stream as
+// Rivets, rooms, board, notes, todos, calendar, contacts and bookmarks through the same API and event stream as
 // Riveting's window. A wide window has a ribbon of apps down its left edge and Preferences behind
 // a cog at its foot; a phone has tabs. Chats come from the server each time, and a message is
 // sent only while it answers. The device keeps only the look, which apps show, the Bookmarks
 // app's last list, the Contacts app's last list, and the Notes app's last lists and the notes last read, with any edits to
 // either that are waiting for the server. Setup, pairing and joining are in start.js,
-// Preferences in prefs.js, the Rivets app in a wide window in riveting.js, Notes' Todos in
-// todos.js, and Contacts in contacts.js.
+// Preferences in prefs.js, the Rivets app in a wide window in riveting.js, Todos in todos.js,
+// and Contacts in contacts.js.
 
 const ICONS = {
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
@@ -97,6 +97,7 @@ const VAULT = "rivet-cloud-vault";
 const APPS = [
   { id: "rivets", icon: "chat", label: "Rivets", about: "Chat with your Rivets and your rooms." },
   { id: "notes", icon: "note", label: "Notes", about: "Read and change the vaults you sync." },
+  { id: "todos", icon: "check", label: "Todos", about: "Add, change and tick off the todos in your vaults." },
   { id: "calendar", icon: "cal", label: "Calendar", about: "The next two weeks from your calendars on the server." },
   { id: "contacts", icon: "people", label: "Contacts", about: "Look up, change and add the contacts in your address books." },
   { id: "bookmarks", icon: "mark", label: "Bookmarks", about: "The bookmarks Rivet Bookmarks syncs." },
@@ -152,7 +153,6 @@ const S = {
   vaultMenu: false, // the vault picker's menu is open
   noteQuery: "",
   note: null, // the note open: { vault, path, version, text }
-  todos: false, // the Todos page is open in Notes, in place of a note
   noteFrom: null, // "todos" when the note open was opened from Todos, to go back to it
   web: recall(WEB) || {}, // the web app's settings: an app's id -> "off", welcome -> "done"
   wide: matchMedia("(min-width: 900px)").matches, // the ribbon and panes side by side
@@ -274,6 +274,7 @@ async function refresh() {
     if (S.tab === "contacts") await loadContacts().catch((e) => { if (e.status !== 0) throw e; });
     if (S.tab === "bookmarks" || S.waiting.length) await syncMarks().catch((e) => { if (e.status !== 0) throw e; });
     if (S.tab === "notes" || S.notesWaiting.length) await loadNotes().catch((e) => { if (e.status !== 0) throw e; });
+    if (S.tab === "todos") await loadTodos().catch((e) => { if (e.status !== 0) throw e; });
     if (ov.event != null) follow(ov.event);
     followShared();
   } catch (e) {
@@ -499,7 +500,7 @@ async function setWeb(key, value) {
 }
 
 const guest = () => S.me && S.me.person.role === "guest";
-const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" || (a.id === "rivets" && S.shared.length > 0) || (a.id === "calendar" && S.lent.includes("calendar")) || (a.id === "contacts" && S.lent.includes("contacts")) || (a.id === "bookmarks" && S.lent.includes("bookmarks")) : S.web[a.id] !== "off"));
+const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" || (a.id === "todos" && S.lent.includes("vault")) || (a.id === "rivets" && S.shared.length > 0) || (a.id === "calendar" && S.lent.includes("calendar")) || (a.id === "contacts" && S.lent.includes("contacts")) || (a.id === "bookmarks" && S.lent.includes("bookmarks")) : S.web[a.id] !== "off"));
 // The board and the routines are part of Rivets: views in a wide window, screens of their own
 // on a phone.
 const inRivets = (id) => id === "board" || id === "routines";
@@ -617,17 +618,28 @@ function askText(title, label, value, button, hint) {
 }
 
 let toastTimer = 0;
-// A message at the bottom. Nothing shows for an empty one, and a raw script error is put in plain
-// words first, with the error after them for anyone reporting it.
-function toast(text) {
+// A message at the bottom, with a button such as Undo when there's one. Nothing shows for an empty
+// one, and a raw script error is put in plain words first, with the error after them for anyone
+// reporting it.
+function toast(text, action) {
   if (text == null || String(text).trim() === "" || /^(null|undefined|NaN)$/.test(String(text).trim())) return;
   text = String(text);
   if (/Cannot read propert|is not a function|is not defined|is (null|undefined)|^\w*Error\b/.test(text)) text = "Something went wrong on this page. Go back and try again. (" + text + ")";
   const t = document.getElementById("toast");
   t.textContent = text;
+  if (action) {
+    const b = document.createElement("button");
+    b.className = "toast-act";
+    b.textContent = action.label;
+    b.onclick = () => {
+      t.hidden = true;
+      action.go();
+    };
+    t.append(" ", b);
+  }
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 4000);
+  toastTimer = setTimeout(() => (t.hidden = true), action ? 7000 : 4000);
 }
 
 // --- Screens -----------------------------------------------------------------------------
@@ -647,7 +659,7 @@ function viewKey() {
   if (S.tab === "bookmarks" && S.markEdit) return "m:" + (S.markEdit.id || "new");
   if (S.tab === "contacts" && CT.edit) return "k:" + (CT.edit.item || "new");
   if (S.tab === "contacts") return "t:contacts/" + (CT.open || "");
-  if (S.tab === "notes" && S.todos) return "d:" + (S.vault || "");
+  if (S.tab === "todos") return "d:" + tdVault();
   if (S.tab === "notes" && S.note) return "n:" + S.note.vault + "/" + S.note.path + "|" + (S.vault || "");
   if (S.tab === "notes") return "t:notes/" + (S.vault || "");
   return "t:" + S.tab;
@@ -667,7 +679,7 @@ function draw() {
   const scrolls = {};
   for (const el of app.querySelectorAll(".scroll[id]")) scrolls[el.id] = [el.scrollTop, el.scrollHeight - el.scrollTop - el.clientHeight < 60];
   const active = document.activeElement;
-  const focused = active && (active.id === "say" || active.id === "mark-q" || active.id === "ct-q" || active.id === "note-q" || active.id === "td-q" || active.id.startsWith("rv-")) ? active.id : "";
+  const focused = active && (active.id === "say" || active.id === "mark-q" || active.id === "ct-q" || active.id === "note-q" || active.id === "td-q" || active.id === "td-add" || active.id.startsWith("rv-")) ? active.id : "";
   const sel = focused && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
   const card = active && active.classList.contains("tcard") ? [active.dataset.path, active.dataset.line] : null;
 
@@ -731,7 +743,7 @@ function ribbon() {
 
 function tabBar() {
   const tab = (id, icon, label, badge) => '<button role="tab" data-act="tab" data-tab="' + id + '" aria-selected="' + (tabOf() === id) + '"><span class="ic">' + I(icon) + "</span>" + label + (badge ? '<span class="badge">' + badge + "</span>" : "") + "</button>";
-  return '<nav class="tabs" role="tablist">' + appsShown().map((a) => tab(a.id, a.icon, a.label, a.id === "rivets" ? asking() : 0)).join("") + tab("prefs", "cog", "Preferences") + "</nav>";
+  return '<nav class="tabs' + (appsShown().length > 5 ? " many" : "") + '" role="tablist">' + appsShown().map((a) => tab(a.id, a.icon, a.label, a.id === "rivets" ? asking() : 0)).join("") + tab("prefs", "cog", "Preferences") + "</nav>";
 }
 
 function bar(title, sub, extra) {
@@ -748,8 +760,9 @@ function appScreen() {
   if (S.tab === "calendar") return bar("Calendar", "The next two weeks") + offlineBanner() + '<div class="scroll" id="cal">' + agenda() + "</div>";
   if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
   if (S.tab === "contacts") return contactsScreen();
+  if (S.tab === "todos") return todosScreen();
   if (S.tab === "notes") {
-    const note = S.todos ? todosScreen() : S.note ? edScreen() : null;
+    const note = S.note ? edScreen() : null;
     if (!S.vault) return S.wide ? '<div class="split"><section class="pane">' + noVaults() + "</section></div>" : noVaults();
     if (!S.wide) return note || noteList();
     return '<div class="split"><aside class="pane side">' + noteList() + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", "It opens here, to read or to change.")) + "</section></div>";
@@ -1013,6 +1026,12 @@ const vaultOf = (key) => (S.notes.vaults || []).find((v) => keyOf(v) === key);
 const vaultName = (key) => (vaultOf(key) || { name: key }).name;
 const readOnly = (key) => Boolean((vaultOf(key) || {}).read_only);
 
+// The vaults: the person's own, then those shared with them, which are known by "/" and the share.
+async function loadVaults() {
+  const got = await api("GET", "/api/v1/notes");
+  S.notes.vaults = got.vaults.map((v) => Object.assign(v, { key: v.name })).concat((got.shared || []).map((v) => Object.assign(v, { key: "/" + v.share, read_only: v.access !== "edit" })));
+}
+
 // Sends the saves waiting here, then reads the vaults and the open vault's notes again.
 async function loadNotes() {
   for (const w of S.notesWaiting.slice()) {
@@ -1021,8 +1040,7 @@ async function loadNotes() {
     S.notesWaiting = S.notesWaiting.filter((x) => x !== w);
     remember(NOTES_WAITING, S.notesWaiting.length ? S.notesWaiting : null);
   }
-  const got = await api("GET", "/api/v1/notes");
-  S.notes.vaults = got.vaults.map((v) => Object.assign(v, { key: v.name })).concat((got.shared || []).map((v) => Object.assign(v, { key: "/" + v.share, read_only: v.access !== "edit" })));
+  await loadVaults();
   if (S.vault && !vaultOf(S.vault)) S.vault = S.note = null;
   if (!S.vault && S.notes.vaults.length) S.vault = vaultOf(recall(VAULT)) ? recall(VAULT) : keyOf(S.notes.vaults[0]);
   if (S.vault) {
@@ -1033,7 +1051,6 @@ async function loadNotes() {
     const open = S.note && S.note.vault === S.vault && got.notes.find((x) => x.path === S.note.path);
     if (open && open.version > ED.base && ED.key === S.vault + "/" + open.path) edReload(false);
     else S.found = got.notes;
-    if (S.todos) await loadTodos();
   }
   notesKept();
 }
@@ -1168,7 +1185,7 @@ function noteRows(notes) {
     const folder = n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : "";
     const line = [folder, n.snippet].filter(Boolean).join(" · ") || (tags ? "" : "Empty");
     const open = S.wide && S.note && S.note.vault === S.vault && S.note.path === n.path;
-    h += '<button class="nrow" data-act="note" data-path="' + esc(n.path) + '" aria-current="' + Boolean(open) + '">' + I("note", "sm") + '<span class="nbody"><span class="nline"><span class="ttl ell">' + esc(n.title) + "</span>" + (n.open_tasks ? '<span class="ntasks" title="' + (n.open_tasks === 1 ? "1 open task" : n.open_tasks + " open tasks") + '">' + I("check", "sm") + n.open_tasks + "</span>" : "") + '</span><span class="sub ell">' + (tags ? '<span class="ntag">' + esc(tags) + "</span> " : "") + esc(line) + "</span></span></button>";
+    h += '<button class="nrow" data-act="note" data-path="' + esc(n.path) + '" aria-current="' + Boolean(open) + '">' + I("note", "sm") + '<span class="nbody"><span class="nline"><span class="ttl ell">' + esc(n.title) + "</span>" + (n.open_tasks ? '<span class="ntasks" title="' + (n.open_tasks === 1 ? "1 open todo" : n.open_tasks + " open todos") + '">' + I("check", "sm") + n.open_tasks + "</span>" : "") + '</span><span class="sub ell">' + (tags ? '<span class="ntag">' + esc(tags) + "</span> " : "") + esc(line) + "</span></span></button>";
   }
   return h + '</div><div class="gap"></div>';
 }
@@ -1662,6 +1679,21 @@ async function stopConv() {
   }
 }
 
+// Shows an app, or Preferences, and reads what it shows again.
+async function openTab(id) {
+  S.tab = id;
+  if (S.tab === "prefs" && S.wide && !S.page) S.page = firstPage();
+  draw();
+  if (S.tab === "board") await loadBoard().then(draw, (err) => toast(err.message));
+  if (S.tab === "routines") await rtChanged();
+  if (S.tab === "rivets" && S.wide && S.conv) await loadConv(S.conv).then(draw, () => {});
+  if (S.tab === "calendar") await loadCalendar().then(draw, (err) => toast(err.message));
+  if (S.tab === "contacts") await loadContacts().then(draw, (err) => (err.status === 0 && S.contacts ? draw() : toast(err.message)));
+  if (S.tab === "bookmarks") await syncMarks().then(draw, (err) => (err.status === 0 && S.marks ? draw() : toast(err.message)));
+  if (S.tab === "notes") await loadNotes().then(draw, (err) => (err.status === 0 && S.notes.vaults ? draw() : toast(err.message)));
+  if (S.tab === "todos") await loadTodos().then(draw, (err) => (err.status === 0 && TD.data ? draw() : toast(err.message)));
+}
+
 app.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-act]");
   // A click anywhere but on the vault picker closes its menu.
@@ -1687,17 +1719,7 @@ app.addEventListener("click", async (e) => {
   }
   if (act === "tab") {
     if (S.tab === el.dataset.tab && S.tab === "prefs" && !S.wide && S.page) S.page = null;
-    S.tab = el.dataset.tab;
-    if (S.tab === "prefs" && S.wide && !S.page) S.page = firstPage();
-    draw();
-    if (S.tab === "board") await loadBoard().then(draw, (err) => toast(err.message));
-    if (S.tab === "routines") await rtChanged();
-    if (S.tab === "rivets" && S.wide && S.conv) await loadConv(S.conv).then(draw, () => {});
-    if (S.tab === "calendar") await loadCalendar().then(draw, (err) => toast(err.message));
-    if (S.tab === "contacts") await loadContacts().then(draw, (err) => (err.status === 0 && S.contacts ? draw() : toast(err.message)));
-    if (S.tab === "bookmarks") await syncMarks().then(draw, (err) => (err.status === 0 && S.marks ? draw() : toast(err.message)));
-    if (S.tab === "notes") await loadNotes().then(draw, (err) => (err.status === 0 && S.notes.vaults ? draw() : toast(err.message)));
-    return;
+    return openTab(el.dataset.tab);
   }
   if (act === "vault-menu") {
     S.vaultMenu = !S.vaultMenu;
@@ -1715,7 +1737,6 @@ app.addEventListener("click", async (e) => {
     return loadNotes().then(draw, (err) => (err.status === 0 ? draw() : toast(err.message)));
   }
   if (act === "note") {
-    S.todos = false;
     S.noteFrom = null;
     return openNote(S.vault, el.dataset.path);
   }
@@ -1736,8 +1757,9 @@ app.addEventListener("click", async (e) => {
   if (act === "note-back") {
     edFlush();
     S.note = null;
-    S.todos = S.noteFrom === "todos";
+    const from = S.noteFrom;
     S.noteFrom = null;
+    if (from === "todos") return openTab("todos");
     draw();
     return loadNotes().then(draw, () => draw());
   }

@@ -128,7 +128,7 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
 - **The web app's Notes**: vaults, including those shared with you, search, reading a note,
   ticking tasks, quick edits and new notes. The vault's name heads the list of notes; choosing it
   opens a menu of your vaults and those shared with you, to switch. Each note is one row, as in
-  Rivet Notes on a computer: its title and open tasks, then its tags, folder and first words. In a
+  Rivet Notes on a computer: its title and open todos, then its tags, folder and first words. In a
   wide window the open note sits beside the list; on a phone it opens on its own, with Back to the
   list. A browser paired as a computer can make a new vault (New Vault, in the vault menu); it's kept
   on the server, and Rivet Notes on a computer joins it once a vault of the same name there has
@@ -137,7 +137,7 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
 - **The web app's note editor** (`src/app/editor.js`): one surface that styles the Markdown as you
   type, as Rivet Notes does, with each line's marks shown only on the line being edited. The text
   stays the file's text byte for byte (line endings and front matter included), since the server's
-  three-way merge works on it. Tasks tick with a tap, Enter carries on a list, Tab and Shift+Tab
+  three-way merge works on it. Todos tick with a tap, Enter carries on a list, Tab and Shift+Tab
   indent, the front matter shows as properties with tags as chips, and `[[` and `#` suggest the
   vault's notes and tags. Pictures pasted, dropped or picked are saved into the vault's attachments
   folder (Rivet Notes' `attachments_folder` setting, else `Attachments`) through the same file
@@ -146,16 +146,20 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
   says how syncing is going in the words every Rivet app uses. When both devices changed the same
   lines, this device's text is kept beside the note as a conflict copy, and a banner opens it. On a
   phone a formatting bar sits above the keyboard. It's plain JavaScript with no editor library.
-- **Todos in the web app's Notes**: Todos, at the top of the list of notes, gathers the vault's
-  super todos as Rivet Notes' Todos page does: tasks tagged `#task` (or the todo tags Rivet Notes
-  syncs), with their due date and priority written in the line
-  (`- [ ] Send the invoice #task #work due:2026-12-01 priority:high`). A list groups them by when
-  they're due, their priority or their note, filtered to open, in progress, done or all, by when
-  they're due and by tag; a board shows To do, In progress and Done, and dragging a card to
-  another column (or Left and Right on it) changes its progress. Ticking one writes the line back
-  as Rivet Notes does and saves the note on the version it was read at, so a change made at the
-  same time on another device is merged with it, and a line changed elsewhere is shown again
-  instead of overwritten.
+- **Todos**: an app of its own in the web app, beside Notes, and the Todos row at the top of a
+  vault's notes opens it on that vault. It gathers the todos in one vault, or in all of them, as
+  Rivet Notes' Todos page does: tasks tagged `#task` (or the todo tags Rivet Notes syncs), with
+  their due date and priority written in the line and their notes in the lines indented under it
+  (`- [ ] Send the invoice #task #work due:2026-12-01 priority:high`, then `  Ask for the PO`).
+  A list groups them by when they're due, their priority or their note, filtered to open, in
+  progress, done or all, by when they're due and by tag; a board shows To do, In progress and
+  Done. A line at the top adds one with Enter; it goes in a note of its own, named after it, in
+  the vault's todos folder (`todos` unless Preferences, Todos, names another, or the top of the
+  vault), which is made with the first one. A sheet adds one with details or changes one: its
+  words, notes, due date, priority, tags and the note it's in, which moves it. Ticking, changing,
+  moving and deleting are done by the server on the note as it has it, only while the line still
+  reads as the device was shown, and each offers Undo, which writes the note back as it was. A
+  vault shared to read shows its todos but changes none.
 
 - **Rivet memories**: once your Rivets run on the server, Notes lists a vault called Rivet
   memories, with a note for each Rivet's and each room's memory (`rivets/ID.md`, `rooms/ID.md`).
@@ -295,7 +299,7 @@ read (see [AI access](#ai-access)).
   same boxes. It's shown once. Send it as `Authorization: Bearer TOKEN`.
 - **Notes tools.** Reading: list vaults, list notes, read a note, search (words and a tag), open
   tasks, backlinks. Changing: create a note, edit it (whole, or the part under one heading), move or
-  rename it, add a task, tick a task. A change goes through the same code as a device's sync, so
+  rename it, add a todo, tick a todo. A change goes through the same code as a device's sync, so
   Rivet Notes takes it like another device's edit, with the same merge and conflict copies. A note
   moved away goes to the trash.
 - **Limits.** An agent's token opens `/mcp` and nothing else, and reaches only the vaults AI may
@@ -597,7 +601,7 @@ that its own script can't read.
 | `POST /api/v1/shares` | `{"kind": "vault", "room", "calendar", "contacts" or "bookmarks", "thing" (a vault's name, a room's id, a calendar's or address book's folder, or a bookmark group's id), "access": "read" or "edit"}` from a computer, for a room with `"memory"` and `"board"` (true to show them), with `"person"` (someone on the server) or `"name"` and `"hours"` for an invite, whose `code` and `path` are shown once |
 | `PATCH /api/v1/shares/ID` | The sharer: `{"access": "read" or "edit"}`, and for a room `"memory"` and `"board"` (true or false) to show or hide them; what's left out stays |
 | `DELETE /api/v1/shares/ID` | The sharer stops sharing, or the person it's shared with leaves it |
-| `GET /api/v1/shared-notes/ID/changes`, `/notes`, `/file` | A vault shared with you, through its share: the same calls as `/api/v1/notes/VAULT/…`. Shared to read, `PUT` and `DELETE` answer 403 |
+| `GET /api/v1/shared-notes/ID/changes`, `/notes`, `/file`, `/todos` | A vault shared with you, through its share: the same calls as `/api/v1/notes/VAULT/…`. Shared to read, `PUT` and `DELETE` answer 403 |
 | `GET /api/v1/shared-rooms` | `attachment_max`, the biggest attachment the server takes, and the rooms shared with you: each one's `share`, `conv` (`share:ID`), name, `by`, `access`, its Rivets' names and faces, last line, whether it's `busy`, and the `event` to follow from |
 | `GET /api/v1/shared-rooms/ID/lines` | A shared room's lines, as `/api/v1/riveting/chats/CONV/lines` gives them, with the sharer's lines under the sharer's name |
 | `POST /api/v1/shared-rooms/ID/messages` | `{"text", "files"}` under your name, shared to write only (403 otherwise); the room's Rivets answer on the sharer's sign-ins. `files` names attachments already sent |
@@ -649,7 +653,11 @@ that its own script can't read.
 | `GET /api/v1/notes` | Your vaults on the server, each with how many notes and its version, Rivet memories once Riveting has run (`memories`, and `read_only` on a phone), and the vaults shared with you (`shared`) |
 | `POST /api/v1/notes` | `{"name"}`, from a computer: adds a vault, or answers 200 if it's there |
 | `GET /api/v1/notes/VAULT/changes` | `?since=VERSION`: every file changed since, with its version, hash, size and whether it's deleted |
-| `GET /api/v1/notes/VAULT/notes` | For the phone: the notes with their titles, first lines, tags and open tasks; `?q=` keeps those with every word; `?tasks=1` adds each note's task lines (`tasks`, each with its line in the file) and the todo tags (`todo_tags`) |
+| `GET /api/v1/notes/VAULT/notes` | For the phone: the notes with their titles, first lines, tags and open todos; `?q=` keeps those with every word; `?tasks=1` adds each note's todo lines (`tasks`, each with its line in the file) and the todo tags (`todo_tags`) |
+| `GET /api/v1/notes/VAULT/todos` | The vault's todos: each with its note's path, title and version, its line, the line as written (`raw`), its words, box, tags, due date, priority (0 to 3) and notes, with the todo tags and whether the vault is read only |
+| `POST /api/v1/notes/VAULT/todos` | `{"title", "notes", "due", "priority", "tags", "path", "folder"}`: adds a todo at the end of the note `path`, else in a note of its own in `folder` (`todos` when left out, `""` for the top) |
+| `PUT /api/v1/notes/VAULT/todos` | `{"path", "line", "raw", …}`: changes a todo if its line still reads `raw`; only `mark` (`" "`, `"/"` or `"x"`) sets its box, the fields set the rest, and `to` moves it to another note (`""`: a note of its own). 409 when the line changed. `undo` has each note as it was, with its version, to write back |
+| `DELETE /api/v1/notes/VAULT/todos` | `?path=&line=&raw=&folder=`: deletes a todo and its notes; a note of the todos folder left empty goes to the trash. `undo` as above |
 | `GET /api/v1/notes/VAULT/file` | `?path=`: a file's bytes, with its version in `X-Rivet-Version`. A note comes as plain text, anything else as a download |
 | `PUT /api/v1/notes/VAULT/file` | `?path=&base=`: writes a file made (base 0) or changed on the version `base`. A note changed since is merged (`merged: true`, read it again); otherwise 409 with the server's version |
 | `DELETE /api/v1/notes/VAULT/file` | `?path=&base=`: deletes a file into the trash; 409 when it changed since |
