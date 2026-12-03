@@ -10,12 +10,14 @@ on:
     branches: [main]
     paths:
       - apps/rivet-cloud/**
+      - crates/**
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/rivet-cloud-image.yml
   pull_request:
     paths:
       - apps/rivet-cloud/**
+      - crates/**
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/rivet-cloud-image.yml
