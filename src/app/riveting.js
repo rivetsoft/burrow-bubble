@@ -655,6 +655,7 @@ function rvDetails(r, sheet) {
     '<div class="rv-props">' +
     prop("rv-provider", "Provider", esc(rvModelName(r.model)), "menu") +
     prop("rv-replies", "Replies", esc((REPLIES.find(([v]) => v === (r.replies || "")) || REPLIES[0])[1]), "menu") +
+    (r.computer ? prop("rv-computer", "Computer", r.computer.on ? (r.computer.running ? "Running" : "On") : "Off", "menu") : "") +
     '<div class="rv-soul-at">' + prop("rv-soul", "Soul", soul ? esc(soul) : '<span class="muted">Not set</span>', "dialog") + (RV.soul && can ? rvSoulPop() : "") + "</div>" +
     '<button class="rv-prop" data-act="rt-for" data-rivet="' + esc(r.id) + '" title="Open this Rivet' + "'" + 's routines"><span class="rv-prop-k">Routines</span><span class="rv-prop-v ell">' + rtCount(r.id) + "</span>" + I("next", "sm") + "</button>" +
     "</div>" +
@@ -722,6 +723,22 @@ function providerMenu(el, r) {
   }
   const b = el.getBoundingClientRect();
   rvMenu(b.right - 240, b.bottom + 4, items);
+}
+
+// A Rivet's own computer, on a server whose owner set computers up: on or off, and whether it
+// reaches the internet. It runs beside the server and holds none of the person's files.
+function computerMenu(el, r) {
+  const b = el.getBoundingClientRect();
+  const c = r.computer;
+  const gb = +(c.memory_mb / 1024).toFixed(1);
+  const set = (change) => saveRivet(r.id, { computer: change });
+  rvMenu(b.right - 260, b.bottom + 4, [
+    { label: "Its own Linux computer on this server, with " + gb + " GB of memory" },
+    { text: "On", checked: c.on, go: () => set({ on: true }) },
+    { text: "Off", checked: !c.on, go: () => set({ on: false }) },
+    "-",
+    { text: "Internet", checked: c.network, off: !c.on, go: () => set({ network: !c.network }) },
+  ]);
 }
 
 function repliesMenu(el, r) {
@@ -969,6 +986,7 @@ async function rvClick(act, el) {
   }
   if (act === "rv-provider" && r) return providerMenu(el, r);
   if (act === "rv-replies" && r) return repliesMenu(el, r);
+  if (act === "rv-computer" && r) return computerMenu(el, r);
   if (act === "rv-soul" && r) {
     RV.edit.soul = r.soul || "";
     RV.soul = true;

@@ -550,8 +550,8 @@ and keeps its sign-in in your keyring.
 
 The server runs each Rivet's provider, the `claude`, `codex` or `grok` command, the way Riveting
 does on your computer: each Rivet in a folder of its own, with none of your other MCP servers,
-plugins, hooks or memory, and every request to run something refused. Rivets have no computer
-on the server yet.
+plugins, hooks or memory, and every request to run something refused. A Rivet has no computer
+on the server unless the owner sets computers up, as "Computers for Rivets" below says.
 
 **Providers.** None is in the image. The owner installs them from a paired computer, under
 Preferences, Providers, in a computer's browser or on Riveting's Rivet Cloud page, and the
@@ -590,6 +590,66 @@ curl -H "$A" -H 'Content-Type: application/json' -d '{"text":"Hello"}' $S/api/v1
 curl -H "$A" "$S/api/v1/riveting/chats/chat:nova/lines?from=0"
 ```
 
+## Computers for Rivets
+
+Off unless you set it up. A server without it runs exactly as before, and no Rivet has a computer.
+
+Set up, each Rivet whose Computer you turn on gets a Linux computer of its own beside the
+server: a container with its own home folder, capped memory, processors and processes, and the
+internet unless you turn that off. It holds none of your files, shares no folder with the server,
+and can't reach programs on the server's own address. It stops after 10 minutes with nothing to do
+and starts on the next use; a stopped computer takes only disk.
+
+**What runs them.** A rootless Podman on the machine Rivet Cloud runs on, reached over its
+socket. Never give Rivet Cloud a Docker socket, or the socket of a Podman that runs as root:
+whoever reaches either is root on the machine. Rivet Cloud asks the Podman on the socket whether
+it runs as root, and gives Rivets no computers if it does.
+
+1. On the machine, install Podman and make a user for computers and nothing else, with the id the
+   server runs as in its image:
+
+   ```sh
+   sudo useradd --uid 10001 --create-home --shell /usr/sbin/nologin rivet-computers
+   sudo loginctl enable-linger rivet-computers
+   sudo -u rivet-computers XDG_RUNTIME_DIR=/run/user/10001 systemctl --user enable --now podman.socket
+   ```
+
+   The socket is now `/run/user/10001/podman/podman.sock`, and only that user can open it.
+2. Start the server with `compose.computers.yaml` added and `RIVET_COMPUTERS_RUN` set to the
+   socket's folder:
+
+   ```sh
+   RIVET_COMPUTERS_RUN=/run/user/10001/podman docker compose -f compose.yaml -f compose.computers.yaml up -d
+   ```
+
+   In Coolify, paste both files' services as one and set `RIVET_COMPUTERS_RUN` under Environment
+   Variables. Without Docker, run the server as that user and set
+   `RIVET_CLOUD_COMPUTERS_SOCKET=/run/user/10001/podman/podman.sock`.
+3. The log says "Rivets can have computers on this server", or why they can't. Then, on a paired
+   computer, open a Rivet's details and turn Computer on.
+
+**Limits.** `RIVET_CLOUD_COMPUTERS_RUNNING` is how many run at once (2 by default). When that many
+are in use, the one unused the longest is stopped to make room, and a call waits up to 90 seconds
+when all are busy. `RIVET_CLOUD_COMPUTER_MEMORY_MB` and `RIVET_CLOUD_COMPUTER_CPUS` are the most
+one computer gets (2048 and 2). Computers run beside Rivet Cloud, outside its own memory and
+processor limits, so count them against the machine. A teammate's limits can include computer hours
+a month; the owner has none.
+
+**What a Rivet's provider can reach.** Not Podman. The provider gets one tool server, which only
+passes its requests to Rivet Cloud with a token kept in that Rivet's own folder, and Rivet Cloud
+decides whose computer that means. The Podman socket is walled off from providers with the rest of
+the server's data. On Linux 7.1 or later that includes connecting to it; on an older kernel the
+wall covers files but not sockets, and the log says so at start. That's why the socket's user
+should own nothing else on the machine.
+
+**Cleaning up.** Each computer is tagged with this server and its Rivet. Deleting a Rivet removes
+its computer, and at start and every hour the server removes any computer carrying its tag whose
+Rivet is gone, and stops any left running by a server that stopped. If the data folder isn't
+there, it removes nothing.
+
+Check a setup end to end with `apps/rivet-cloud/tests/computers-live.sh`, which makes a scratch
+server, a Rivet and its computer, runs its tools, and confirms nothing is left behind.
+
 ## What it keeps
 
 Everything is in one folder, `/data` in the container:
@@ -621,7 +681,7 @@ that its own script can't read.
 | `GET /api/v1/me` | Who this device is, and whose |
 | `GET /api/v1/devices` | Your devices |
 | `GET /api/v1/people` | Everyone on the server with their role, devices, size and limits, and the invites still open, for the owner and admins; anyone else gets only themselves. `owner` is the owner's name |
-| `POST /api/v1/invites` | `{"name", "hours", "limits"}`, owner or admin, from a computer: an invite's `code` and `path` (`/join#SECRET`), shown once. `limits` is `{"storage" (bytes), "devices", "rivets", "providers"}`, each `null` for no limit |
+| `POST /api/v1/invites` | `{"name", "hours", "limits"}`, owner or admin, from a computer: an invite's `code` and `path` (`/join#SECRET`), shown once. `limits` is `{"storage" (bytes), "devices", "rivets", "providers", "computer_hours" (a month)}`, each `null` for no limit |
 | `DELETE /api/v1/invites/ID` | Cancels an invite: the owner or an admin any, anyone else their own |
 | `POST /api/v1/join/look` | `{"code"}`, the code or the link's secret: who made the invite, and for a share (`role: "guest"`) what it shares |
 | `POST /api/v1/join` | `{"code", "name", "device"}`: makes the teammate and their instance, or the guest and their share, and this device, a computer; answers with its token |

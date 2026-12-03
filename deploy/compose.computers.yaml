@@ -1,0 +1,25 @@
+# Computers for Rivets, on the machine Rivet Cloud runs on. Add this file to compose.yaml:
+#
+#   docker compose -f compose.yaml -f compose.computers.yaml up -d
+#
+# Without it, no Rivet has a computer and the server is as it was. With it, Rivet Cloud makes
+# each Rivet whose computer you turn on a container of its own, through a rootless Podman on this
+# machine. The steps that make that Podman and its socket are in apps/rivet-cloud/README.md,
+# under "Computers for Rivets". Do them first, as a user made for this and nothing else.
+#
+# Never put a Docker socket here, nor the socket of a Podman that runs as root: whoever reaches
+# either is root on this machine. Rivet Cloud checks, and gives Rivets no computers if it is.
+services:
+  rivet-cloud:
+    environment:
+      - RIVET_CLOUD_COMPUTERS_SOCKET=/run/rivet-computers/podman.sock
+      # How many computers run at once. The next one waits for one to stop.
+      - RIVET_CLOUD_COMPUTERS_RUNNING=${RIVET_CLOUD_COMPUTERS_RUNNING:-2}
+      # The most memory, in MB, and processors one computer gets. Computers run beside Rivet
+      # Cloud, outside its own memory and processor limits, so count them against the machine.
+      - RIVET_CLOUD_COMPUTER_MEMORY_MB=${RIVET_CLOUD_COMPUTER_MEMORY_MB:-2048}
+      - RIVET_CLOUD_COMPUTER_CPUS=${RIVET_CLOUD_COMPUTER_CPUS:-2}
+    volumes:
+      # The folder that holds the rootless Podman socket of the user made for computers
+      # (RIVET_COMPUTERS_RUN, for example /run/user/1500/podman).
+      - ${RIVET_COMPUTERS_RUN:?Set RIVET_COMPUTERS_RUN to the folder that holds the rootless Podman socket}:/run/rivet-computers
