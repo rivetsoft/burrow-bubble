@@ -701,7 +701,7 @@ function drawNav() {
 }
 
 function layout() {
-  if (!S.wide && S.conv) return '<div class="app"><div class="main">' + chatPane() + "</div></div>";
+  if (!S.wide && S.conv) return '<div class="app"><div class="main">' + chatPane() + "</div>" + rvSheet() + "</div>";
   const body = S.tab === "prefs" ? prefsScreen() : appScreen();
   if (S.wide) return '<div class="app wide">' + ribbon() + '<div class="main">' + body + "</div></div>";
   return '<div class="app"><div class="main">' + body + "</div>" + tabBar() + "</div>";
@@ -1329,8 +1329,14 @@ function chatPane() {
   const pane = shared && shared[S.pane[key]] ? S.pane[key] : "";
   const panes = shared ? [["board", "board", "Board"], ["memory", "brain", "Memory"]].filter((p) => shared[p[0]]) : [];
   const tabs = panes.map(([id, icon, label]) => '<button class="btn ghost icon" data-act="pane" data-pane="' + id + '" title="' + label + '" aria-label="' + label + '" aria-pressed="' + (pane === id) + '">' + I(icon) + "</button>").join("");
-  let h = bar(title, sub, tabs) + offlineBanner();
-  h = h.replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="back" aria-label="Back">' + I("back") + "</button>" + (r ? face(r, true) : ""));
+  // The Rivet's face and name open its details, and a room's name its settings, as the buttons at the right do.
+  const details = r && !r.archived;
+  const settings = room && computer();
+  const tools = tabs + (settings ? '<button class="btn ghost icon" data-act="rv-room-settings" title="Room Settings" aria-label="Room Settings">' + I("cog") + "</button>" : "") + (details ? detailsButton() : "");
+  let who = (r ? face(r, true) : "") + '<h1 class="titles"><span class="ell">' + esc(title) + "</span>" + (sub ? '<span class="muted ell">' + esc(sub) + "</span>" : "") + "</h1>";
+  if (details) who = '<button class="rv-who" data-act="rv-sheet" title="Show the details" aria-haspopup="dialog">' + who + "</button>";
+  else if (settings) who = '<button class="rv-who" data-act="rv-room-settings" title="Room Settings" aria-haspopup="dialog">' + who + "</button>";
+  let h = '<header class="top rv-phone-top"><button class="btn ghost icon back" data-act="back" aria-label="Back">' + I("back") + "</button>" + who + tools + "</header>" + offlineBanner();
   if (pane) return h + '<div class="scroll" id="board">' + (pane === "board" ? sharedBoard(shared) : sharedMemory(shared)) + "</div>";
   h += '<div class="scroll" id="chat"><div class="conv">';
   if (!c) h += '<div class="empty"><div class="spin"></div></div>';
@@ -1559,7 +1565,7 @@ function grow(t) {
 // --- Doing things ------------------------------------------------------------------------
 
 async function openConv(key) {
-  if (S.conv !== key) history.pushState({ conv: key }, "");
+  if (S.conv !== key) history.pushState({ conv: key }, ""), (RV.sheet = false);
   S.conv = key;
   if (S.wide) S.tab = "rivets", rvOpened();
   looking();
@@ -1869,7 +1875,10 @@ window.addEventListener("offline", () => setOnline(false));
 // Back on the phone, or the back button, leaves a chat for the one before it or the list.
 window.addEventListener("popstate", (e) => {
   const key = (e.state && e.state.conv) || null;
-  if (key === S.conv) return;
+  const sheet = !!(e.state && e.state.details);
+  if (key === S.conv && sheet === RV.sheet) return;
+  RV.sheet = sheet;
+  if (key === S.conv) return draw();
   S.conv = key;
   looking();
   draw();

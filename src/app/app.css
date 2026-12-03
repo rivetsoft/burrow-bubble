@@ -770,6 +770,19 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .rv-readers .check { display: flex; margin: 6px 0; }
 .rv-readers .rv-members { margin: 4px 0 0 26px; max-width: 360px; }
 .rv-details { width: 320px; border-right: 0; border-left: var(--line-w) solid var(--line); }
+/* The details over the chat when the window is too narrow for them beside it (rvSheet): the whole
+   screen on a phone, a panel at the right with the chat dimmed behind it in a wider window. */
+.rv-sheet-back { position: fixed; inset: 0; z-index: 24; background: rgba(0, 0, 0, .45); }
+.rv-details.rv-sheet { position: fixed; z-index: 25; top: 0; right: 0; bottom: 0; width: min(380px, 100%); border-left: var(--line-w) solid var(--line); box-shadow: var(--shadow); }
+[data-look="retro"] .rv-details.rv-sheet { border-left: 2px solid var(--outline); }
+.rv-sheet-top { gap: 4px; padding-left: 6px; }
+.rv-sheet-top h1 { font-size: 18px; }
+.rv-phone-top .rv-who { flex: 1; }
+@media (max-width: 700px) {
+  .rv-sheet-back { display: none; }
+  .rv-details.rv-sheet, [data-look="retro"] .rv-details.rv-sheet { left: 0; width: auto; border: 0; box-shadow: none; }
+  .rv-sheet .rv-dbody { padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+}
 .rv-dbody { padding: 18px 16px 24px; }
 .rv-dbody > * + * { margin-top: 14px; }
 .rv-me { text-align: center; }

@@ -194,6 +194,19 @@ mod tests {
         assert_eq!(appends, ["  for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c);"], "add with put(), which skips a missing piece, since append(null) shows \"null\"");
     }
 
+    // A phone and a window too narrow for the details beside the chat once had no way to them.
+    #[test]
+    fn the_details_open_at_every_width() {
+        let (app, rv) = (std::str::from_utf8(include_bytes!("app/app.js")).unwrap(), std::str::from_utf8(include_bytes!("app/riveting.js")).unwrap());
+        let body = |src: &'static str, f: &str| src[src.find(&format!("function {f}(")).unwrap()..].split("\n}\n").next().unwrap();
+        let phone = body(app, "chatPane");
+        assert!(phone.contains("detailsButton()") && phone.contains(r#"data-act="rv-sheet""#), "a phone's chat header opens the Rivet's details");
+        assert!(phone.contains(r#"data-act="rv-room-settings""#), "a phone's chat header opens a room's settings");
+        assert!(body(app, "layout").contains("rvSheet()"), "a phone draws the details over the chat");
+        assert!(body(rv, "rvHeader").contains("if (detailsRivet() && !beside) tools += detailsButton()"), "a window too narrow for the details beside the chat opens them over it");
+        assert!(body(rv, "rivetingScreen").contains("rvSheet()"));
+    }
+
     #[test]
     fn faces_are_the_mascot_set_in_each_rivets_color() {
         assert_eq!(FACE, include_bytes!("../../../docs/mascot/pixel/rivet-pixel.svg"), "copy docs/mascot/pixel/rivet-pixel.svg to apps/rivet-cloud/src/app/face.svg");
