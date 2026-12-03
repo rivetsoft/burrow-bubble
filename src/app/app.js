@@ -1,13 +1,13 @@
 "use strict";
 // Rivet Cloud's web app, for phones and browsers. It pairs with a code, then shows the person's
-// Rivets, rooms, board, notes, calendar and bookmarks through the same API and event stream as
+// Rivets, rooms, board, notes, calendar, contacts and bookmarks through the same API and event stream as
 // Riveting's window. A wide window has a ribbon of apps down its left edge and Preferences behind
 // a cog at its foot; a phone has tabs. Chats come from the server each time, and a message is
 // sent only while it answers. The device keeps only the look, which apps show, the Bookmarks
-// app's last list, and the Notes app's last lists and the notes last read, with any edits to
+// app's last list, the Contacts app's last list, and the Notes app's last lists and the notes last read, with any edits to
 // either that are waiting for the server. Setup, pairing and joining are in start.js,
-// Preferences in prefs.js, the Rivets app in a wide window in riveting.js, and Notes' Todos in
-// todos.js.
+// Preferences in prefs.js, the Rivets app in a wide window in riveting.js, Notes' Todos in
+// todos.js, and Contacts in contacts.js.
 
 const ICONS = {
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
@@ -46,6 +46,8 @@ const ICONS = {
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2"/>',
   spark: '<path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/>',
   person: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5l8.5 6.5 8.5-6.5"/>',
+  pin: '<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0113 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.5"/>',
   link: '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>',
   grid: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
@@ -96,6 +98,7 @@ const APPS = [
   { id: "rivets", icon: "chat", label: "Rivets", about: "Chat with your Rivets and your rooms." },
   { id: "notes", icon: "note", label: "Notes", about: "Read and change the vaults you sync." },
   { id: "calendar", icon: "cal", label: "Calendar", about: "The next two weeks from your calendars on the server." },
+  { id: "contacts", icon: "people", label: "Contacts", about: "Look up, change and add the contacts in your address books." },
   { id: "bookmarks", icon: "mark", label: "Bookmarks", about: "The bookmarks Rivet Bookmarks syncs." },
 ];
 function remember(key, value) {
@@ -138,6 +141,7 @@ const S = {
   waiting: recall(WAITING) || [], // bookmark edits not yet taken by the server
   markQuery: "",
   markEdit: null, // the bookmark being added or changed: { id, name, url, note, group }
+  contacts: recall(CONTACTS), // the address books last seen: { books, cards }
   favs: {}, // a link's id -> whether its icon loaded, once it has
   notes: recall(NOTES) || { vaults: null, lists: {}, texts: {} },
   notesWaiting: recall(NOTES_WAITING) || [], // saves not yet taken: { vault, path, base, text }
@@ -261,6 +265,7 @@ async function refresh() {
     if (S.tab === "board" || (S.tab === "rivets" && S.wide && RV.view === "board")) await loadBoard();
     await loadRoutines();
     if (S.tab === "calendar") await loadCalendar();
+    if (S.tab === "contacts") await loadContacts().catch((e) => { if (e.status !== 0) throw e; });
     if (S.tab === "bookmarks" || S.waiting.length) await syncMarks().catch((e) => { if (e.status !== 0) throw e; });
     if (S.tab === "notes" || S.notesWaiting.length) await loadNotes().catch((e) => { if (e.status !== 0) throw e; });
     if (ov.event != null) follow(ov.event);
@@ -360,6 +365,10 @@ function onEvent(ev) {
       break;
     case "refused":
       toast(ev.name + " asked to run something on the server, and Rivet Cloud refused.");
+      break;
+    case "offers":
+      for (const o of ev.offers || []) if (!(ov.offers || []).some((x) => x.id === o.id)) toast(nameOf(o.from) + " suggested a new Rivet.");
+      ov.offers = ev.offers || [];
       break;
     case "rivets":
       ov.rivets = ev.rivets;
@@ -478,7 +487,7 @@ async function setWeb(key, value) {
 }
 
 const guest = () => S.me && S.me.person.role === "guest";
-const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" || (a.id === "rivets" && S.shared.length > 0) || (a.id === "calendar" && S.lent.includes("calendar")) || (a.id === "bookmarks" && S.lent.includes("bookmarks")) : S.web[a.id] !== "off"));
+const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" || (a.id === "rivets" && S.shared.length > 0) || (a.id === "calendar" && S.lent.includes("calendar")) || (a.id === "contacts" && S.lent.includes("contacts")) || (a.id === "bookmarks" && S.lent.includes("bookmarks")) : S.web[a.id] !== "off"));
 // The board and the routines are part of Rivets: views in a wide window, screens of their own
 // on a phone.
 const inRivets = (id) => id === "board" || id === "routines";
@@ -502,9 +511,10 @@ function signedOut() {
   S.sharedEvents = [];
   S.shared = [];
   S.lent = [];
-  S.me = S.ov = S.marks = null;
+  S.me = S.ov = S.marks = S.contacts = null;
+  CT.open = CT.edit = null;
   S.waiting = [];
-  for (const k of [MARKS, WAITING, CLOCK, NOTES, NOTES_WAITING]) remember(k, null);
+  for (const k of [MARKS, WAITING, CLOCK, NOTES, NOTES_WAITING, CONTACTS]) remember(k, null);
   S.notes = { vaults: null, lists: {}, texts: {} };
   S.notesWaiting = [];
   S.vault = S.note = null;
@@ -620,6 +630,8 @@ function viewKey() {
   if (S.tab === "prefs") return "p:" + (S.page || "");
   if (S.wide && S.tab === "rivets") return "r:" + RV.view + ":" + (S.conv || "");
   if (S.tab === "bookmarks" && S.markEdit) return "m:" + (S.markEdit.id || "new");
+  if (S.tab === "contacts" && CT.edit) return "k:" + (CT.edit.item || "new");
+  if (S.tab === "contacts") return "t:contacts/" + (CT.open || "");
   if (S.tab === "notes" && S.todos) return "d:" + (S.vault || "");
   if (S.tab === "notes" && S.note) return "n:" + S.note.vault + "/" + S.note.path + "|" + (S.vault || "");
   if (S.tab === "notes") return "t:notes/" + (S.vault || "");
@@ -636,11 +648,11 @@ function draw() {
   if (!S.me) return;
   const view = (S.wide ? "w" : "n") + viewKey();
   const same = app.dataset.view === view;
-  if (same && /^[wn](m:|e:|p:.)/.test(view)) return drawNav();
+  if (same && /^[wn](m:|e:|k:|p:.)/.test(view)) return drawNav();
   const scrolls = {};
   for (const el of app.querySelectorAll(".scroll[id]")) scrolls[el.id] = [el.scrollTop, el.scrollHeight - el.scrollTop - el.clientHeight < 60];
   const active = document.activeElement;
-  const focused = active && (active.id === "say" || active.id === "mark-q" || active.id === "note-q" || active.id === "td-q" || active.id.startsWith("rv-")) ? active.id : "";
+  const focused = active && (active.id === "say" || active.id === "mark-q" || active.id === "ct-q" || active.id === "note-q" || active.id === "td-q" || active.id.startsWith("rv-")) ? active.id : "";
   const sel = focused && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
   const card = active && active.classList.contains("tcard") ? [active.dataset.path, active.dataset.line] : null;
 
@@ -688,7 +700,9 @@ function offlineBanner() {
   return S.online ? "" : '<div class="banner" role="status">' + I("off") + "<div class=\"grow\">Rivet Cloud isn't reachable. This shows the last you saw, and sending is off until it answers.</div></div>";
 }
 
-const asking = () => rivets().filter((r) => askFor(r)).length;
+const asking = () => rivets().filter((r) => askFor(r)).length + offersIn().length;
+// New Rivets a Rivet suggested, waiting for the person: all of them, or one conversation's.
+const offersIn = (key) => ((S.ov && S.ov.offers) || []).filter((o) => !key || o.conv === key);
 
 // The wide window's apps, down its left edge, with Preferences at the foot.
 function ribbon() {
@@ -715,6 +729,7 @@ function appScreen() {
   if (S.tab === "board") return bar("Board", "Cards move as your Rivets work on them.").replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="tab" data-tab="rivets" aria-label="Back to Rivets">' + I("back") + "</button>") + offlineBanner() + '<div class="scroll" id="board">' + boardList() + "</div>";
   if (S.tab === "calendar") return bar("Calendar", "The next two weeks") + offlineBanner() + '<div class="scroll" id="cal">' + agenda() + "</div>";
   if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
+  if (S.tab === "contacts") return contactsScreen();
   if (S.tab === "notes") {
     const note = S.todos ? todosScreen() : S.note ? edScreen() : null;
     if (!S.vault) return S.wide ? '<div class="split"><section class="pane">' + noVaults() + "</section></div>" : noVaults();
@@ -1260,6 +1275,7 @@ function chatPane() {
   const ask = r && askFor(r);
   if (ask) h += askCard(r, ask);
   h += rtProposalsIn(key);
+  h += offersIn(key).map(offerCard).join("");
   h += "</div></div>";
   return h + composer(key, side, working, r);
 }
@@ -1273,6 +1289,21 @@ function integrationCard(ask) {
   return '<div class="card pad rv-ask" role="status"><div class="row"><span class="chip warn">' + I("lock", "sm") + 'Allow a change?</span></div><div class="row int-who">' + intTileHtml(ask.tile) + "<p>" + esc(ask.sentence) + "</p></div>" + (ask.detail ? '<p class="muted small"><code>' + esc(ask.detail) + "</code></p>" : "") + '<div class="row int-acts">' + buttons + "</div></div>";
 }
 
+// A Rivet suggesting a new Rivet. Only Make Rivet, here or on any other device, makes it.
+function offerCard(o) {
+  const from = nameOf(o.from);
+  const b = (make, label, cls) => '<button class="btn small ' + cls + '" data-act="offer" data-id="' + esc(o.id) + '" data-make="' + make + '">' + label + "</button>";
+  return (
+    '<div class="card pad rv-ask" role="status"><div class="row"><span class="chip">' + I("people", "sm") + "Make a new Rivet?</span></div>" +
+    "<p><strong>" + esc(from + " suggests " + o.name + ", " + o.title) + "</strong></p>" +
+    (o.why ? "<p><em>“" + esc(o.why) + "”</em></p>" : "") +
+    (o.soul ? '<p class="small">Soul: ' + esc(o.soul) + "</p>" : "") +
+    '<p class="muted small">' + (o.model ? "Answers with " + esc(o.model) + "." : "Answers with the default model.") + "</p>" +
+    (o.first ? '<p class="muted small">Once it\'s made, ' + esc(from) + " asks it: “" + esc(o.first) + "”</p>" : "") +
+    '<div class="row int-acts">' + b(true, "Make Rivet", "accent") + b(false, "No Thanks", "") + "</div></div>"
+  );
+}
+
 function askCard(r, ask) {
   if (ask.kind === "integration") return integrationCard(ask);
   const words = ask.kind === "token" ? "Answer it in Riveting on a paired computer. A phone can't give providers keys." : "Fix it in Riveting on a paired computer.";
@@ -1282,13 +1313,13 @@ function askCard(r, ask) {
 function lineHtml(key, i, l) {
   const me = mine(l, key);
   if (l.state === "note" && l.run) return rtRunLine(i, l);
-  if (l.state === "note") {
-    const noted = l.noted;
-    return '<div class="note' + (noted && noted.undone ? " undone" : "") + '">' + I("info", "sm") + esc(l.text) + "</div>";
-  }
   if (l.aside) {
     const open = S.aside[key + ":" + i];
     return '<div class="aside"><button data-act="aside" data-conv="' + esc(l.aside.conv) + '">' + I("people", "sm") + esc(l.text || l.speaker + " talked to another Rivet") + I("down", "sm") + "</button>" + (open ? '<div class="inner">' + esc(l.text) + "</div>" : "") + "</div>";
+  }
+  if (l.state === "note") {
+    const noted = l.noted;
+    return '<div class="note' + (noted && noted.undone ? " undone" : "") + '">' + I("info", "sm") + esc(l.text) + "</div>";
   }
   let body;
   if (l.state === "working" && !l.text) body = '<span class="working"><span class="dots"><i></i><i></i><i></i></span></span>';
@@ -1522,6 +1553,7 @@ app.addEventListener("click", async (e) => {
   const act = el.dataset.act;
   if (act.startsWith("rv-")) return rvClick(act, el);
   if (act.startsWith("td-")) return tdClick(act, el);
+  if (act.startsWith("ct-")) return ctClick(act, el);
   if (act.startsWith("mp-")) return mpClick(act, el);
   if (act.startsWith("rt-")) return rtClick(act, el);
   if (act === "open") return openConv(el.dataset.conv);
@@ -1535,6 +1567,7 @@ app.addEventListener("click", async (e) => {
     if (S.tab === "routines") await rtChanged();
     if (S.tab === "rivets" && S.wide && S.conv) await loadConv(S.conv).then(draw, () => {});
     if (S.tab === "calendar") await loadCalendar().then(draw, (err) => toast(err.message));
+    if (S.tab === "contacts") await loadContacts().then(draw, (err) => (err.status === 0 && S.contacts ? draw() : toast(err.message)));
     if (S.tab === "bookmarks") await syncMarks().then(draw, (err) => (err.status === 0 && S.marks ? draw() : toast(err.message)));
     if (S.tab === "notes") await loadNotes().then(draw, (err) => (err.status === 0 && S.notes.vaults ? draw() : toast(err.message)));
     return;
@@ -1598,6 +1631,17 @@ app.addEventListener("click", async (e) => {
   if (act === "stop") return stopConv();
   if (act === "retry") return boot();
   if (act === "aside") return openConv(el.dataset.conv);
+  if (act === "offer") {
+    const id = el.dataset.id;
+    el.setAttribute("aria-busy", "true");
+    api("POST", "/api/v1/riveting/offers/" + encodeURIComponent(id), { make: el.dataset.make === "true" })
+      .catch((e) => (e.status === 409 || e.status === 400) && toast(e.message))
+      .finally(() => {
+        if (S.ov) S.ov.offers = (S.ov.offers || []).filter((o) => o.id !== id);
+        draw();
+      });
+    return;
+  }
   if (act === "int-answer") {
     const id = el.dataset.id;
     el.setAttribute("aria-busy", "true");
@@ -1632,9 +1676,10 @@ for (const type of ["load", "error"])
   );
 
 app.addEventListener("submit", (e) => {
-  if (e.target.id !== "mark-form") return;
+  if (e.target.id !== "mark-form" && e.target.id !== "ct-form") return;
   e.preventDefault();
-  saveMark();
+  if (e.target.id === "ct-form") ctSave();
+  else saveMark();
 });
 
 app.addEventListener("input", (e) => {
@@ -1643,6 +1688,11 @@ app.addEventListener("input", (e) => {
     S.found = null;
     clearTimeout(S.noteTimer);
     S.noteTimer = setTimeout(() => loadNotes().then(() => ($("#notes") ? ($("#notes").innerHTML = S.noteQuery.trim() ? noteRows(S.found || []) : noteRows(S.notes.lists[S.vault] || [])) : null), (err) => toast(err.message)), 250);
+    return;
+  }
+  if (e.target.id === "ct-q") {
+    CT.query = e.target.value;
+    $("#contacts").innerHTML = ctRows();
     return;
   }
   if (e.target.id === "mark-q") {

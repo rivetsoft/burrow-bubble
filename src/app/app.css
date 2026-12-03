@@ -1000,3 +1000,24 @@ body.editing .tabs { display: none; }
 }
 @media (hover: none) { .rt-main:hover { background: none; } }
 
+/* Contacts: a row per contact with its initials, the contact's page and the form that changes it. */
+.ct-av { width: 40px; height: 40px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--tint); color: var(--link); font-weight: 600; font-size: 15px; }
+.ct-av.big { width: 76px; height: 76px; font-size: 28px; }
+[data-look="retro"] .ct-av { border: 1.5px solid var(--outline); box-shadow: 2px 2px 0 var(--hard); font-family: var(--mono); }
+[data-look="retro"] .ct-av.big { box-shadow: 4px 4px 0 var(--hard); }
+.ct-row[aria-current="true"] { background: var(--sel); }
+.ct-head { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 16px 20px; text-align: center; }
+.ct-name { font-size: 22px; font-weight: 650; color: var(--strong); overflow-wrap: anywhere; margin-top: 6px; }
+.ct-line { color: var(--fg); text-decoration: none; }
+.ct-line > .i { color: var(--weak); flex: none; }
+.ct-line .ct-val { font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; }
+a.ct-line .ct-val { color: var(--link); }
+div.ct-line:hover { background: none; }
+.ct-reach { display: flex; flex-direction: column; gap: 8px; }
+.ct-reach > span { margin-bottom: 0; }
+.ct-pair { display: flex; align-items: center; gap: 8px; }
+.ct-pair > .input { flex: 1; min-width: 0; }
+.ct-pair > .ct-kind { flex: none; width: 108px; }
+.ct-more { align-self: flex-start; padding: 0 10px; }
+#ct-form { max-width: 760px; }
+.ct-note { resize: vertical; line-height: 1.45; min-height: 88px; }
