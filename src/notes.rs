@@ -31,7 +31,7 @@ use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use ring::digest::{SHA256, digest};
-use rivet_team::memory::{FILE_MAX, Memories, Whose};
+use rivet_team::memory::{FILE_MAX, Memories, Unfit};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -90,21 +90,6 @@ fn has_memories(data: &std::path::Path, instance: &str) -> bool {
     store::instance_dir(data, instance).join("riveting").is_dir()
 }
 
-/// The memory a file in Rivet memories is: rivets/ID.md, rooms/ID.md or shared.md.
-fn memory_of(path: &str) -> Option<Whose> {
-    if path == "shared.md" {
-        return Some(Whose::Shared);
-    }
-    let (kind, file) = path.split_once('/')?;
-    let id = file.strip_suffix(".md")?;
-    let whose = match kind {
-        "rivets" => Whose::Rivet(id.to_string()),
-        "rooms" => Whose::Room(id.to_string()),
-        _ => return None,
-    };
-    (!id.is_empty() && Memories::relative(&whose).to_str() == Some(path)).then_some(whose)
-}
-
 /// Takes in what changed in the memory folder since it was last read: a file a Rivet wrote gets a
 /// new version (kept to merge from), and one deleted is marked so.
 fn take_in_memories(cloud: &crate::auth::Cloud, instance: &str) -> Result<(), Error> {
@@ -118,7 +103,7 @@ fn take_in_memories(cloud: &crate::auth::Cloud, instance: &str) -> Result<(), Er
         for e in std::fs::read_dir(dir.join(kind)).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             let path = format!("{kind}/{name}");
-            if memory_of(&path).is_none() {
+            if Memories::whose_of(&path).is_none() {
                 continue;
             }
             let Ok(bytes) = std::fs::read(e.path()) else { continue };
@@ -502,15 +487,15 @@ async fn write(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMa
 /// at the same moment either comes before it, and is merged, or after it, and reads it. A memory
 /// past its size is refused rather than cut.
 async fn change_memory(app: &App, headers: &HeaderMap, path: String, base: i64, bytes: Option<Vec<u8>>) -> Result<Response, Error> {
-    let whose = memory_of(&path).ok_or_else(|| Error::BadRequest("Rivet memories has a file for each Rivet and each room, and nothing else.".into()))?;
-    if let Some(b) = &bytes {
-        if b.len() > FILE_MAX {
-            return Err(Error::BadRequest(format!("A memory holds up to {} KB. Take some lines out, then save it again.", FILE_MAX / 1024)));
-        }
-        if std::str::from_utf8(b).is_err() {
-            return Err(Error::BadRequest("A memory is plain text.".into()));
-        }
-    }
+    let not_a_memory = || Error::BadRequest("Rivet memories has a file for each Rivet and each room, and nothing else.".into());
+    let whose = match &bytes {
+        None => Memories::whose_of(&path).ok_or_else(not_a_memory)?,
+        Some(b) => Memories::check(&path, b).map_err(|unfit| match unfit {
+            Unfit::NotAMemory => not_a_memory(),
+            Unfit::TooLong => Error::BadRequest(format!("A memory holds up to {} KB. Take some lines out, then save it again.", FILE_MAX / 1024)),
+            Unfit::NotText => Error::BadRequest("A memory is plain text.".into()),
+        })?,
+    };
     let cloud = app.cloud.clone();
     let done = crate::riveting::with_memory(app, headers, whose, move |instance, device| {
         let cloud = lock_cloud(&cloud);
