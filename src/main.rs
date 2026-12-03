@@ -13,6 +13,7 @@ mod dav;
 mod engines;
 mod favicons;
 mod http;
+mod integrations;
 mod mcp;
 mod merge;
 mod notes;
@@ -59,6 +60,9 @@ reset-owner-pairing
 
 RIVET_CLOUD_ATTACHMENT_MB
           The biggest file a message to a Rivet may carry, in MB (by default 25).
+RIVET_CLOUD_SECRET_KEY
+          A long random secret the server seals integration keys with. Without it the server
+          keeps no keys. Keep it out of the data folder, and keep it: changing it loses the keys.
 ";
 
 fn main() {
@@ -69,6 +73,7 @@ fn main() {
         Some("serve") => trusted_proxies(flag("--trusted-proxies")).and_then(|proxies| serve(data_folder(flag("--data")), &listen, proxies)),
         Some("health") => health(&listen),
         Some("reset-owner-pairing") => reset_owner_pairing(data_folder(flag("--data"))),
+        Some("integration-mcp") => integrations::serve_tools(&args[1..]),
         Some("--version" | "-V") => {
             println!("rivet-cloud {VERSION}");
             Ok(())

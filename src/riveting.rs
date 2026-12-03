@@ -117,6 +117,8 @@ pub struct Rivetings {
     stopping: tokio::sync::watch::Sender<bool>,
     /// The biggest file a message may carry, in bytes ([`ATTACHMENT_ENV`]).
     pub attachment_max: u64,
+    /// Seals integration keys, when the owner set `RIVET_CLOUD_SECRET_KEY`.
+    sealer: Option<crate::integrations::Sealer>,
 }
 
 /// What the owner sets to change the biggest attachment, in MB.
@@ -133,7 +135,10 @@ pub fn attachment_max(setting: Option<&str>) -> u64 {
 impl Rivetings {
     pub fn new(data: PathBuf, push: Arc<crate::push::Push>) -> Rivetings {
         let attachment_max = attachment_max(std::env::var(ATTACHMENT_ENV).ok().as_deref());
-        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false), attachment_max }
+        if let Some(why) = crate::integrations::Sealer::off_reason() {
+            eprintln!("Rivet Cloud: {why}");
+        }
+        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false), attachment_max, sealer: crate::integrations::Sealer::from_env() }
     }
 
     /// The same with another attachment limit, in bytes.
@@ -166,7 +171,7 @@ impl Rivetings {
         }
         let (push, person) = (self.push.clone(), person.to_string());
         let alert: Alert = Box::new(move |title, body, conv, tag, urgent| push.notify(crate::push::Note { person: person.clone(), title, body, conv, tag, urgent }));
-        let i = Arc::new(Instance::open(&crate::store::instance_dir(&self.data, id), name, self.engines.clone(), alert)?);
+        let i = Arc::new(Instance::open(&crate::store::instance_dir(&self.data, id), name, self.engines.clone(), alert, self.sealer.clone())?);
         open.insert(id.to_string(), i.clone());
         Ok(i)
     }
@@ -179,12 +184,17 @@ struct Jobs {
     data: PathBuf,
     signins: PathBuf,
     engines: Arc<Engines>,
+    /// Where the integrations are, and the socket their tool server asks over.
+    integrations: crate::integrations::Paths,
 }
 
 impl Jobs {
     fn job(&self, r: &Rivet) -> Result<Job, String> {
         let mut job = team::job_for(r, &self.providers, true, None, &self.data)?;
         job.tools.clear();
+        let (tools, line) = crate::integrations::for_rivet(&self.integrations, &r.id);
+        job.tools.extend(tools);
+        job.system = line;
         let engine = job.engine.take().or_else(|| self.engines.first_installed().map(Engine::new));
         job.engine = engine.map(|e| {
             let p = e.protocol();
@@ -216,10 +226,11 @@ pub struct Place {
     /// again to every device that connects until it's answered.
     asks: BTreeMap<String, Value>,
     alert: Alert,
+    pub(crate) integrations: crate::integrations::Held,
 }
 
 impl Instance {
-    fn open(dir: &Path, person: &str, engines: Arc<Engines>, alert: Alert) -> Result<Instance, Error> {
+    fn open(dir: &Path, person: &str, engines: Arc<Engines>, alert: Alert, sealer: Option<crate::integrations::Sealer>) -> Result<Instance, Error> {
         let data = dir.join("riveting");
         let signins = dir.join("signins");
         for d in [&data, &signins] {
@@ -237,15 +248,19 @@ impl Instance {
             let _ = waker.send(Cmd::Wake);
         });
         let team = Team::new(Memories::at(data.join("memory")), Some(wake));
-        let jobs = Jobs { providers: Providers::default(), data: data.clone(), signins: signins.clone(), engines };
-        let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert };
+        let asking = tx.clone();
+        let integrations = crate::integrations::Held::open(dir, &data, sealer, move || {
+            let _ = asking.send(Cmd::Wake);
+        });
+        let jobs = Jobs { providers: Providers::default(), data: data.clone(), signins: signins.clone(), engines, integrations: integrations.paths() };
+        let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations };
         place.shown = place.convs().into_iter().map(|c| (c.key(), place.desk.lines(&c).to_vec())).collect();
         std::thread::Builder::new().name("riveting".into()).spawn(move || place.run(rx, jobs)).map_err(|e| Error::Internal(format!("starting Riveting: {e}")))?;
         Ok(Instance { tx, events, signins })
     }
 
     /// Runs `f` on the instance's thread and waits for its answer.
-    async fn call(&self, f: impl for<'a> FnOnce(&mut Place, team::Pick<'a>) -> Result<Value, Error> + Send + 'static) -> Result<Value, Error> {
+    pub(crate) async fn call(&self, f: impl for<'a> FnOnce(&mut Place, team::Pick<'a>) -> Result<Value, Error> + Send + 'static) -> Result<Value, Error> {
         let (back, answer) = oneshot::channel();
         self.tx.send(Cmd::Call(Box::new(f), back)).map_err(|_| Error::Internal("Riveting's thread stopped".into()))?;
         answer.await.map_err(|_| Error::Internal("Riveting's thread stopped".into()))?
@@ -287,6 +302,7 @@ impl Place {
                 Cmd::Wake => {
                     let notices = self.team.poll(&mut self.desk, &pick);
                     self.notices(notices);
+                    self.integration_asks();
                     self.publish();
                 }
             }
@@ -441,6 +457,27 @@ impl Place {
         }
     }
 
+    /// Integration asks that arrived: each goes to every device until it's answered, with a
+    /// notification, as a Rivet's other requests do.
+    fn integration_asks(&mut self) {
+        for event in self.integrations.take_asks() {
+            let rivet = event["rivet"].as_str().unwrap_or_default().to_string();
+            let name = self.desk.rivet(&rivet).map(|r| r.name.clone()).unwrap_or_else(|| rivet.clone());
+            let what = format!("Needs you: allow {} on {}?", event["tool"].as_str().unwrap_or_default(), event["integration"].as_str().unwrap_or_default());
+            let id = event["id"].as_str().unwrap_or_default().to_string();
+            (self.alert)(name, what, Conv::Chat(rivet).key(), format!("integration-{id}"), true);
+            self.asks.insert(format!("integration:{id}"), event.clone());
+            self.events.send(event);
+        }
+    }
+
+    /// An integration ask was answered, on this device or another: every device closes its card.
+    pub(crate) fn answered_integration(&mut self, id: &str) {
+        if self.asks.remove(&format!("integration:{id}")).is_some() {
+            self.events.send(json!({ "type": "integration_answered", "id": id }));
+        }
+    }
+
     /// Keeps a Rivet's request to the person and tells their devices (`Some`), or closes it
     /// (`None`) and tells the clients it's answered.
     fn asked(&mut self, rivet: &str, event: Option<Value>) {
@@ -564,7 +601,7 @@ fn text(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-fn full(s: &Session, what: &str) -> Result<(), Error> {
+pub(crate) fn full(s: &Session, what: &str) -> Result<(), Error> {
     if s.scope == Scope::Full { Ok(()) } else { Err(Error::Forbidden(format!("Only a paired computer can {what}."))) }
 }
 
@@ -619,7 +656,7 @@ fn engine_of(name: &str) -> Result<rivet_engine::Protocol, Error> {
     engines::parse(name).ok_or(Error::NotFound)
 }
 
-async fn instance(app: &App, headers: &HeaderMap) -> Result<(Session, Arc<Instance>), Error> {
+pub(crate) async fn instance(app: &App, headers: &HeaderMap) -> Result<(Session, Arc<Instance>), Error> {
     let s = session(&app.cloud, headers)?;
     let i = app.rivetings.instance(&s)?;
     Ok((s, i))

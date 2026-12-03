@@ -239,7 +239,7 @@ async function refresh() {
     for (const r of S.shared) if (r.busy) ov.busy.push(r.conv);
     S.ov = ov;
     S.asks = {};
-    for (const a of ov.asks || []) S.asks[a.rivet] = { sentence: a.sentence, kind: a.type === "ask" ? "token" : "missing" };
+    for (const a of ov.asks || []) S.asks[a.rivet] = a.type === "integration_ask" ? integrationAsk(a) : { sentence: a.sentence, kind: a.type === "ask" ? "token" : "missing" };
     for (const key of Object.keys(S.convs)) if (key !== S.conv) delete S.convs[key];
     if (S.conv) await loadConv(S.conv);
     if (S.tab === "board" || (S.tab === "rivets" && S.wide && RV.view === "board")) await loadBoard();
@@ -333,6 +333,13 @@ function onEvent(ev) {
       break;
     case "answered":
       delete S.asks[ev.rivet];
+      break;
+    case "integration_ask":
+      if (!S.asks[ev.rivet]) toast(nameOf(ev.rivet) + " needs you.");
+      S.asks[ev.rivet] = integrationAsk(ev);
+      break;
+    case "integration_answered":
+      for (const k of Object.keys(S.asks)) if (S.asks[k].id === ev.id) delete S.asks[k];
       break;
     case "refused":
       toast(ev.name + " asked to run something on the server, and Rivet Cloud refused.");
@@ -1329,7 +1336,17 @@ function chatPane() {
   return h + composer(key, side, working, r);
 }
 
+// A Rivet asking before it changes something through an integration, answered from any device.
+const integrationAsk = (a) => ({ kind: "integration", id: a.id, once: a.once, detail: a.detail, sentence: nameOf(a.rivet) + " wants to use " + a.integration + ": " + a.tool });
+
+function integrationCard(ask) {
+  const b = (answer, label, cls) => '<button class="btn small ' + cls + '" data-act="int-answer" data-id="' + esc(ask.id) + '" data-answer="' + answer + '">' + label + "</button>";
+  const buttons = b("allow", "Allow", "accent") + (ask.once ? "" : b("always", "Allow for This Chat", "")) + b("deny", "Don't Allow", "");
+  return '<div class="card pad rv-ask" role="status"><div class="row"><span class="chip warn">' + I("lock", "sm") + "Allow a change?</span></div><p>" + esc(ask.sentence) + "</p>" + (ask.detail ? '<p class="muted small"><code>' + esc(ask.detail) + "</code></p>" : "") + '<div class="row int-acts">' + buttons + "</div></div>";
+}
+
 function askCard(r, ask) {
+  if (ask.kind === "integration") return integrationCard(ask);
   const words = ask.kind === "token" ? "Answer it in Riveting on a paired computer. A phone can't give providers keys." : "Fix it in Riveting on a paired computer.";
   return '<div class="card pad" role="status"><div class="row"><span class="chip warn">' + I("lock", "sm") + 'Needs you</span><span class="grow"></span><button class="btn ghost small" data-act="dismiss" data-rivet="' + esc(r.id) + '">Dismiss</button></div><p>' + esc(ask.sentence) + '</p><p class="muted small">' + words + "</p></div>";
 }
@@ -1656,6 +1673,17 @@ app.addEventListener("click", async (e) => {
   if (act === "stop") return stopConv();
   if (act === "retry") return boot();
   if (act === "aside") return openConv(el.dataset.conv);
+  if (act === "int-answer") {
+    const id = el.dataset.id;
+    el.setAttribute("aria-busy", "true");
+    api("POST", "/api/v1/integrations/asks/" + encodeURIComponent(id), { answer: el.dataset.answer })
+      .catch((e) => e.status === 409 && toast(e.message))
+      .finally(() => {
+        for (const k of Object.keys(S.asks)) if (S.asks[k].id === id) delete S.asks[k];
+        draw();
+      });
+    return;
+  }
   if (act === "dismiss") {
     const r = rivetBy(el.dataset.rivet);
     if (r) delete S.asks[r.id], delete S.asks[r.name];

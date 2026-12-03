@@ -16,6 +16,10 @@ services:
       # Coolify's proxy stands in front, so a client's address is read from X-Forwarded-For.
       # Wrong pairing codes lock out that address, not everyone.
       - RIVET_CLOUD_TRUSTED_PROXIES=${RIVET_CLOUD_TRUSTED_PROXIES:-1}
+      # The key integration keys are encrypted with, kept out of the volume. Coolify makes one
+      # and keeps it; without Coolify, set RIVET_CLOUD_SECRET_KEY to a long random string and
+      # never change it.
+      - RIVET_CLOUD_SECRET_KEY=${RIVET_CLOUD_SECRET_KEY:-${SERVICE_PASSWORD_64_SECRETKEY:-}}
     volumes:
       - rivet-cloud-data:/data
     # A ceiling, so the server can never take a host's memory or processors from what else runs
