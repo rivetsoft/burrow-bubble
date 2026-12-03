@@ -10,7 +10,10 @@
 //      reload, when the colors change, on a wide screen and a phone at once;
 //   3. checks a change on one device shows on the other, and not on one keeping its own look;
 //   4. walks Home, the chat, Todos, Notes and Look in several palettes, both looks, wide and at
-//      390x844, and fails if any text is under WCAG AA against what's behind it.
+//      390x844, and fails if any text is under WCAG AA against what's behind it;
+//   5. chooses each of Look's other options (rows, text, widths, corners, a schedule, Retro's
+//      Loud, flat chat, initials, Home's pattern, motion), checks what each does and that it
+//      reaches the phone, then walks the views with each alone and all together.
 //
 //   cargo build -p rivet-cloud
 //   npm install --no-save playwright && npx playwright install chromium
@@ -299,6 +302,70 @@ async function main() {
   await small.getByRole("switch", { name: "Keep this device’s look to itself" }).click();
   await small.waitForFunction(() => document.documentElement.style.getPropertyValue("--view") === "#1f1f28", null, { timeout: 5000 }).catch(() => {});
   expect("turned off, the phone takes the person's look", await VAR(small, "--view"), "#1f1f28");
+
+  // ---- 3b. Look's other options: each one's effect, and that it reaches the phone ----
+  const data = (page, k) => page.evaluate((k) => document.documentElement.dataset[k] || "", k);
+  const css = (page, sel, prop) => page.evaluate(([sel, prop]) => getComputedStyle(document.querySelector(sel))[prop], [sel, prop]);
+  // What's kept of the options, in one order.
+  const kept = (page) => page.evaluate(() => { const o = JSON.parse(localStorage.getItem("rivet-cloud-options") || "null"); return o ? JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]])) : ""; });
+  expect("no option chosen: nothing kept", await kept(wide), "");
+  expect("no option chosen: no attribute", (await wide.evaluate(() => Object.keys(document.documentElement.dataset).sort().join(","))), "look,theme");
+  expect("no option chosen: the usual text size", await css(wide, "body", "fontSize"), "15px");
+  await press(wide, "Compact");
+  expect("Compact rows", await data(wide, "density"), "compact");
+  expect("Compact rows are shorter", await css(wide, ".setrow", "minHeight"), "42px");
+  await press(wide, "Larger");
+  expect("Larger text", await css(wide, "body", "fontSize"), "18px");
+  await press(wide, "This Device’s");
+  expect("this device's font", /^system-ui/.test(await css(wide, "body", "fontFamily")), true);
+  await press(wide, "Serif");
+  expect("notes in a serif", await data(wide, "noteFont"), "serif");
+  await press(wide, "Narrow");
+  expect("a narrow reading width", await data(wide, "width"), "narrow");
+  await wide.getByRole("slider", { name: "Corners" }).fill("0");
+  await wide.waitForTimeout(150);
+  expect("square corners", await css(wide, ".boxed", "borderTopLeftRadius"), "0px");
+  await press(wide, "Flat");
+  expect("flat chat has no bubble", await css(wide, ".lp-talk .ln.me .bub", "backgroundColor"), "rgba(0, 0, 0, 0)");
+  await press(wide, "Initials");
+  expect("a face as an initial", await wide.locator(".lp-talk .face.ini text").textContent(), "N");
+  await press(wide, "Dots");
+  expect("dots behind Home", await data(wide, "pattern"), "dots");
+  await wide.getByRole("switch", { name: "Reduce motion" }).click();
+  await wide.waitForTimeout(150);
+  expect("motion off", await wide.evaluate(() => RivetLook.still()), true);
+  await press(wide, "Retro");
+  await press(wide, "Loud");
+  expect("Retro, Loud", await data(wide, "retro"), "loud");
+  expect("Loud's outline is the ink line", await VAR(wide, "--outline"), await VAR(wide, "--ink-line"));
+  await small.waitForFunction(() => document.documentElement.dataset.retro === "loud", null, { timeout: 5000 }).catch(() => {});
+  expect("every option reaches the phone", await kept(small), await kept(wide));
+  expect("and shows there", await small.evaluate(() => { const d = document.documentElement.dataset; return [d.density, d.size, d.font, d.noteFont, d.width, d.chat, d.faces, d.pattern, d.motion, d.retro].join(" "); }), "compact xl system serif narrow flat initials dots reduce loud");
+  expect("the phone fits its width with larger text", await small.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await press(wide, "Modern");
+  expect("Loud is Retro's alone", await data(wide, "retro"), "");
+  // Light and dark at set times: dark from an hour ago, then light from an hour ago.
+  await press(wide, "An Accent");
+  await press(wide, "Schedule");
+  const hm = (h) => String((new Date().getHours() + h + 24) % 24).padStart(2, "0") + ":00";
+  const setTime = async (label, value) => {
+    await wide.getByLabel(label, { exact: true }).fill(value);
+    await wide.getByLabel(label, { exact: true }).dispatchEvent("change");
+    await wide.waitForTimeout(200);
+  };
+  await setTime("Light from", hm(2));
+  await setTime("Dark from", hm(-1));
+  expect("on a schedule, dark in its hours", await theme(wide), "dark");
+  await setTime("Light from", hm(-1));
+  await setTime("Dark from", hm(2));
+  expect("and light in its hours", await theme(wide), "light");
+  await press(wide, "Auto");
+  // Choosing the usual again forgets the option.
+  for (const name of ["Comfortable", "Default", "Rivet’s", "As the App", "Medium", "Bubbles", "Pictures", "Plain"]) await press(wide, name);
+  await wide.getByRole("slider", { name: "Corners" }).fill("1");
+  await wide.getByRole("switch", { name: "Reduce motion" }).click();
+  await wide.waitForTimeout(200);
+  expect("the usual choices keep nothing", (await kept(wide)).replace(/\["(light|dark)_at","[0-9:]+"\],?/g, ""), '[["retro","loud"]]');
   await wide.context().close();
   await small.context().close();
 
@@ -355,6 +422,74 @@ async function main() {
         expect(tag + ": the page fits its width", await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await page.context().close();
       }
+    }
+  }
+
+  // ---- 5. Look's options: text still reads and pages still fit, each alone and all together ----
+  // In a palette's colors, as the walk above: Nord unless a set names another.
+  const gruvbox = { source: "palette", palette: schemes.find((s) => s.name === "Gruvbox Light") };
+  const nord = { source: "palette", palette: schemes.find((s) => s.name === "Nord") };
+  const sets = [
+    // [name, options, style, the view that shows it, colors]
+    ["nothing chosen", {}, "modern", "all"],
+    ["rows compact", { density: "compact" }, "modern", "todos"],
+    ["text small", { size: "s" }, "modern", "notes"],
+    ["text larger", { size: "xl" }, "modern", "notes"],
+    ["font this device", { font: "system" }, "modern", "chat"],
+    ["notes mono", { note_font: "mono" }, "modern", "notes"],
+    ["notes serif", { note_font: "serif" }, "modern", "notes"],
+    ["width narrow", { width: "narrow" }, "modern", "notes"],
+    ["width full", { width: "full" }, "modern", "chat"],
+    ["corners square", { round: 0 }, "modern", "look"],
+    ["corners round", { round: 2 }, "modern", "look"],
+    ["retro calm", {}, "retro", "todos"],
+    ["retro loud", { retro: "loud" }, "retro", "todos"],
+    ["retro loud home", { retro: "loud" }, "retro", "home", gruvbox],
+    ["chat flat", { chat: "flat" }, "modern", "chat"],
+    ["faces initials", { faces: "initials" }, "modern", "chat"],
+    ["home rays", { pattern: "rays" }, "modern", "home"],
+    ["home dots", { pattern: "dots" }, "retro", "home", gruvbox],
+    ["all together", { density: "compact", size: "xl", font: "system", note_font: "serif", width: "narrow", round: 2, retro: "loud", chat: "flat", faces: "initials", pattern: "dots", motion: "reduce" }, "retro", "all"],
+    ["all together light", { density: "compact", size: "s", note_font: "mono", width: "full", round: 0, retro: "loud", chat: "flat", faces: "initials", pattern: "rays", motion: "reduce" }, "retro", "all", gruvbox],
+    ["all together modern", { density: "compact", size: "xl", font: "system", note_font: "serif", width: "narrow", round: 2, chat: "flat", faces: "initials", pattern: "rays" }, "modern", "all", gruvbox],
+  ];
+  const usual = {};
+  const optShots = shots && path.join(shots, "options");
+  if (optShots) fs.mkdirSync(optShots, { recursive: true });
+  for (const [vw, vh, size] of [[1400, 900, "wide"], [390, 844, "phone"]]) {
+    for (const [name, options, style, view, colors] of sets) {
+      const page = await open(token, vw, vh, {
+        fn: ([options, style, colors]) => {
+          localStorage.setItem("rivet-cloud-look-own", "true");
+          localStorage.setItem("rivet-cloud-look", style);
+          localStorage.setItem("rivet-cloud-options", JSON.stringify(options));
+          if (colors) localStorage.setItem("rivet-cloud-colors", JSON.stringify(colors));
+        },
+        arg: [options, style, colors || nord],
+      });
+      const tag = size + " " + name;
+      const go = {
+        home: () => toTab(page, "home"),
+        chat: async () => (await toTab(page, "rivets"), await page.locator("[data-act=open][data-conv='chat:" + nova + "']").first().click()),
+        todos: () => toTab(page, "todos"),
+        notes: async () => (await toTab(page, "notes"), await page.locator("[data-act=note]").first().click()),
+        look: async () => (await toTab(page, "prefs"), await page.locator("[data-act=page][data-page=look]").first().click(), await page.waitForSelector(".lookprev")),
+      };
+      for (const v of view === "all" ? Object.keys(go) : [view]) {
+        await page.goto(base + "/app/");
+        await page.waitForSelector("[data-act=tab]");
+        await go[v]();
+        await page.waitForTimeout(450);
+        checked++;
+        const bad = await page.evaluate(unreadable);
+        if (bad.length) failures.push(tag + " " + v + ": text under AA\n    " + bad.join("\n    "));
+        // No wider than with nothing chosen (the first set), which is the width to keep to.
+        const across = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, innerWidth));
+        if (name === "nothing chosen") usual[size + v] = across;
+        else expect(tag + " " + v + ": no wider than with nothing chosen", across <= usual[size + v], true);
+        if (optShots) await page.screenshot({ path: path.join(optShots, (name + "-" + v + "-" + size).toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".png") });
+      }
+      await page.context().close();
     }
   }
   await browser.close();

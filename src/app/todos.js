@@ -468,7 +468,7 @@ async function setTodoMark(it, mark) {
 function tickRow(it, box) {
   const row = box && box.closest(".trow");
   if (it.done || !row || td().board || td().group === "done") return setTodoMark(it, it.done ? " " : "x");
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const still = RivetLook.still();
   box.setAttribute("aria-checked", "true");
   row.classList.add("done", "ticking");
   setTimeout(() => row.classList.add("leaving"), still ? 300 : 650);

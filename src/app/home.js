@@ -247,7 +247,7 @@ function homeScreen() {
 function hmClick(act, el) {
   if (act === "hm-jump") {
     const tile = document.getElementById("hm-wait");
-    return tile ? tile.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }) : undefined;
+    return tile ? tile.scrollIntoView({ block: "start", behavior: RivetLook.still() ? "auto" : "smooth" }) : undefined;
   }
   if (act === "hm-todos") return (td().group = "today"), tdKeep(), openTab("todos");
   if (act === "hm-note") {
@@ -265,7 +265,7 @@ function hmClick(act, el) {
     if (!it) return;
     if (it.done) return setTodoMark(it, " ");
     // The box pops and draws its check and the words are struck through, then it's saved.
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const still = RivetLook.still();
     el.setAttribute("aria-checked", "true");
     el.closest(".trow").classList.add("done", "ticking");
     setTimeout(() => setTodoMark(it, "x"), still ? 200 : 650);

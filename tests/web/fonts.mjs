@@ -8,7 +8,9 @@
 //   npm install --no-save playwright && npx playwright install chromium
 //   node apps/rivet-cloud/tests/web/fonts.mjs [target/debug/rivet-cloud]
 //
-// RIVET_CLOUD_FONT_SHOTS=FOLDER also saves a picture of each view there, and
+// RIVET_CLOUD_FONT_SHOTS=FOLDER also saves a picture of each view there,
+// RIVET_CLOUD_FONT_OPTIONS='{"font":"system","note_font":"serif"}' checks with those of Look's
+// options chosen (the fonts a person can choose are the app's too), and
 // RIVET_CLOUD_FONT_BROWSER=firefox (or webkit) checks in that browser instead of Chromium.
 
 import { spawn } from "node:child_process";
@@ -22,6 +24,8 @@ const playwright = require("playwright");
 
 const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
 const shots = process.env.RIVET_CLOUD_FONT_SHOTS || "";
+// Look's options to check with, as Look keeps them: '{"font":"system","note_font":"serif"}'.
+const options = process.env.RIVET_CLOUD_FONT_OPTIONS || "";
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-fonts-"));
 const port = 47000 + Math.floor(Math.random() * 900);
 const base = "http://127.0.0.1:" + port;
@@ -83,7 +87,8 @@ async function seed() {
 function strays() {
   const norm = (f) => f.replace(/["']/g, "").replace(/\s*,\s*/g, ",").trim().toLowerCase();
   const root = getComputedStyle(document.documentElement);
-  const ours = new Set([norm(root.getPropertyValue("--font")), norm(root.getPropertyValue("--mono"))]);
+  // --note-font is Look's mono or serif for notes' text, when one is chosen.
+  const ours = new Set([root.getPropertyValue("--font"), root.getPropertyValue("--mono"), root.getPropertyValue("--note-font")].filter((f) => f.trim()).map(norm));
   const out = [];
   for (const el of document.querySelectorAll("body *")) {
     if (el.closest("svg") || ["SCRIPT", "STYLE", "OPTION", "OPTGROUP", "BR"].includes(el.tagName)) continue;
@@ -130,6 +135,7 @@ async function main() {
 
         const ctx = await browser.newContext({ viewport: { width: vw, height: vh } });
         await ctx.addCookies([{ name: "rivet_cloud", value: token, url: base }]);
+        if (options) await ctx.addInitScript((o) => (localStorage.setItem("rivet-cloud-look-own", "true"), localStorage.setItem("rivet-cloud-options", o)), options);
         const page = await ctx.newPage();
         page.on("pageerror", (e) => failures.push(tag + ": page error " + e.message));
         // Waits up to "wait" ms for the element, as lists load after the view draws.
