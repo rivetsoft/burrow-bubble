@@ -420,14 +420,35 @@ once a room is shared with them.
 **Apps** has a switch for each app. One turned off leaves the ribbon and the tabs on every device
 you use, since the switch is kept with your settings on the server.
 
-**Look** sets the colors three ways. From Your Computer takes light or dark, the accent and the
-style your paired computers sync, so the web app looks like your Rivet apps; it's the choice until
-you make another, whenever one of your computers syncs its look. A Palette offers the color schemes
-every Rivet app has (One Dark, Nord, Gruvbox and the rest), each light or dark of its own. An Accent
-is light, dark or your device's setting with one of Rivet's accents. Modern or Retro goes with
-either of the last two. The palettes come from the same list as the apps', read when the server is
-built, so a new one shows here with the next server. Your wallpaper's colors aren't synced, so they
-aren't offered.
+**Look** sets the colors, with a preview at the top of the page: the four surfaces with text on
+each, and a button in each of the three colors. From Your Computer takes light or dark, the accent
+and the style your paired computers sync, so the web app looks like your Rivet apps; it's the choice
+until you make another, whenever one of your computers syncs its look. A Palette offers the color
+schemes every Rivet app has (One Dark, Nord, Gruvbox and the rest), each light or dark of its own,
+and colors the whole web app as it colors Rivet Shell. An Accent is light, dark or your device's
+setting with an accent: one of Rivet's or any color. Its secondary and tertiary colors are made from
+the accent unless you choose them, the surface runs from Black to Soft in dark and White to Gray in
+light, and Tint the surface with the accent gives it a little of the accent. Modern or Retro goes
+with any of them. The palettes, accents and surfaces come from rivet-look's own lists, read when the
+server is built, and the colors are worked out with rivet-look's numbers, so the same choices give
+the same colors here as on the desktop (`tests/web/look-math.mjs` holds the web app to what
+rivet-look makes).
+
+**Follow NAME's Desktop** wears a paired computer's desktop colors, and changes with its wallpaper.
+It's listed once that computer has sent its colors, which a Rivet app that shows the sync icon
+(Notes, Edit, Terminal, Bookmarks, Calendar, Riveting) does while it's open and the computer is
+paired: the desktop's palette as every Rivet app reads it, from `~/.config/rivet/colors.css` or the
+GTK color files a theme generator writes, so it works under any shell or compositor that has them.
+Only the colors are sent, when they change, and only your own devices can read them. With several
+computers, each is listed and you pick one.
+
+Text is kept readable whatever the colors: on every surface it meets WCAG AA (4.5 to 1), so a
+palette's faint text is strengthened where it has to be, and an accent too pale or too deep to read
+is adjusted where it's used as text, and never refused.
+
+Your look is yours on every device: it's kept with your settings on the server, and a change on one
+device shows on the others at once. Keep this device's look to itself, in Look, gives one device a
+look of its own. A guest's look is their device's.
 
 **The first-run guide** opens after setup, or after joining as a teammate. It walks through
 pairing a computer (Riveting, Rivet Notes, Rivet Calendar or Rivet Bookmarks, each with what to turn
@@ -445,7 +466,7 @@ You can write in a chat or a room and stop a Rivet that's answering. When a Rive
 example because its provider isn't signed in, the chat says so; you answer it in Riveting on a
 computer, because a phone can't sign in to providers or give them keys. The Preferences tab has the
 same pages as in a browser, so far as a phone may use them: Look picks your computer's look, a
-palette or an accent, and Devices can forget this phone.
+computer's desktop to follow, a palette or an accent, and Devices can forget this phone.
 
 When the server can't be reached, the app still opens and shows what it last loaded, with sending
 off. It never keeps a message to send later, and it keeps none of your chats on the phone: only the
@@ -796,6 +817,8 @@ that its own script can't read.
 | `PUT /api/v1/ai/APP/ID` | From a computer, `{"on": true, false or null}`: one item's switch, or null to follow the app's |
 | `GET /api/v1/settings` | From a computer: the apps whose settings sync, with how many settings each has |
 | `GET /api/v1/settings/look` | For any device: the look a computer synced last (`theme`, `accent`, `style`, and the `app` that synced it), or `{}` when none has |
+| `PUT /api/v1/look/desktop` | From a computer, `{"colors": {NAME: "#rrggbb"}}`: its desktop's colors now, NAME being accent, accent_fg, window_bg, window_fg, view_bg, view_fg, headerbar_bg, sidebar_bg, popover_bg, secondary or tertiary. Answers `{"changed"}`; a change is sent to the person's devices as a `desktop-look` event |
+| `GET /api/v1/look/desktops` | For any device: the person's computers that have sent colors, `{"desktops": [{"device", "name", "colors", "at", "this_device"}]}` |
 | `POST /api/v1/settings/APP/changes` | `{"since", "changes": [{"key", "value", "clock"}]}`: takes the newer changes and answers with every setting changed since, and the value kept for each one sent. From a computer, or for `rivet-cloud-web` (the web app's own) from a phone too |
 | `GET /start` | The start page, for a paired browser; `/start/LINK` through a start page link |
 | `GET /`, `/pair`, `/join`, `/approve` | The web app, for a browser |

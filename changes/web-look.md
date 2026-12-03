@@ -1,0 +1,5 @@
+- **More ways to color the web app.** Preferences, Look now has a preview of the colors as they're used, and An Accent takes any color, with a secondary and a tertiary color made from it or chosen, a surface from Black to Soft in dark or White to Gray in light, and Tint the surface with the accent. The same choices give the same colors as in Rivet Shell's Appearance.
+- **Follow your desktop.** Look lists "Follow NAME's Desktop" for each of your paired computers that has sent its desktop's colors. Choose one and the web app and your phone wear that desktop's colors, and change when its wallpaper does.
+- **Palettes color everything.** A palette now sets the pop-ups, stickers and status colors too, in Modern and in Retro.
+- **Text stays readable.** With any palette, accent or desktop, text meets WCAG AA contrast on every surface. An accent too pale or too deep to read is adjusted where it's used as text.
+- **Your look follows you.** The look you choose shows on all your devices at once. Turn on Keep this device's look to itself for a device that should differ.

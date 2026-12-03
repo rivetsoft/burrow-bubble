@@ -19,6 +19,7 @@ mod folders;
 mod home;
 mod http;
 mod integrations;
+mod look;
 mod mcp;
 mod notes;
 mod people;

@@ -259,6 +259,13 @@ pub const MIGRATIONS: &[&str] = &[
         count INTEGER NOT NULL,
         PRIMARY KEY (instance, room, day)
     );",
+    // 14: Follow your desktop (look.rs). The colors each computer's desktop has now, as its Rivet
+    // apps last sent them; gone with the computer.
+    "CREATE TABLE desktop_looks (
+        device TEXT PRIMARY KEY REFERENCES devices (id) ON DELETE CASCADE,
+        colors TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {
