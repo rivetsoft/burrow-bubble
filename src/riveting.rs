@@ -48,7 +48,7 @@ const KEPT: usize = 1000;
 const PROVIDERS_FILE: &str = "providers";
 
 /// How often the stream sends a comment, so proxies keep it open, and checks the device is still paired.
-const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(25);
+pub(crate) const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(25);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -187,6 +187,11 @@ impl Rivetings {
     /// Ends every event stream, for the server to stop.
     pub fn stop(&self) {
         self.stopping.send_replace(true);
+    }
+
+    /// Whether the server is stopping, for an event stream kept elsewhere to end on.
+    pub(crate) fn stopping(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.stopping.subscribe()
     }
 
     /// Opens every instance with a routine that will run, so routines run whether or not a

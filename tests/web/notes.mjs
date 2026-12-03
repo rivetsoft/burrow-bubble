@@ -392,6 +392,40 @@ async function main() {
       await ctx.close();
     }
   }
+  // A narrow screen, 360 and 390 px across: the formatting bar stays inside it. With a mouse the
+  // bar heads the note and wraps onto a second row; with touch it sits over the keyboard and
+  // scrolls along itself. Either way the page never scrolls sideways.
+  for (const width of [360, 390]) for (const touch of [false, true]) {
+    const ctx = await browser.newContext(touch ? { viewport: { width, height: 800 }, hasTouch: true, isMobile: true } : { viewport: { width, height: 800 } });
+    await ctx.addCookies([{ name: "rivet_cloud", value: touch ? phone : token, url: base }]);
+    const page = await ctx.newPage();
+    page.on("pageerror", (e) => failures.push(width + ": page error " + e.message));
+    await page.goto(base + "/app/?look=modern&theme=light");
+    await page.waitForSelector("[data-act=tab]");
+    await page.locator("[data-act=tab][data-tab=notes]:visible").first().click();
+    await page.click("[data-act=ft-folder][data-path=Plans]");
+    await page.click('[data-act=note][data-path="Plans/Launch.md"]');
+    await page.waitForSelector("#ed .el");
+    if (touch) await page.tap("[data-ed=write]");
+    await page.waitForTimeout(300);
+    const tag = width + " px with " + (touch ? "touch" : "a mouse") + ": ";
+    const fits = () =>
+      page.evaluate(() => {
+        const bar = document.getElementById("ed-bar").getBoundingClientRect();
+        const buttons = [...document.querySelectorAll("#ed-bar button")].map((b) => b.getBoundingClientRect());
+        return { page: document.documentElement.scrollWidth, screen: innerWidth, bar: [bar.left, bar.right], out: buttons.filter((b) => b.left < -0.5 || b.right > innerWidth + 0.5).length, n: buttons.length, last: buttons[buttons.length - 1].right, x: scrollX };
+      });
+    let f = await fits();
+    ok(tag + "the page is no wider than the screen with the bar showing", f.page <= f.screen && f.bar[0] >= 0 && f.bar[1] <= f.screen + 0.5, JSON.stringify(f));
+    if (!touch) ok(tag + "every button of the bar is on the screen", f.n === 12 && f.out === 0, JSON.stringify(f));
+    else {
+      // The buttons past the edge are reached by scrolling the bar, which moves nothing else.
+      await page.evaluate(() => (document.getElementById("ed-bar").scrollLeft = 10000));
+      f = await fits();
+      ok(tag + "the bar scrolls along itself to its last button, and the page stays put", f.last <= f.screen + 0.5 && f.page <= f.screen && f.x === 0, JSON.stringify(f));
+    }
+    await ctx.close();
+  }
   await browser.close();
 }
 
