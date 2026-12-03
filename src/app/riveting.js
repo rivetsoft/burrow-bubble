@@ -690,7 +690,7 @@ function rvSoulPop() {
 // Advanced, folded at the bottom: the danger zone, one box of actions that can't be taken back
 // lightly, each with what it does and its button. More go in it as items of their own.
 function rvAdvanced(r) {
-  const items = [["Archive this Rivet", esc(r.name) + " leaves the sidebar. Its chat and memory are kept, and you can restore it.", "rv-archive", "Archive Rivet…"]];
+  const items = [["Destroy this Rivet", esc(r.name) + " leaves the sidebar. Its chat and memory are kept, and you can restore it.", "rv-destroy", "Destroy Rivet…"]];
   // What this Rivet's changes to Rivets' names, titles and faces may do without a card. Only the
   // person turns these on, from a paired computer.
   const may = r.may || {};
@@ -901,10 +901,11 @@ function deleteRoom(room) {
   });
 }
 
-function archiveRivet(r) {
+// Archives a Rivet. Destroy this Rivet in the details asks the same, under its own name.
+function archiveRivet(r, destroy) {
   const leads = ((S.ov && S.ov.rooms) || []).filter((room) => room.lead === r.id).map((room) => room.name);
   const more = leads.length ? " " + leads.join(" and ") + (leads.length === 1 ? " needs" : " need") + " a new lead." : "";
-  confirmDialog("Archive " + r.name + "?", r.name + " leaves the sidebar. Its chat and memory are kept, and you can restore it." + more, "Archive", () => api("PATCH", "/api/v1/riveting/rivets/" + encodeURIComponent(r.id), { archived: true }));
+  confirmDialog((destroy ? "Destroy " : "Archive ") + r.name + "?", r.name + " leaves the sidebar. Its chat and memory are kept, and you can restore it." + more, destroy ? "Destroy Rivet" : "Archive", () => api("PATCH", "/api/v1/riveting/rivets/" + encodeURIComponent(r.id), { archived: true }));
 }
 
 function deleteRivet(r) {
@@ -957,6 +958,7 @@ async function rvClick(act, el) {
   if (act === "rv-sheet") return openSheet();
   if (act === "rv-sheet-close") return closeSheet();
   if (act === "rv-archive" && r) return archiveRivet(r);
+  if (act === "rv-destroy" && r) return archiveRivet(r, true);
   if (act === "rv-inline" && r) {
     RV.inline = el.dataset.key;
     RV.edit[RV.inline] = RV.inline === "name" ? r.name : r.title || "";
