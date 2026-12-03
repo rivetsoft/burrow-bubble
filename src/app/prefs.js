@@ -16,7 +16,7 @@ function pages() {
     ["people", "People", "people", true],
     ["shares", "Shares", "share", true],
     ["providers", "Providers", "spark", full && !g],
-    ["dav", "Calendars and contacts", "cal", !g],
+    ["dav", "Calendars and contacts", "cal", !g || S.lent.includes("calendar") || S.lent.includes("contacts")],
     ["start", "Start page", "globe", !g],
     ["agents", "AI agents", "key", !g],
     ["activity", "Activity", "clock", true],
@@ -434,10 +434,12 @@ function inviteRow(v, title) {
 
 // Shares: a vault or a room given to someone else to read or change, and what others share with
 // this person.
-const ACCESS_WORDS = { vault: { read: "can read", edit: "can read and change" }, room: { read: "can read", edit: "can read and write" } };
-// What a share is called in a list: a vault by its name, a room by the name it has now.
+const CHANGE = { read: "can read", edit: "can read and change" };
+const ACCESS_WORDS = { vault: CHANGE, calendar: CHANGE, contacts: CHANGE, room: { read: "can read", edit: "can read and write" } };
+// What a share is called in a list: a vault by its name, a room, calendar or address book by the
+// name it has now.
 const shareName = (s) => s.name || s.thing;
-const shareIcon = (s) => (s.kind === "room" ? "chat" : "folder");
+const shareIcon = (s) => ({ room: "chat", calendar: "cal", contacts: "people" })[s.kind] || "folder";
 // The providers a room's Rivets answer on, as words ("Claude and Grok"), or "" when one of them
 // uses the default provider, which this page can't name.
 function roomProviders(room, rivets) {
@@ -457,6 +459,7 @@ PAGES.shares = async (box) => {
   const vaults = got.can_share ? (await api("GET", "/api/v1/notes")).vaults.filter((v) => !v.memories) : [];
   const riveting = got.can_share ? await api("GET", "/api/v1/riveting").catch(() => ({ rooms: [], rivets: [] })) : { rooms: [], rivets: [] };
   const rooms = riveting.rooms || [];
+  const calendars = got.calendars || [], books = got.address_books || [];
   const rows = [];
   for (const s of got.with_me) rows.push(row(shareIcon(s), shareName(s), null, "Shared with you by " + s.by + " · you " + ACCESS_WORDS[s.kind][s.access], btn("Leave", "ghost", () => act(() => api("DELETE", "/api/v1/shares/" + s.id)))));
   for (const s of got.mine) {
@@ -466,10 +469,10 @@ PAGES.shares = async (box) => {
   }
   for (const v of got.invites) rows.push(inviteRow(Object.assign({}, v, { by: me.person.name }), "Invite to " + shareName(v.share) + (v.name ? " for " + v.name : "")));
   const text = got.can_share
-    ? vaults.length || rooms.length ? "Share a Notes vault or a room of Rivets with someone. Stop sharing and their access ends at once." : "Turn on sync for a vault in Rivet Notes, or make a room in Rivets, and you can share it from here."
-    : rows.length ? "What people share with you. Notes and Rivets show each under Shared with me." : "Nothing is shared with you yet. Ask someone on this server to share a vault or a room with you.";
+    ? vaults.length || rooms.length || calendars.length || books.length ? "Share a vault, a room, a calendar or an address book with someone. Stop sharing and their access ends at once." : "Turn on sync for a vault in Rivet Notes, make a room in Rivets, or add a calendar, and you can share it from here."
+    : rows.length ? "What people share with you. Calendars and address books show in your calendar and contacts apps, the rest under Shared with me." : "Nothing is shared with you yet. Ask someone on this server to share a vault, a room, a calendar or an address book with you.";
   const open = (form) => () => ((P.form = form), (P.made = null), showPage());
-  box.append(intro("", text, got.can_share ? [vaults.length ? btn("", "", open("sh"), { html: I("plus") + "Share a Vault" }) : null, rooms.length ? btn("", "", open("shr"), { html: I("plus") + "Share a Room" }) : null] : null));
+  box.append(intro("", text, got.can_share ? [vaults.length ? btn("", "", open("sh"), { html: I("plus") + "Share a Vault" }) : null, rooms.length ? btn("", "", open("shr"), { html: I("plus") + "Share a Room" }) : null, calendars.length ? btn("", "", open("shc"), { html: I("plus") + "Share a Calendar" }) : null, books.length ? btn("", "", open("sha"), { html: I("plus") + "Share an Address Book" }) : null] : null));
   const who = () => h("select", { class: "input" }, [...got.people.map((p) => new Option(p.name, p.id)), new Option("Someone new, with an invite", "")]);
   const invite = (who) => {
     const name = input({ placeholder: "Sam" });
@@ -506,6 +509,17 @@ PAGES.shares = async (box) => {
     const { fresh, send } = invite(with_);
     box.append(form("Share a vault", "They see this vault and nothing else of yours: not your Rivets, chats or provider sign-ins. It stays in your Rivet Cloud and counts toward your storage.", [h("div", { class: "two" }, [field("Vault", vault), field("They can", access)]), field("With", with_), fresh], "Share", () => send({ kind: "vault", thing: vault.value, access: access.value })));
   }
+  // A calendar or an address book: it shows in their calendar or contacts app, with who shared it.
+  const collection = (kind, items, noun, about) => {
+    const thing = h("select", { class: "input" }, items.map((c) => new Option(c.name, c.id)));
+    const access = h("select", { class: "input" }, [new Option("Read it", "read"), new Option("Read and change it", "edit")]);
+    const with_ = who();
+    const { fresh, send } = invite(with_);
+    const label = noun[0].toUpperCase() + noun.slice(1);
+    box.append(form("Share " + (noun === "calendar" ? "a " : "an ") + noun, about, [h("div", { class: "two" }, [field(label, thing), field("They can", access)]), field("With", with_), fresh], "Share", () => send({ kind, thing: thing.value, access: access.value })));
+  };
+  if (P.form === "shc") collection("calendar", calendars, "calendar", "They see this calendar in their calendar apps and nothing else of yours. It stays in your Rivet Cloud and counts toward your storage.");
+  if (P.form === "sha") collection("contacts", books, "address book", "They see this address book in their contacts apps and nothing else of yours. It stays in your Rivet Cloud and counts toward your storage.");
   if (P.made && P.made.kind === "sh") box.append(inviteMade(P.made.v, "Share", "Invite to " + shareName(P.made.v.share) + (P.made.v.name ? " for " + P.made.v.name : "")));
   if (rows.length) box.append(list(rows));
 };

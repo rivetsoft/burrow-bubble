@@ -14,6 +14,12 @@
 //! person's name and an app password (Basic, as phones' calendar apps, DAVx5 and Thunderbird
 //! do). The page's cookie isn't taken here.
 //!
+//! A calendar or an address book someone shares is in the other person's home too, named for the
+//! share (/dav/calendars/@<share id>/), and reached in the sharer's instance through the share,
+//! checked again on every request: ending the share ends it at once. Its journal is the sharer's,
+//! so both see the same sync tokens. Changes count toward the sharer's storage, and a share to
+//! read refuses them. A guest has no calendars of their own, only what's shared with them.
+//!
 //! What's kept is the protocols' common core: collections, items, multiget, sync-collection,
 //! and calendar-query and addressbook-query by component. A query's time range isn't applied:
 //! the app gets every event of the kind it asked for and picks its own. Scheduling between people
@@ -21,6 +27,7 @@
 
 use crate::auth::{Cloud, Error};
 use crate::http::{App, lock_cloud, now, session};
+use crate::shares::Grant;
 use crate::store;
 use axum::Router;
 use axum::body::Bytes;
@@ -41,6 +48,9 @@ const MAX_BODY: usize = 4 * 1024 * 1024;
 const SYNC: &str = "https://rivetsoft.github.io/ns/sync/";
 /// How long a deleted calendar or address book is kept in the data folder's trash.
 const TRASH_DAYS: i64 = 30;
+/// What starts the name of a collection shared with the person, before the share's id. A person's
+/// own collections can't start with it.
+const LENT: char = '@';
 
 pub fn routes() -> Router<App> {
     Router::new().route("/.well-known/caldav", any(well_known)).route("/.well-known/carddav", any(well_known)).route("/dav", any(dav)).route("/dav/", any(dav)).route("/dav/{*path}", any(dav)).route("/api/v1/calendar", get(agenda)).layer(DefaultBodyLimit::max(MAX_BODY))
@@ -87,6 +97,38 @@ impl Kind {
     fn is_item(self, name: &str) -> bool {
         name.len() > 4 && name.to_ascii_lowercase().ends_with(self.ext())
     }
+    fn noun(self) -> &'static str {
+        match self {
+            Kind::Calendars => "calendar",
+            Kind::Contacts => "address book",
+        }
+    }
+    /// The kind of share that gives one of these.
+    fn share_kind(self) -> &'static str {
+        match self {
+            Kind::Calendars => "calendar",
+            Kind::Contacts => "contacts",
+        }
+    }
+}
+
+/// A calendar's or an address book's name in someone's instance, for a share of kind "calendar"
+/// or "contacts"; None when there's no such collection.
+pub(crate) fn collection_name(data: &Path, instance: &str, kind: &str, thing: &str) -> Option<String> {
+    let k = if kind == "calendar" { Kind::Calendars } else { Kind::Contacts };
+    let dir = store::instance_dir(data, instance).join(k.dir()).join(thing);
+    if !plain(thing) || thing.starts_with(LENT) || !real_dir(&dir) {
+        return None;
+    }
+    Some(std::fs::read_to_string(dir.join("displayname")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| thing.to_string()))
+}
+
+/// A person's own calendars or address books, each as { id, name }, to choose one to share.
+pub(crate) fn collections_of(data: &Path, instance: &str, kind: &str) -> Vec<Value> {
+    let k = if kind == "calendar" { Kind::Calendars } else { Kind::Contacts };
+    let mut ids: Vec<String> = std::fs::read_dir(store::instance_dir(data, instance).join(k.dir())).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+    ids.sort();
+    ids.into_iter().filter_map(|id| collection_name(data, instance, kind, &id).map(|name| json!({ "id": id, "name": name }))).collect()
 }
 
 /// What an address under /dav names.
@@ -197,6 +239,9 @@ fn refused(e: Error) -> Response {
             r.headers_mut().insert(header::WWW_AUTHENTICATE, header::HeaderValue::from_static("Basic realm=\"Rivet Cloud\", charset=\"UTF-8\""));
             r
         }
+        // Calendar and contacts apps show a plain message as it is.
+        Error::Forbidden(m) => said(StatusCode::FORBIDDEN, &m),
+        Error::Conflict(m) => said(StatusCode::CONFLICT, &m),
         e => e.into_response(),
     }
 }
@@ -215,6 +260,8 @@ fn gone(href: &str) -> String {
 }
 
 const ALLPROP: &[&str] = &["resourcetype", "displayname", "getetag", "getcontenttype", "getcontentlength", "getctag", "sync-token", "calendar-color"];
+/// What a person may do with a calendar or address book shared with them to read.
+const READ_ONLY: &str = "<d:current-user-privilege-set><d:privilege><d:read/></d:privilege></d:current-user-privilege-set>";
 const PRIVILEGES: &str = "<d:current-user-privilege-set><d:privilege><d:all/></d:privilege><d:privilege><d:read/></d:privilege><d:privilege><d:write/></d:privilege><d:privilege><d:write-properties/></d:privilege><d:privilege><d:write-content/></d:privilege><d:privilege><d:bind/></d:privilege><d:privilege><d:unbind/></d:privilege></d:current-user-privilege-set>";
 
 /// The properties a PROPFIND or REPORT asks for, by local name; every common one for allprop
@@ -226,14 +273,34 @@ fn wanted(doc: &xml::Node) -> Vec<String> {
     }
 }
 
-/// A request's view of one person's calendars and contacts.
+/// A request's view of one person's calendars and contacts, and of those shared with them.
 struct Dav<'a> {
     db: &'a Connection,
     data: PathBuf,
-    instance: String,
-    /// The instance's folder.
-    home: PathBuf,
+    /// The person's instance and its folder; a guest has neither.
+    own: Option<(String, PathBuf)>,
     name: String,
+    /// The calendars and address books shared with the person, each with its share's id.
+    lent: Vec<(String, Kind, Grant)>,
+}
+
+/// Where a collection is kept: its instance, its folder, its name in the journal, and the share
+/// it's reached through when it's someone else's.
+struct Place<'a> {
+    instance: &'a str,
+    dir: PathBuf,
+    key: String,
+    lent: Option<&'a Grant>,
+}
+
+impl Place<'_> {
+    /// Refuses a change to something shared with the person to read only.
+    fn writable(&self, k: Kind) -> Result<(), Error> {
+        match self.lent {
+            Some(g) if !g.edit => Err(Error::Forbidden(format!("{} shared this {} with you to read only, so it can't be changed.", g.by, k.noun()))),
+            _ => Ok(()),
+        }
+    }
 }
 
 async fn well_known() -> Response {
@@ -245,17 +312,38 @@ async fn dav(State(app): State<App>, method: Method, uri: Uri, headers: HeaderMa
         return (StatusCode::OK, [("DAV", "1, 3, calendar-access, addressbook, extended-mkcol"), ("Allow", "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, MKCOL, MKCALENDAR")]).into_response();
     }
     let mut cloud = lock_cloud(&app.cloud);
-    let (name, instance) = match signed_in(&mut cloud, &headers) {
+    let (person, name, instance) = match signed_in(&mut cloud, &headers) {
         Ok(w) => w,
         Err(e) => return refused(e),
     };
     let Some(res) = resource(uri.path()) else { return refused(Error::NotFound) };
-    if matches!(method.as_str(), "PUT" | "MKCOL" | "MKCALENDAR")
-        && let Err(e) = cloud.has_room(&instance)
-    {
-        return refused(e);
+    let mut lent = Vec::new();
+    for k in [Kind::Calendars, Kind::Contacts] {
+        match cloud.shared_with(&person, k.share_kind()) {
+            Ok(grants) => lent.extend(grants.into_iter().map(|(id, g)| (id, k, g))),
+            Err(e) => return refused(e),
+        }
     }
-    let d = Dav { db: cloud.db(), home: store::instance_dir(&cloud.data, &instance), data: cloud.data.clone(), instance, name };
+    if matches!(method.as_str(), "PUT" | "MKCOL" | "MKCALENDAR") {
+        // What's added to a shared calendar is kept in the sharer's Rivet Cloud and counts there.
+        let to = match &res {
+            Res::Collection(k, c) | Res::Item(k, c, _) => c.strip_prefix(LENT).and_then(|id| lent.iter().find(|(i, kind, _)| i == id && kind == k)),
+            _ => None,
+        };
+        let room = match (to, &instance) {
+            (Some((_, _, g)), _) => cloud.has_room(&g.instance).map_err(|_| Error::Forbidden(format!("{}'s Rivet Cloud is full, so nothing more fits in what they share. Ask them to make room.", g.by))),
+            (None, Some(i)) => cloud.has_room(i),
+            (None, None) => Ok(()),
+        };
+        if let Err(e) = room {
+            return refused(e);
+        }
+    }
+    let own = instance.map(|i| {
+        let home = store::instance_dir(&cloud.data, &i);
+        (i, home)
+    });
+    let d = Dav { db: cloud.db(), data: cloud.data.clone(), own, name, lent };
     let depth = if headers.get("Depth").and_then(|v| v.to_str().ok()).is_some_and(|v| v.trim() == "0") { 0 } else { 1 };
     let text = String::from_utf8_lossy(&body);
     let result = match method.as_str() {
@@ -272,27 +360,27 @@ async fn dav(State(app): State<App>, method: Method, uri: Uri, headers: HeaderMa
 }
 
 /// Who a request signs in as: a device's token, or a name and an app password. Gives the
-/// person's name and instance.
-fn signed_in(cloud: &mut Cloud, headers: &HeaderMap) -> Result<(String, String), Error> {
+/// person's id, name and instance (a guest has none).
+fn signed_in(cloud: &mut Cloud, headers: &HeaderMap) -> Result<(String, String, Option<String>), Error> {
     let auth = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let (name, instance) = if let Some(token) = auth.strip_prefix("Bearer ") {
+    if let Some(token) = auth.strip_prefix("Bearer ") {
         let s = cloud.session(token.trim(), now())?;
-        (s.person_name, s.instance)
+        Ok((s.person, s.person_name, s.instance))
     } else if let Some(basic) = auth.strip_prefix("Basic ") {
         let text = crate::engines::unbase64(basic.trim()).and_then(|b| String::from_utf8(b).ok()).ok_or(Error::Unauthorized)?;
         let (user, password) = text.split_once(':').ok_or(Error::Unauthorized)?;
-        cloud.app_password_login(user, password, now())?
+        cloud.app_password_login(user, password, now())
     } else {
-        return Err(Error::Unauthorized);
-    };
-    Ok((name, instance.ok_or(Error::NotFound)?))
+        Err(Error::Unauthorized)
+    }
 }
 
 impl Dav<'_> {
     /// The folder of a kind's collections, made with one collection to start with the first
     /// time it's asked for, as most phones can't make an address book of their own.
     fn kind_dir(&self, k: Kind) -> Result<PathBuf, Error> {
-        let dir = self.home.join(k.dir());
+        let (_, home) = self.own.as_ref().ok_or(Error::NotFound)?;
+        let dir = home.join(k.dir());
         if !dir.exists() {
             let (name, shown) = match k {
                 Kind::Calendars => ("personal", "Personal"),
@@ -308,16 +396,28 @@ impl Dav<'_> {
         Ok(dir)
     }
 
-    /// A collection's folder, when it exists.
-    fn collection(&self, k: Kind, c: &str) -> Result<PathBuf, Error> {
-        let dir = self.kind_dir(k)?.join(c);
-        if real_dir(&dir) { Ok(dir) } else { Err(Error::NotFound) }
+    /// Where a collection is, when it exists: one of the person's own, or one shared with them,
+    /// found through its share.
+    fn place(&self, k: Kind, c: &str) -> Result<Place<'_>, Error> {
+        let (instance, dir, thing, lent) = match c.strip_prefix(LENT) {
+            Some(id) => {
+                let (_, _, g) = self.lent.iter().find(|(i, kind, _)| i == id && *kind == k).ok_or(Error::NotFound)?;
+                (g.instance.as_str(), store::instance_dir(&self.data, &g.instance).join(k.dir()).join(&g.thing), g.thing.as_str(), Some(g))
+            }
+            None => (self.own.as_ref().ok_or(Error::NotFound)?.0.as_str(), self.kind_dir(k)?.join(c), c, None),
+        };
+        if real_dir(&dir) { Ok(Place { instance, dir, key: Self::key(k, thing), lent }) } else { Err(Error::NotFound) }
     }
 
+    /// The person's own collections of a kind, then those shared with them.
     fn collections(&self, k: Kind) -> Result<Vec<String>, Error> {
-        let dir = self.kind_dir(k)?;
-        let mut out: Vec<String> = std::fs::read_dir(&dir).map_err(|e| Error::Internal(e.to_string()))?.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| plain(n) && real_dir(&dir.join(n))).collect();
-        out.sort();
+        let mut out: Vec<String> = Vec::new();
+        if self.own.is_some() {
+            let dir = self.kind_dir(k)?;
+            out = std::fs::read_dir(&dir).map_err(|e| Error::Internal(e.to_string()))?.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| plain(n) && !n.starts_with(LENT) && real_dir(&dir.join(n))).collect();
+            out.sort();
+        }
+        out.extend(self.lent.iter().filter(|(_, kind, _)| *kind == k).map(|(id, _, _)| format!("{LENT}{id}")));
         Ok(out)
     }
 
@@ -328,12 +428,11 @@ impl Dav<'_> {
     /// A collection's items and their ETags, after bringing the journal up to date with its
     /// folder: a file added, changed or removed by hand is a change like one made over /dav.
     fn items(&self, k: Kind, c: &str) -> Result<Vec<(String, String)>, Error> {
-        let dir = self.collection(k, c)?;
-        let key = Self::key(k, c);
+        let Place { instance, dir, key, .. } = self.place(k, c)?;
         let mut known: HashMap<String, (String, String)> = HashMap::new();
         {
             let mut stmt = self.db.prepare("SELECT name, etag, stamp FROM dav_items WHERE instance = ?1 AND collection = ?2")?;
-            for row in stmt.query_map(params![self.instance, key], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, String>(2)?))))? {
+            for row in stmt.query_map(params![instance, key], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, String>(2)?))))? {
                 let (n, v) = row?;
                 known.insert(n, v);
             }
@@ -355,14 +454,14 @@ impl Dav<'_> {
                 old => {
                     let Ok(bytes) = std::fs::read(entry.path()) else { continue };
                     let etag = etag_of(&bytes);
-                    self.note(&key, &name, Some((&etag, &st)), old.map(|o| o.0).as_deref() != Some(etag.as_str()))?;
+                    self.note(instance, &key, &name, Some((&etag, &st)), old.map(|o| o.0).as_deref() != Some(etag.as_str()))?;
                     etag
                 }
             };
             out.push((name, etag));
         }
         for name in known.into_keys() {
-            self.note(&key, &name, None, true)?;
+            self.note(instance, &key, &name, None, true)?;
         }
         tx.commit()?;
         out.sort();
@@ -370,28 +469,34 @@ impl Dav<'_> {
     }
 
     /// Records an item as it is now (None: gone), with a change in the journal when it changed.
-    fn note(&self, key: &str, name: &str, now: Option<(&str, &str)>, changed: bool) -> Result<(), Error> {
+    fn note(&self, instance: &str, key: &str, name: &str, now: Option<(&str, &str)>, changed: bool) -> Result<(), Error> {
         match now {
             Some((etag, stamp)) => self.db.execute(
                 "INSERT INTO dav_items (instance, collection, name, etag, stamp) VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT (instance, collection, name) DO UPDATE SET etag = excluded.etag, stamp = excluded.stamp",
-                params![self.instance, key, name, etag, stamp],
+                params![instance, key, name, etag, stamp],
             )?,
-            None => self.db.execute("DELETE FROM dav_items WHERE instance = ?1 AND collection = ?2 AND name = ?3", params![self.instance, key, name])?,
+            None => self.db.execute("DELETE FROM dav_items WHERE instance = ?1 AND collection = ?2 AND name = ?3", params![instance, key, name])?,
         };
         if changed {
-            self.db.execute("INSERT INTO dav_changes (instance, collection, name, deleted) VALUES (?1, ?2, ?3, ?4)", params![self.instance, key, name, now.is_none()])?;
+            self.db.execute("INSERT INTO dav_changes (instance, collection, name, deleted) VALUES (?1, ?2, ?3, ?4)", params![instance, key, name, now.is_none()])?;
         }
         Ok(())
     }
 
     /// The collection's place in the journal: its last change.
     fn version(&self, k: Kind, c: &str) -> i64 {
-        self.db.query_row("SELECT COALESCE(MAX(version), 0) FROM dav_changes WHERE instance = ?1 AND collection = ?2", params![self.instance, Self::key(k, c)], |r| r.get(0)).unwrap_or(0)
+        let Ok(p) = self.place(k, c) else { return 0 };
+        self.db.query_row("SELECT COALESCE(MAX(version), 0) FROM dav_changes WHERE instance = ?1 AND collection = ?2", params![p.instance, p.key], |r| r.get(0)).unwrap_or(0)
     }
 
     fn meta(&self, k: Kind, c: &str, file: &str) -> Option<String> {
-        std::fs::read_to_string(self.home.join(k.dir()).join(c).join(file)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        std::fs::read_to_string(self.place(k, c).ok()?.dir.join(file)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    }
+
+    /// An item's file, in its collection wherever that is.
+    fn file(&self, k: Kind, c: &str, i: &str) -> Option<PathBuf> {
+        Some(self.place(k, c).ok()?.dir.join(i))
     }
 
     fn prop(&self, res: &Res, name: &str, etag: Option<&str>) -> Option<String> {
@@ -409,12 +514,22 @@ impl Dav<'_> {
                 }
             ),
             ("displayname", Principal) => format!("<d:displayname>{}</d:displayname>", xml::escape(&self.name)),
-            ("displayname", Collection(k, c)) => format!("<d:displayname>{}</d:displayname>", xml::escape(&self.meta(*k, c, "displayname").unwrap_or_else(|| c.clone()))),
+            ("displayname", Collection(k, c)) => {
+                let place = self.place(*k, c).ok();
+                let name = self.meta(*k, c, "displayname").unwrap_or_else(|| place.as_ref().map(|p| p.key[k.dir().len() + 1..].to_string()).unwrap_or_else(|| c.clone()));
+                // What's shared says who shared it, as the person's calendar app shows only the name.
+                let name = match place.and_then(|p| p.lent) {
+                    Some(g) => format!("{name} ({})", g.by),
+                    None => name,
+                };
+                format!("<d:displayname>{}</d:displayname>", xml::escape(&name))
+            }
             ("current-user-principal", _) => format!("<d:current-user-principal>{me}</d:current-user-principal>"),
             ("principal-url", Principal) => format!("<d:principal-URL>{me}</d:principal-URL>"),
             ("owner", Collection(..)) => format!("<d:owner>{me}</d:owner>"),
             ("calendar-home-set", Root | Principal) => "<c:calendar-home-set><d:href>/dav/calendars/</d:href></c:calendar-home-set>".into(),
             ("addressbook-home-set", Root | Principal) => "<card:addressbook-home-set><d:href>/dav/contacts/</d:href></card:addressbook-home-set>".into(),
+            ("current-user-privilege-set", Collection(k, c) | Item(k, c, _)) if self.place(*k, c).ok().and_then(|p| p.lent).is_some_and(|g| !g.edit) => READ_ONLY.into(),
             ("current-user-privilege-set", _) => PRIVILEGES.into(),
             ("supported-report-set", Collection(k, _)) => {
                 let (multiget, query) = match k {
@@ -430,9 +545,9 @@ impl Dav<'_> {
             ("sync-token", Collection(k, c)) => format!("<d:sync-token>{SYNC}{}</d:sync-token>", self.version(*k, c)),
             ("getetag", Item(..)) => format!("<d:getetag>{}</d:getetag>", xml::escape(etag?)),
             ("getcontenttype", Item(k, ..)) => format!("<d:getcontenttype>{}</d:getcontenttype>", k.mime()),
-            ("getcontentlength", Item(k, c, i)) => format!("<d:getcontentlength>{}</d:getcontentlength>", self.home.join(k.dir()).join(c).join(i).metadata().ok()?.len()),
-            ("calendar-data", Item(Kind::Calendars, c, i)) => format!("<c:calendar-data>{}</c:calendar-data>", xml::escape(&std::fs::read_to_string(self.home.join("calendars").join(c).join(i)).ok()?)),
-            ("address-data", Item(Kind::Contacts, c, i)) => format!("<card:address-data>{}</card:address-data>", xml::escape(&std::fs::read_to_string(self.home.join("contacts").join(c).join(i)).ok()?)),
+            ("getcontentlength", Item(k, c, i)) => format!("<d:getcontentlength>{}</d:getcontentlength>", self.file(*k, c, i)?.metadata().ok()?.len()),
+            ("calendar-data", Item(Kind::Calendars, c, i)) => format!("<c:calendar-data>{}</c:calendar-data>", xml::escape(&std::fs::read_to_string(self.file(Kind::Calendars, c, i)?).ok()?)),
+            ("address-data", Item(Kind::Contacts, c, i)) => format!("<card:address-data>{}</card:address-data>", xml::escape(&std::fs::read_to_string(self.file(Kind::Contacts, c, i)?).ok()?)),
             // Properties this server doesn't keep are left out of the answer.
             _ => return None,
         })
@@ -451,7 +566,10 @@ impl Dav<'_> {
                 out.push_str(&found(&href(res), &self.props(res, &want, None)));
                 if depth > 0 {
                     for c in self.collections(*k)? {
-                        self.items(*k, &c)?;
+                        // A shared collection its sharer deleted is left out.
+                        if self.items(*k, &c).is_err() {
+                            continue;
+                        }
                         let r = Res::Collection(*k, c);
                         out.push_str(&found(&href(&r), &self.props(&r, &want, None)));
                     }
@@ -481,7 +599,11 @@ impl Dav<'_> {
         let Res::Collection(k, c) = res else {
             return Err(Error::Forbidden("Only a calendar's or address book's name and color can be changed.".into()));
         };
-        let dir = self.collection(*k, c)?;
+        let place = self.place(*k, c)?;
+        if let Some(g) = place.lent {
+            return Err(Error::Forbidden(format!("Only {} can rename or recolor this {}.", g.by, k.noun())));
+        }
+        let dir = place.dir;
         let doc = xml::parse(body);
         let io = |e: std::io::Error| Error::Internal(e.to_string());
         let mut done = String::new();
@@ -538,7 +660,8 @@ impl Dav<'_> {
                     return Ok((StatusCode::FORBIDDEN, [(header::CONTENT_TYPE, "application/xml; charset=utf-8")], body).into_response());
                 };
                 let mut stmt = self.db.prepare("SELECT DISTINCT name FROM dav_changes WHERE instance = ?1 AND collection = ?2 AND version > ?3 ORDER BY name")?;
-                stmt.query_map(params![self.instance, Self::key(*k, c), since], |r| r.get(0))?.collect::<Result<_, _>>()?
+                let p = self.place(*k, c)?;
+                stmt.query_map(params![p.instance, p.key, since], |r| r.get(0))?.collect::<Result<_, _>>()?
             };
             let etags: HashMap<&str, &str> = items.iter().map(|(n, e)| (n.as_str(), e.as_str())).collect();
             for name in names {
@@ -572,7 +695,7 @@ impl Dav<'_> {
         if has("calendar-query") || has("addressbook-query") {
             let Res::Collection(k, c) = res else { return Err(Error::Forbidden("Ask a calendar or an address book.".into())) };
             let comps: Vec<String> = doc.all("comp-filter").iter().filter_map(|n| n.attr("name")).map(str::to_ascii_uppercase).filter(|n| n != "VCALENDAR").collect();
-            let dir = self.collection(*k, c)?;
+            let dir = self.place(*k, c)?.dir;
             for (name, etag) in self.items(*k, c)? {
                 if !comps.is_empty() {
                     let text = std::fs::read_to_string(dir.join(&name)).unwrap_or_default().to_ascii_uppercase();
@@ -591,7 +714,7 @@ impl Dav<'_> {
     fn get(&self, res: &Res, head: bool) -> Result<Response, Error> {
         match res {
             Res::Item(k, c, i) if k.is_item(i) => {
-                let path = self.collection(*k, c)?.join(i);
+                let path = self.place(*k, c)?.dir.join(i);
                 if !real_file(&path) {
                     return Err(Error::NotFound);
                 }
@@ -630,10 +753,12 @@ impl Dav<'_> {
         if !k.is_item(i) {
             return Err(Error::Forbidden(format!("An item's name here ends in {}.", k.ext())));
         }
-        let dir = match self.collection(*k, c) {
+        let place = match self.place(*k, c) {
             Err(Error::NotFound) => return Err(Error::Conflict("There's no such calendar or address book. Make it first.".into())),
             other => other?,
         };
+        place.writable(*k)?;
+        let dir = &place.dir;
         let text = std::str::from_utf8(body).unwrap_or("");
         if !text.trim_start_matches('\u{feff}').trim_start().to_ascii_uppercase().starts_with(k.begins()) {
             return Ok(said(StatusCode::UNSUPPORTED_MEDIA_TYPE, &format!("This place takes {} items only.", if *k == Kind::Calendars { "iCalendar" } else { "vCard" })));
@@ -653,7 +778,7 @@ impl Dav<'_> {
         std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| Error::Internal(e.to_string()))?;
         let etag = etag_of(body);
         let m = path.metadata().map_err(|e| Error::Internal(e.to_string()))?;
-        self.note(&Self::key(*k, c), i, Some((&etag, &stamp(&m))), old.as_deref() != Some(etag.as_str()))?;
+        self.note(place.instance, &place.key, i, Some((&etag, &stamp(&m))), old.as_deref() != Some(etag.as_str()))?;
         let status = if old.is_some() { StatusCode::NO_CONTENT } else { StatusCode::CREATED };
         Ok((status, [(header::ETAG, etag)]).into_response())
     }
@@ -661,20 +786,26 @@ impl Dav<'_> {
     fn delete(&self, res: &Res, headers: &HeaderMap) -> Result<Response, Error> {
         match res {
             Res::Item(k, c, i) => {
-                let path = self.collection(*k, c)?.join(i);
+                let place = self.place(*k, c)?;
+                let path = place.dir.join(i);
                 if !k.is_item(i) || !real_file(&path) {
                     return Err(Error::NotFound);
                 }
+                place.writable(*k)?;
                 let etag = etag_of(&std::fs::read(&path).map_err(|e| Error::Internal(e.to_string()))?);
                 if !Self::allowed(headers, Some(&etag)) {
                     return Ok(said(StatusCode::PRECONDITION_FAILED, "It changed on the server since you last had it."));
                 }
                 std::fs::remove_file(&path).map_err(|e| Error::Internal(e.to_string()))?;
-                self.note(&Self::key(*k, c), i, None, true)?;
+                self.note(place.instance, &place.key, i, None, true)?;
                 Ok(StatusCode::NO_CONTENT.into_response())
             }
             Res::Collection(k, c) => {
-                let dir = self.collection(*k, c)?;
+                let place = self.place(*k, c)?;
+                if let Some(g) = place.lent {
+                    return Err(Error::Forbidden(format!("{} shared this {} with you, so only they can delete it. To stop seeing it, leave it under Shares in Rivet Cloud.", g.by, k.noun())));
+                }
+                let dir = &place.dir;
                 let trash = self.data.join("trash");
                 store::make_private_dir(&trash).map_err(Error::Internal)?;
                 let at = now();
@@ -685,8 +816,8 @@ impl Dav<'_> {
                         let _ = std::fs::remove_dir_all(old.path());
                     }
                 }
-                std::fs::rename(&dir, trash.join(format!("{}-{}-{c}-{at}", self.instance, k.dir()))).map_err(|e| Error::Internal(e.to_string()))?;
-                self.db.execute("DELETE FROM dav_items WHERE instance = ?1 AND collection = ?2", params![self.instance, Self::key(*k, c)])?;
+                std::fs::rename(dir, trash.join(format!("{}-{}-{c}-{at}", place.instance, k.dir()))).map_err(|e| Error::Internal(e.to_string()))?;
+                self.db.execute("DELETE FROM dav_items WHERE instance = ?1 AND collection = ?2", params![place.instance, place.key])?;
                 Ok(StatusCode::NO_CONTENT.into_response())
             }
             _ => Err(Error::Forbidden("Only a calendar, an address book or an item can be deleted.".into())),
@@ -696,6 +827,12 @@ impl Dav<'_> {
     /// Makes a calendar or an address book, with the name and color the request gives.
     fn mkcol(&self, res: &Res, body: &str) -> Result<Response, Error> {
         let Res::Collection(k, c) = res else { return Ok(said(StatusCode::METHOD_NOT_ALLOWED, "Make calendars in /dav/calendars/ and address books in /dav/contacts/.")) };
+        if c.starts_with(LENT) {
+            return Ok(said(StatusCode::METHOD_NOT_ALLOWED, "Names that start with @ are kept for what's shared with you. Choose another name."));
+        }
+        if self.own.is_none() {
+            return Err(Error::Forbidden("As a guest you have only what's shared with you here, so you can't make calendars or address books.".into()));
+        }
         let dir = self.kind_dir(*k)?.join(c);
         if dir.symlink_metadata().is_ok() {
             return Ok(said(StatusCode::METHOD_NOT_ALLOWED, "Something with that name is already here."));
@@ -720,20 +857,30 @@ impl Dav<'_> {
 async fn agenda(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Result<Json<Value>, Error> {
     use chrono::{Local, NaiveDate, TimeZone};
     let who = session(&app.cloud, &headers)?;
-    let instance = who.instance.ok_or(Error::NotFound)?;
-    let data = crate::http::lock_cloud(&app.cloud).data.clone();
+    let (data, lent) = {
+        let cloud = crate::http::lock_cloud(&app.cloud);
+        (cloud.data.clone(), cloud.shared_with(&who.person, "calendar")?)
+    };
     let query: HashMap<String, String> = uri.query().unwrap_or("").split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.to_string(), percent_decode(v).unwrap_or_default())).collect();
     let from = query.get("from").and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).unwrap_or_else(|| Local::now().date_naive());
     let days = query.get("days").and_then(|d| d.parse::<i64>().ok()).unwrap_or(14).clamp(1, 62);
     let to = from + chrono::Duration::days(days);
-    let root = store::instance_dir(&data, &instance).join("calendars");
-    let store = rivet_cal::Store::open(&root);
-    let calendars: Vec<Value> = store.calendars.iter().map(|c| json!({ "name": c.name, "color": c.color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")) })).collect();
+    // The person's own calendars, then each one shared with them, which says who shared it.
+    let mut stores: Vec<(rivet_cal::Store, Option<&str>)> = Vec::new();
+    if let Some(instance) = &who.instance {
+        stores.push((rivet_cal::Store::open(&store::instance_dir(&data, instance).join("calendars")), None));
+    }
+    for (_, g) in &lent {
+        let mut s = rivet_cal::Store::open(&store::instance_dir(&data, &g.instance).join("calendars"));
+        s.calendars.retain(|c| c.id == g.thing);
+        stores.push((s, Some(&g.by)));
+    }
     let instant = |t: chrono::NaiveDateTime| Local.from_local_datetime(&t).earliest().map(|t| t.with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_else(|| t.format("%Y-%m-%dT%H:%M:%S").to_string());
-    let events: Vec<Value> = store
-        .occurrences(from, to, &[])
-        .iter()
-        .filter_map(|o| {
+    let (mut calendars, mut events) = (Vec::new(), Vec::new());
+    for (store, by) in &stores {
+        let first = calendars.len();
+        calendars.extend(store.calendars.iter().map(|c| json!({ "name": c.name, "color": c.color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")), "shared_by": by })));
+        events.extend(store.occurrences(from, to, &[]).iter().filter_map(|o| {
             let ev = store.event(o)?;
             if ev.cancelled() {
                 return None;
@@ -746,9 +893,9 @@ async fn agenda(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Result<
             } else {
                 (instant(o.start), instant(o.end))
             };
-            Some(json!({ "calendar": o.cal, "summary": ev.summary, "location": ev.location, "start": start, "end": end, "all_day": o.all_day }))
-        })
-        .collect();
+            Some(json!({ "calendar": first + o.cal, "summary": ev.summary, "location": ev.location, "start": start, "end": end, "all_day": o.all_day }))
+        }));
+    }
     Ok(Json(json!({ "from": from.to_string(), "days": days, "calendars": calendars, "events": events })))
 }
 
@@ -974,5 +1121,177 @@ mod tests {
         let trip = events.iter().find(|e| e["summary"] == "Trip").unwrap();
         assert_eq!((trip["start"].as_str(), trip["all_day"].as_bool()), (Some("2026-12-04"), Some(true)));
         assert_eq!(call(&addr, "GET", "/api/v1/calendar", &[], None).0, 401);
+    }
+
+    /// A share's invite, used by someone new: they join as a guest. Gives their token and the share.
+    fn join_share(addr: &str, by: &str, share: Value, name: &str) -> (String, Value) {
+        let (s, _, inv) = call(addr, "POST", "/api/v1/shares", &[("Authorization", by)], Some(share));
+        assert_eq!(s, 201, "{inv}");
+        let (_, _, look) = call(addr, "POST", "/api/v1/join/look", &[], Some(json!({ "code": inv["code"] })));
+        assert_eq!(look["role"], "guest");
+        let (s, _, joined) = call(addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": name, "device": "Laptop" })));
+        assert_eq!(s, 201, "{joined}");
+        let auth = bearer(&joined["token"]);
+        let (_, _, shares) = call(addr, "GET", "/api/v1/shares", &[("Authorization", &auth)], None);
+        (auth, shares["with_me"][0].clone())
+    }
+
+    fn sync(addr: &str, auth: &str, path: &str, token: &str) -> (u16, String) {
+        let ask = format!(r#"<d:sync-collection xmlns:d="DAV:"><d:sync-token>{token}</d:sync-token><d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop></d:sync-collection>"#);
+        let (s, _, body) = raw(addr, "REPORT", path, &[("Authorization", auth)], &ask);
+        (s, body)
+    }
+
+    fn token_of(body: &str) -> String {
+        body.rsplit_once("<d:sync-token>").unwrap().1.split_once('<').unwrap().0.to_string()
+    }
+
+    #[test]
+    fn a_shared_calendar_is_in_the_guests_home_to_read_or_edit_and_nothing_else_is() {
+        let (addr, code, data) = start_in("dav-shares");
+        let aaron = owner(&addr, &code);
+        raw(&addr, "PROPFIND", "/dav/calendars/", &[("Authorization", &aaron), ("Depth", "1")], "");
+        raw(&addr, "PROPFIND", "/dav/contacts/", &[("Authorization", &aaron), ("Depth", "1")], "");
+        let mk = r#"<d:mkcol xmlns:d="DAV:"><d:set><d:prop><d:displayname>Work</d:displayname></d:prop></d:set></d:mkcol>"#;
+        assert_eq!(raw(&addr, "MKCOL", "/dav/calendars/work/", &[("Authorization", &aaron)], mk).0, 201);
+        assert_eq!(raw(&addr, "PUT", "/dav/calendars/work/standup-1.ics", &[("Authorization", &aaron)], EVENT).0, 201);
+        assert_eq!(raw(&addr, "PUT", "/dav/calendars/personal/secret.ics", &[("Authorization", &aaron)], &EVENT.replace("Standup", "Secret")).0, 201);
+        assert_eq!(raw(&addr, "PUT", "/dav/contacts/contacts/sam-1.vcf", &[("Authorization", &aaron)], CARD).0, 201);
+
+        // The Shares page offers Aaron's calendars and address books by name.
+        let (_, _, list) = call(&addr, "GET", "/api/v1/shares", &[("Authorization", &aaron)], None);
+        assert_eq!(list["calendars"], json!([{ "id": "personal", "name": "Personal" }, { "id": "work", "name": "Work" }]));
+        assert_eq!(list["address_books"], json!([{ "id": "contacts", "name": "Contacts" }]));
+        assert_eq!(call(&addr, "POST", "/api/v1/shares", &[("Authorization", &aaron)], Some(json!({ "kind": "calendar", "thing": "nope", "access": "read", "name": "x" }))).0, 404);
+        assert_eq!(call(&addr, "POST", "/api/v1/shares", &[("Authorization", &aaron)], Some(json!({ "kind": "contacts", "thing": "work", "access": "read", "name": "x" }))).0, 404);
+
+        // Sam joins as a guest with Work to read: it's in their home, named for the share.
+        let (sam, share) = join_share(&addr, &aaron, json!({ "kind": "calendar", "thing": "work", "access": "read", "name": "Sam" }), "Sam");
+        assert_eq!((share["name"].as_str(), share["kind"].as_str(), share["by"].as_str()), (Some("Work"), Some("calendar"), Some("Aaron")));
+        let id = share["id"].as_str().unwrap().to_string();
+        let col = format!("/dav/calendars/@{id}/");
+        let item = format!("{col}standup-1.ics");
+        let sa = [("Authorization", sam.as_str()), ("Depth", "1")];
+        let (s, _, body) = raw(&addr, "PROPFIND", "/dav/calendars/", &sa, "");
+        assert_eq!(s, 207);
+        assert!(body.contains(&col) && body.contains("<d:displayname>Work (Aaron)</d:displayname>"), "{body}");
+        assert!(!body.contains("personal") && !body.contains("/work/"), "{body}");
+        let (_, _, body) = raw(&addr, "PROPFIND", "/dav/contacts/", &sa, "");
+        assert!(!body.contains("/dav/contacts/contacts/"), "{body}");
+        let privs = r#"<d:propfind xmlns:d="DAV:"><d:prop><d:current-user-privilege-set/></d:prop></d:propfind>"#;
+        let (_, _, body) = raw(&addr, "PROPFIND", &col, &[("Authorization", &sam), ("Depth", "0")], privs);
+        assert!(body.contains(READ_ONLY), "{body}");
+        let (s, _, body) = raw(&addr, "GET", &item, &[("Authorization", &sam)], "");
+        assert_eq!((s, body.as_str()), (200, EVENT));
+        let (s, body) = sync(&addr, &sam, &col, "");
+        assert!(s == 207 && body.contains("standup-1.ics"), "{body}");
+        let since = token_of(&body);
+        let (_, _, agenda) = call(&addr, "GET", "/api/v1/calendar?from=2026-12-01&days=7", &[("Authorization", &sam)], None);
+        assert_eq!(agenda["calendars"], json!([{ "name": "Work", "color": null, "shared_by": "Aaron" }]));
+        assert_eq!(agenda["events"][0]["summary"], "Standup");
+
+        // To read: no changes, each refused with a plain message.
+        let (s, head, body) = raw(&addr, "PUT", &format!("{col}new.ics"), &[("Authorization", &sam)], EVENT);
+        assert_eq!(s, 403);
+        assert!(header(&head, "content-type").unwrap().starts_with("text/plain") && body.contains("Aaron shared this calendar with you to read only"), "{body}");
+        assert_eq!(raw(&addr, "PUT", &item, &[("Authorization", &sam)], EVENT).0, 403);
+        assert_eq!(raw(&addr, "DELETE", &item, &[("Authorization", &sam)], "").0, 403);
+        assert_eq!(raw(&addr, "DELETE", &col, &[("Authorization", &sam)], "").0, 403);
+        assert_eq!(raw(&addr, "PROPPATCH", &col, &[("Authorization", &sam)], r#"<d:propertyupdate xmlns:d="DAV:"><d:set><d:prop><d:displayname>Mine</d:displayname></d:prop></d:set></d:propertyupdate>"#).0, 403);
+        assert_eq!(raw(&addr, "MKCOL", "/dav/calendars/mine/", &[("Authorization", &sam)], "").0, 403);
+        assert_eq!(raw(&addr, "MKCOL", "/dav/calendars/@mine/", &[("Authorization", &aaron)], "").0, 405);
+
+        // Nothing else of Aaron's: not his other calendar, his address book or another's share.
+        for path in ["/dav/calendars/personal/secret.ics", "/dav/calendars/work/standup-1.ics", "/dav/contacts/contacts/sam-1.vcf", "/dav/calendars/@nope/standup-1.ics"] {
+            assert_eq!(raw(&addr, "GET", path, &[("Authorization", &sam)], "").0, 404, "{path}");
+        }
+        assert_eq!(raw(&addr, "GET", &item, &[("Authorization", &aaron)], "").0, 404, "a share is the guest's address, not the sharer's");
+
+        // Sam's calendar app signs in with Sam's own app password.
+        let (s, _, pw) = call(&addr, "POST", "/api/v1/app-passwords", &[("Authorization", &sam)], Some(json!({ "name": "Thunderbird" })));
+        assert_eq!(s, 201, "{pw}");
+        let basic = format!("Basic {}", crate::engines::base64(format!("Sam:{}", pw["password"].as_str().unwrap()).as_bytes()));
+        assert_eq!(raw(&addr, "GET", &item, &[("Authorization", &basic)], "").0, 200);
+        // Rivet Calendar finds it at /dav, as its accounts do, and keeps it read only.
+        let login = rivet_cal::caldav::Login { user: "Sam".into(), pass: pw["password"].as_str().unwrap().into(), token: String::new() };
+        let found = rivet_cal::caldav::discover(&format!("http://{addr}/dav/"), &login).unwrap();
+        assert_eq!(found.iter().map(|r| (r.name.as_str(), r.read_only)).collect::<Vec<_>>(), [("Work (Aaron)", true)]);
+
+        // To edit: Sam's change lands in Aaron's calendar, and both syncs see it.
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/shares/{id}"), &[("Authorization", &aaron)], Some(json!({ "access": "edit" }))).0, 204);
+        let (_, _, body) = raw(&addr, "PROPFIND", &col, &[("Authorization", &sam), ("Depth", "0")], privs);
+        assert!(!body.contains(READ_ONLY), "{body}");
+        assert!(!rivet_cal::caldav::discover(&format!("http://{addr}/dav/"), &login).unwrap()[0].read_only);
+        let lunch = EVENT.replace("standup-1", "lunch-1").replace("Standup", "Lunch");
+        assert_eq!(raw(&addr, "PUT", &format!("{col}lunch-1.ics"), &[("Authorization", &basic)], &lunch).0, 201);
+        assert_eq!(raw(&addr, "GET", "/dav/calendars/work/lunch-1.ics", &[("Authorization", &aaron)], "").2, lunch);
+        let (_, body) = sync(&addr, &sam, &col, &since);
+        assert!(body.contains("lunch-1.ics") && !body.contains("standup-1.ics"), "{body}");
+        let (_, body) = sync(&addr, &aaron, "/dav/calendars/work/", &since);
+        assert!(body.contains("lunch-1.ics"), "the journal is the sharer's: {body}");
+        assert_eq!(raw(&addr, "DELETE", &format!("{col}lunch-1.ics"), &[("Authorization", &sam)], "").0, 204);
+        assert_eq!(raw(&addr, "GET", "/dav/calendars/work/lunch-1.ics", &[("Authorization", &aaron)], "").0, 404);
+
+        // Aaron stops sharing: gone from Sam's home at once.
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/shares/{id}"), &[("Authorization", &aaron)], None).0, 204);
+        assert_eq!(raw(&addr, "GET", &item, &[("Authorization", &basic)], "").0, 404);
+        assert_eq!(sync(&addr, &sam, &col, &since).0, 404);
+        let (_, _, body) = raw(&addr, "PROPFIND", "/dav/calendars/", &sa, "");
+        assert!(!body.contains('@'), "{body}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_shared_address_book_ends_when_left_and_changes_count_toward_the_sharer() {
+        let (addr, code, data) = start_in("dav-share-rules");
+        let aaron = owner(&addr, &code);
+        let (_, _, inv) = call(&addr, "POST", "/api/v1/invites", &[("Authorization", &aaron)], Some(json!({ "name": "Kim", "limits": { "storage": 20000 } })));
+        let (_, _, kim) = call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": "Kim", "device": "Desk" })));
+        let kim = bearer(&kim["token"]);
+        raw(&addr, "PROPFIND", "/dav/contacts/", &[("Authorization", &kim), ("Depth", "1")], "");
+        raw(&addr, "PROPFIND", "/dav/contacts/", &[("Authorization", &aaron), ("Depth", "1")], "");
+        assert_eq!(raw(&addr, "PUT", "/dav/contacts/contacts/sam-1.vcf", &[("Authorization", &kim)], CARD).0, 201);
+
+        // Kim shares her address book with Aaron, a teammate, to edit: it's beside his own.
+        let (_, _, list) = call(&addr, "GET", "/api/v1/shares", &[("Authorization", &kim)], None);
+        let aaron_id = list["people"].as_array().unwrap().iter().find(|p| p["name"] == "Aaron").unwrap()["id"].as_str().unwrap().to_string();
+        let (s, _, made) = call(&addr, "POST", "/api/v1/shares", &[("Authorization", &kim)], Some(json!({ "kind": "contacts", "thing": "contacts", "access": "edit", "person": aaron_id })));
+        assert_eq!(s, 201, "{made}");
+        assert_eq!(made["name"], "Contacts");
+        let id = made["id"].as_str().unwrap().to_string();
+        let col = format!("/dav/contacts/@{id}/");
+        let (_, _, body) = raw(&addr, "PROPFIND", "/dav/contacts/", &[("Authorization", &aaron), ("Depth", "1")], "");
+        assert!(body.contains("/dav/contacts/contacts/") && body.contains(&col) && body.contains("Contacts (Kim)"), "{body}");
+        let lee = CARD.replace("sam-1", "lee-1").replace("Sam Rivera", "Lee Park");
+        assert_eq!(raw(&addr, "PUT", &format!("{col}lee-1.vcf"), &[("Authorization", &aaron)], &lee).0, 201);
+        assert_eq!(raw(&addr, "GET", "/dav/contacts/contacts/lee-1.vcf", &[("Authorization", &kim)], "").2, lee);
+
+        // Once Kim's Rivet Cloud is full, nothing more goes in, whoever writes it.
+        let big = CARD.replace("sam-1", "big-1").replace("Sam Rivera", &"x".repeat(30000));
+        assert_eq!(raw(&addr, "PUT", "/dav/contacts/contacts/big-1.vcf", &[("Authorization", &kim)], &big).0, 201);
+        for i in std::fs::read_dir(data.join("instances")).unwrap().flatten() {
+            crate::people::remeasure(&i.file_name().to_string_lossy());
+        }
+        let (s, _, body) = raw(&addr, "PUT", &format!("{col}more.vcf"), &[("Authorization", &aaron)], CARD);
+        assert_eq!(s, 403);
+        assert!(body.contains("Kim's Rivet Cloud is full"), "{body}");
+        assert_eq!(raw(&addr, "PUT", "/dav/contacts/contacts/mine.vcf", &[("Authorization", &aaron)], CARD).0, 201, "Aaron's own still has room");
+
+        // Aaron leaves it: gone at once, Kim's address book as it was.
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/shares/{id}"), &[("Authorization", &aaron)], None).0, 204);
+        assert_eq!(raw(&addr, "GET", &format!("{col}lee-1.vcf"), &[("Authorization", &aaron)], "").0, 404);
+        assert_eq!(raw(&addr, "GET", "/dav/contacts/contacts/lee-1.vcf", &[("Authorization", &kim)], "").0, 200);
+
+        // Kim shares it with a guest; removing Kim ends it.
+        let (sam, share) = join_share(&addr, &kim, json!({ "kind": "contacts", "thing": "contacts", "access": "read", "name": "Sam" }), "Sam");
+        let col = format!("/dav/contacts/@{}/", share["id"].as_str().unwrap());
+        assert_eq!(raw(&addr, "GET", &format!("{col}sam-1.vcf"), &[("Authorization", &sam)], "").0, 200);
+        let (_, _, people) = call(&addr, "GET", "/api/v1/people", &[("Authorization", &aaron)], None);
+        let kim_id = people["people"].as_array().unwrap().iter().find(|p| p["name"] == "Kim").unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/people/{kim_id}"), &[("Authorization", &aaron)], None).0, 204);
+        assert_eq!(raw(&addr, "GET", &format!("{col}sam-1.vcf"), &[("Authorization", &sam)], "").0, 404);
+        let (_, _, body) = raw(&addr, "PROPFIND", "/dav/contacts/", &[("Authorization", &sam), ("Depth", "1")], "");
+        assert!(!body.contains('@'), "{body}");
+        let _ = std::fs::remove_dir_all(&data);
     }
 }

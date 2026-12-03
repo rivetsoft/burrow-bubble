@@ -551,15 +551,15 @@ impl Cloud {
 
     /// The name and instance of the person a user name and app password sign in as, for /dav
     /// only. The user name is the person's name, in any case.
-    pub fn app_password_login(&mut self, user: &str, password: &str, now: i64) -> Result<(String, Option<String>), Error> {
+    pub fn app_password_login(&mut self, user: &str, password: &str, now: i64) -> Result<(String, String, Option<String>), Error> {
         let key = user.trim().to_lowercase();
         self.password_misses.entry(key.clone()).or_default().check(now)?;
-        let found: Option<(String, Option<String>, String)> = self.db.query_row("SELECT a.id, p.instance, p.name FROM app_passwords a JOIN people p ON p.id = a.person WHERE a.digest = ?1", [hash(password.trim())], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+        let found: Option<(String, Option<String>, String, String)> = self.db.query_row("SELECT a.id, p.instance, p.name, p.id FROM app_passwords a JOIN people p ON p.id = a.person WHERE a.digest = ?1", [hash(password.trim())], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
         match found {
-            Some((id, instance, name)) if name.to_lowercase() == key => {
+            Some((id, instance, name, person)) if name.to_lowercase() == key => {
                 self.password_misses.remove(&key);
                 self.db.execute("UPDATE app_passwords SET last_used = ?1 WHERE id = ?2", params![now, id])?;
-                Ok((name, instance))
+                Ok((person, name, instance))
             }
             _ => {
                 self.password_misses.entry(key).or_default().miss(now, MISSES);
