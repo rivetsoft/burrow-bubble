@@ -1,0 +1,14 @@
+# For plain Docker Compose, with compose.activepieces.yaml: Rivet Cloud on this machine at
+# http://127.0.0.1:8080 and Activepieces at http://127.0.0.1:8081.
+#
+#   docker compose -f compose.activepieces.yaml -f compose.activepieces.local.yaml up -d
+#
+# Put HTTPS in front of both, and set ACTIVEPIECES_URL to Activepieces' https address: Rivets
+# sign in to it only over https. Coolify doesn't need this file.
+services:
+  rivet-cloud:
+    ports:
+      - "127.0.0.1:${RIVET_CLOUD_PORT:-8080}:8080"
+  activepieces:
+    ports:
+      - "127.0.0.1:${ACTIVEPIECES_PORT:-8081}:80"

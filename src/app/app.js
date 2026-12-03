@@ -216,6 +216,13 @@ async function boot() {
       openMark("", { name: shared.get("title") || "", url });
     }
   }
+  // Back from signing in to an integration: its page, with what went wrong if something did.
+  if (location.hash.startsWith("#integrations")) {
+    const said = decodeURIComponent(location.hash.slice("#integrations=".length));
+    history.replaceState(null, "", location.pathname + location.search);
+    openPage("integrations");
+    P.error = said;
+  }
   // A notification opened the app: show its conversation.
   const linked = location.hash.startsWith("#conv=") ? decodeURIComponent(location.hash.slice(6)) : "";
   if (linked) {

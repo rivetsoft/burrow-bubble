@@ -417,6 +417,44 @@ Behind Caddy or another proxy, add `--trusted-proxies 1` (or `RIVET_CLOUD_TRUSTE
 wrong pairing code locks out the client's address and not the proxy's, which is everyone's. Leave
 it out when nothing stands in front, or a client could claim any address.
 
+## Activepieces
+
+[Activepieces](https://www.activepieces.com) Community, which is MIT-licensed, can run beside the
+server and give your Rivets its hundreds of apps through its MCP server. It's optional, and it
+runs on your server: Rivetsoft runs nothing for it.
+
+1. Use [`deploy/compose.activepieces.yaml`](deploy/compose.activepieces.yaml) in place of
+   `compose.yaml`. It's the same Rivet Cloud with an `activepieces` service added. In Coolify,
+   paste it in and give the `activepieces` service a domain of its own. Without Coolify, set
+   `ACTIVEPIECES_URL` to the https address Activepieces is reached at, and add
+   `compose.activepieces.local.yaml` to publish both on this machine behind your proxy.
+2. Open Activepieces at its address and make its account.
+3. In Rivet Cloud, under Preferences, Integrations, add Activepieces and sign in to it; or do the
+   same in Riveting on a computer paired with the server. The sign-in asks which Activepieces
+   project your Rivets use.
+4. Connect apps in Activepieces. Your Rivets use those connections, and ask you before a change.
+
+**Its own OAuth apps are off.** By default Activepieces signs in to apps such as Gmail or Slack
+through OAuth apps of Activepieces' own, which sends each sign-in and every token refresh after
+it through Activepieces' cloud. The compose file turns that off (`AP_CLOUD_AUTH_ENABLED=false`),
+so connections and their tokens stay on your server. An app that signs in then needs an OAuth app
+you make at that service: Activepieces' connection form asks for its client ID and secret, and
+shows the redirect URL to give it. Apps that take a key, and apps with no sign-in, need nothing
+more. Telemetry is off too.
+
+**What it needs.** One container, with its database and queue inside it, kept in the
+`activepieces-data` volume, including the key it encrypts connections with. The compose file
+allows it 2 GB and one processor; set `ACTIVEPIECES_MEMORY` and `ACTIVEPIECES_CPUS` to change
+that. The server learns its address from `RIVET_CLOUD_ACTIVEPIECES_URL`, which the compose file
+sets, and says in its log at start where Activepieces is. On the Integrations page it says when
+Activepieces doesn't answer.
+
+**How Rivets reach it.** The server signs in to Activepieces' MCP server the way MCP's
+authorization spec asks, and keeps the sign-in encrypted like a key, so it needs
+`RIVET_CLOUD_SECRET_KEY` set. It renews the sign-in itself; a Rivet's tool server only ever gets
+the current access token. Riveting on a computer signs in to the same Activepieces in your browser
+and keeps its sign-in in your keyring.
+
 ## Rivets on the server
 
 The server runs each Rivet's provider, the `claude`, `codex` or `grok` command, the way Riveting

@@ -63,6 +63,9 @@ RIVET_CLOUD_ATTACHMENT_MB
 RIVET_CLOUD_SECRET_KEY
           A long random secret the server seals integration keys with. Without it the server
           keeps no keys. Keep it out of the data folder, and keep it: changing it loses the keys.
+RIVET_CLOUD_ACTIVEPIECES_URL
+          Where Activepieces runs beside the server, as an https address, so the Rivets can use
+          its apps. compose.activepieces.yaml sets it.
 ";
 
 fn main() {

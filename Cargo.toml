@@ -36,3 +36,5 @@ chrono = "0.4.45"
 rivet-marks = { path = "../../crates/rivet-marks" }
 # Integrations: the same catalog, records and tool server as Riveting on a computer.
 rivet-integrations = { path = "../../crates/rivet-integrations" }
+# HTTP through curl and URL encoding, for signing in to Activepieces from the web app.
+rivet-accounts = { path = "../../crates/rivet-accounts" }
