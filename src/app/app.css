@@ -357,6 +357,80 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .nform { flex: 1; min-height: 0; }
 .nform textarea { flex: 1; min-height: 260px; resize: none; font: 15px/1.5 var(--mono); }
 
+/* Notes' Todos: the vault's super todos as a list in sections, or a board of three columns. */
+.i.xs { width: 13px; height: 13px; }
+.tentry > .i { color: var(--link); }
+.tbar { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--chrome); border-bottom: var(--line-w) solid var(--line); flex: none; }
+[data-look="retro"] .tbar { border-bottom: 2px solid var(--outline); }
+.tfilters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tsel { width: auto; min-height: 36px; padding: 6px 34px 6px 10px; font-size: 14px; }
+.ttags { display: flex; flex-wrap: wrap; gap: 6px; }
+.ttags .chip { border: 0; cursor: pointer; }
+.ttags .chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.tview button { display: grid; place-items: center; padding: 6px 10px; color: var(--weak); }
+.tgroups { padding-bottom: 4px; }
+.wide .tgroups { max-width: 960px; padding: 0 8px; }
+.tgroups .hd.late { color: var(--bad); }
+[data-look="retro"] .tgroups .hd.late > .t { background: #c01c28; color: #fff; }
+.trow { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 4px 12px; }
+.trow:hover { background: var(--faint); }
+.tbox { flex: none; position: relative; width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border-radius: var(--r-xs); border: 1.5px solid var(--weak); background: none; color: var(--on-accent); }
+.tbox:hover:not([disabled]) { border-color: var(--accent); }
+.tbox.done { background: var(--accent); border-color: var(--accent); }
+.tbox.doing { border-color: var(--accent); }
+.tbox.doing::after { content: ""; position: absolute; left: 3px; top: 3px; bottom: 3px; width: 6px; border-radius: 1px; background: var(--accent); }
+.tbox[disabled] { cursor: default; opacity: .6; }
+[data-look="retro"] .tbox { border: 2px solid var(--outline); box-shadow: 2px 2px 0 var(--hard); }
+.tmain { flex: 1; min-width: 0; padding: 6px 0; border: 0; background: none; color: inherit; text-align: left; }
+.tmain .ttl { font-weight: 500; color: var(--strong); }
+.tmain .sub { font-size: 13px; color: var(--weak); }
+.done > .tmain .ttl, .tcard.done .tmain .ttl { color: var(--weak); text-decoration: line-through; font-weight: 400; }
+.tmeta { flex: none; display: flex; align-items: center; gap: 6px; }
+.tdue, .tprio { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 12px; font-size: 12.5px; font-weight: 500; white-space: nowrap; color: var(--fg); background: color-mix(in srgb, currentColor 14%, transparent); }
+.tdue.late { color: var(--bad); }
+.tdue.today { color: var(--link); }
+.tdue.soon, .tprio.p2, .tflag.p2 { color: #e5a50a; }
+[data-theme="light"] .tdue.soon, [data-theme="light"] .tprio.p2, [data-theme="light"] .tflag.p2 { color: #9a6a00; }
+.tdue.done { color: var(--weak); }
+.tprio.p3, .tflag.p3 { color: var(--bad); }
+.tprio.p1, .tflag.p1 { color: var(--info); }
+.tflag { display: grid; place-items: center; width: 20px; }
+.tflag .i, .tprio .i { fill: currentColor; }
+[data-look="retro"] .tdue, [data-look="retro"] .tprio { border-radius: var(--r-xs); border: 1.5px solid currentColor; font: 600 11px/1 var(--mono); height: 22px; }
+.scroll.tboard { overflow-x: auto; }
+.tcols { display: flex; align-items: flex-start; gap: 12px; padding: 12px; }
+.tcol { flex: 1 1 0; min-width: 240px; display: flex; flex-direction: column; gap: 10px; padding: 10px; border-radius: var(--r-md); background: var(--faint); border: 1.5px solid transparent; }
+.tcol.over { border-color: var(--accent); }
+[data-look="retro"] .tcol { border: 2px solid var(--outline); background: var(--chrome); }
+[data-look="retro"] .tcol.over { border-color: var(--pink); box-shadow: var(--lift-sm) var(--lift-sm) 0 var(--hard); }
+.tcol-hd { display: flex; align-items: center; gap: 8px; padding: 2px 2px 0; font-size: 14px; }
+.tcol-hd .ttl { font-weight: 600; color: var(--strong); }
+.tcol-hd .sub { color: var(--weak); font-size: 13px; }
+[data-look="retro"] .tcol-hd .ttl { font-family: var(--mono); font-size: 13px; }
+.tstate { position: relative; width: 14px; height: 14px; border-radius: 3px; border: 1.5px solid var(--weak); flex: none; }
+.tstate.s1::after { content: ""; position: absolute; left: 2px; top: 2px; bottom: 2px; width: 4px; border-radius: 1px; background: var(--weak); }
+.tstate.s2 { background: var(--accent); border-color: var(--accent); }
+.tcards { display: flex; flex-direction: column; gap: 8px; }
+.tnone { margin: 4px 2px 8px; }
+.tcard { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: var(--r-md); background: var(--surface); border: var(--line-w) solid var(--line); cursor: grab; }
+.tcard:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); }
+.tcard:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tcard.dragging { opacity: .5; }
+[data-look="retro"] .tcard { border: 2px solid var(--outline); border-radius: var(--r-xs); box-shadow: 3px 3px 0 var(--hard); }
+.tcard-top { display: flex; align-items: flex-start; gap: 10px; }
+.tcard-top .tbox { margin-top: 6px; }
+.tcard .tmain { padding: 4px 0 0; }
+.tcard .tmain .ttl { overflow-wrap: anywhere; }
+.tcard .tmeta, .ttags-in { flex-wrap: wrap; padding-left: 32px; }
+.ttags-in { display: flex; gap: 4px; }
+.ttag { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--tint); color: var(--link); }
+[data-look="retro"] .ttag { border-radius: var(--r-xs); font-family: var(--mono); font-size: 11px; }
+@media (max-width: 899.98px) {
+  .scroll.tboard { scroll-snap-type: x mandatory; }
+  .tcols { width: max-content; }
+  .tcol { flex: none; width: min(320px, calc(100vw - 48px)); scroll-snap-align: start; }
+}
+
 
 /* The wide window: the ribbon of apps down the left edge, Preferences at its foot, and each app
    in panes side by side. */
