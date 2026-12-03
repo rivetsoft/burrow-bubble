@@ -21,6 +21,7 @@ mod notes;
 mod people;
 mod push;
 mod riveting;
+mod routines;
 mod settings;
 mod shares;
 mod store;
@@ -120,6 +121,7 @@ fn serve(data: PathBuf, listen: &str, proxies: usize) -> Result<(), String> {
         let listener = tokio::net::TcpListener::bind(listen).await.map_err(|e| format!("Couldn't listen on {listen}: {e}"))?;
         eprintln!("Rivet Cloud {VERSION} is listening on {listen}, with its data in {}.", data.display());
         shared.lock().unwrap_or_else(|e| e.into_inner()).announce_setup();
+        rivetings.open_scheduled(&shared);
         // What removed people left is deleted after 30 days, and old audit lines after 90.
         let sweeping = shared.clone();
         tokio::spawn(async move {

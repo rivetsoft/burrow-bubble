@@ -37,7 +37,7 @@ const MOVE_LIMIT: usize = 100 * 1024 * 1024;
 
 /// What Move and Bring Back carry: Riveting's files, without each Rivet's engine folder, which
 /// is that engine's own and is made again where the Rivet runs.
-const MOVED: &[&str] = &["rivets.conf", "computers.conf", "chats", "rooms", "sides", "tasks", "seen", "layout", "memory", "files", "rivets", "offers", "faces"];
+const MOVED: &[&str] = &["rivets.conf", "computers.conf", "chats", "rooms", "sides", "tasks", "seen", "layout", "memory", "files", "rivets", "offers", "faces", rivet_team::routines::FILE];
 
 /// Events kept for a client that reconnects.
 const KEPT: usize = 1000;
@@ -173,6 +173,24 @@ impl Rivetings {
         self.stopping.send_replace(true);
     }
 
+    /// Opens every instance with a routine that will run, so routines run whether or not a
+    /// device is connected. Called once the server is up.
+    pub fn open_scheduled(&self, cloud: &crate::http::Shared) {
+        let people: Vec<(String, String, String)> = {
+            let c = lock_cloud(cloud);
+            let Ok(mut q) = c.db().prepare("SELECT instance, id, name FROM people WHERE instance IS NOT NULL AND left_at IS NULL") else { return };
+            q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+        };
+        for (instance, person, name) in people {
+            let data = crate::store::instance_dir(&self.data, &instance).join("riveting");
+            if rivet_team::routines::Book::read(&data).next_due().is_some()
+                && let Err(e) = self.open(&instance, &person, &name)
+            {
+                eprintln!("Rivet Cloud: opening {name}'s Riveting for its routines: {e:?}");
+            }
+        }
+    }
+
     /// Closes an instance whose person was removed or left: its engines stop.
     pub fn close(&self, id: &str) {
         lock(&self.open).remove(id);
@@ -186,7 +204,7 @@ impl Rivetings {
     /// An instance's Riveting, opened as its person's (`person` by id, `name` as the Rivets
     /// call them), whoever asks first: a room shared with someone is reached through it too, and
     /// still notifies and answers as its owner's.
-    fn open(&self, id: &str, person: &str, name: &str) -> Result<Arc<Instance>, Error> {
+    pub(crate) fn open(&self, id: &str, person: &str, name: &str) -> Result<Arc<Instance>, Error> {
         let mut open = lock(&self.open);
         if let Some(i) = open.get(id) {
             return Ok(i.clone());
@@ -242,10 +260,10 @@ type Alert = Box<dyn Fn(String, String, String, String, bool) + Send>;
 
 /// What the instance's thread owns.
 pub struct Place {
-    desk: Desk,
-    team: Team,
-    data: PathBuf,
-    events: Arc<Events>,
+    pub(crate) desk: Desk,
+    pub(crate) team: Team,
+    pub(crate) data: PathBuf,
+    pub(crate) events: Arc<Events>,
     /// Each conversation's lines as the clients last heard them, by key.
     shown: HashMap<String, Vec<Line>>,
     /// The chats and rooms with a turn running, by key.
@@ -253,8 +271,13 @@ pub struct Place {
     /// Each Rivet's open request to the person (an `ask` or `missing` event), by its id, sent
     /// again to every device that connects until it's answered.
     asks: BTreeMap<String, Value>,
-    alert: Alert,
+    pub(crate) alert: Alert,
     pub(crate) integrations: crate::integrations::Held,
+    /// The routines, run by this thread when due ([`crate::routines`]).
+    pub(crate) book: rivet_team::routines::Book,
+    pub(crate) hooks: crate::routines::Hooks,
+    /// Routines Rivets suggested, waiting as cards until saved or dismissed.
+    pub(crate) proposals: Vec<Value>,
 }
 
 impl Instance {
@@ -286,7 +309,10 @@ impl Instance {
         read.extend(paths.read_by_tools());
         let confine = rivet_engine::Confine { hide: vec![root.to_path_buf()], open: Vec::new(), read, required: confinement_required() };
         let jobs = Jobs { providers: Providers::default(), data: data.clone(), signins: signins.clone(), engines, integrations: paths, confine };
-        let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations };
+        let (mut book, mut hooks) = (rivet_team::routines::Book::read(&data), crate::routines::Hooks::read(&data));
+        book.interrupted("The server stopped before it finished.");
+        hooks.interrupted("The server stopped before it finished.");
+        let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations, book, hooks, proposals: Vec::new() };
         place.shown = place.convs().into_iter().map(|c| (c.key(), place.desk.lines(&c).to_vec())).collect();
         std::thread::Builder::new().name("riveting".into()).spawn(move || place.run(rx, jobs)).map_err(|e| Error::Internal(format!("starting Riveting: {e}")))?;
         Ok(Instance { tx, events, signins })
@@ -319,13 +345,26 @@ fn line_json(l: &Line) -> Value {
         "files": l.files,
         "aside": l.aside.as_ref().map(|a| json!({ "conv": Conv::Side(a.side.clone()).key(), "from": a.from })),
         "noted": l.noted.as_ref().map(|n| json!({ "whose": n.whose, "text": n.text, "undone": n.undone })),
+        "run": l.run,
     })
 }
 
 impl Place {
     fn run(mut self, rx: mpsc::Receiver<Cmd>, jobs: Jobs) {
         let pick = |r: &Rivet| jobs.job(r);
-        while let Ok(cmd) = rx.recv() {
+        loop {
+            // Wakes for the next routine, and at least each minute, so a changed clock is noticed.
+            let wait = self.book.next_due().map_or(60, |t| (t - now()).clamp(0, 60)) as u64;
+            let cmd = match rx.recv_timeout(std::time::Duration::from_secs(wait)) {
+                Ok(cmd) => Some(cmd),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            };
+            self.run_due(&pick);
+            let Some(cmd) = cmd else {
+                self.publish();
+                continue;
+            };
             match cmd {
                 Cmd::Call(call, back) => {
                     let answer = call(&mut self, &pick);
@@ -405,6 +444,9 @@ impl Place {
         self.shown = self.convs().into_iter().map(|c| (c.key(), self.desk.lines(&c).to_vec())).collect();
         self.busy.clear();
         self.asks.clear();
+        self.book = rivet_team::routines::Book::read(&self.data);
+        self.hooks = crate::routines::Hooks::read(&self.data);
+        self.proposals.clear();
         self.events.send(json!({ "type": "reload" }));
     }
 
@@ -434,14 +476,17 @@ impl Place {
         Ok(out)
     }
 
-    fn save(&self) {
+    pub(crate) fn save(&self) {
         if let Err(e) = store::write_data(&self.desk, &self.data) {
             eprintln!("Rivet Cloud: saving Riveting's files failed: {e}");
         }
     }
 
-    fn notices(&mut self, notices: Vec<Notice>) {
+    pub(crate) fn notices(&mut self, notices: Vec<Notice>) {
         for n in notices {
+            if crate::routines::notice(self, &n) {
+                continue;
+            }
             let event = match n {
                 Notice::Ended(conv, i) => {
                     let Some(line) = self.desk.lines(&conv).get(i) else { continue };
@@ -485,6 +530,7 @@ impl Place {
                 Notice::Refused(name, detail) => json!({ "type": "refused", "name": name, "detail": detail }),
                 // The phone app has no integration card yet; it hears that one was asked for.
                 Notice::Integration(rivet, conv, p) => json!({ "type": "integration", "rivet": rivet, "conv": conv.key(), "name": p.name, "why": p.why }),
+                Notice::Routine(..) | Notice::Ran { .. } => continue,
                 // A card on every device until it's answered on one, with a notification.
                 Notice::Offer(rivet, conv, id) => {
                     let name = self.desk.rivet(&rivet).map(|r| r.name.clone()).unwrap_or_else(|| rivet.clone());
@@ -983,6 +1029,9 @@ async fn delete_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): U
         }
         p.asked(&id, None);
         p.changed("rivets");
+        if p.book.drop_rivet(&id) | p.hooks.drop_rivet(&id) {
+            p.routines_changed();
+        }
         Ok(Value::Null)
     })
     .await?;
@@ -2380,6 +2429,106 @@ pub(crate) mod tests {
         let kept = std::fs::read_to_string(instance.join("riveting").join(&memory)).unwrap();
         assert!(!kept.contains("vegetarian") && kept.contains("trains"), "{kept}");
         assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/{}/lines/0/undo-note", conv.key()), &a, None).0, 404, "a line with no note");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// Sends raw bytes to a webhook's path, with extra headers. Returns the status and the head.
+    fn hook_post(addr: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> (u16, String) {
+        use std::io::Read;
+        let mut s = TcpStream::connect(addr).unwrap();
+        let mut req = format!("POST {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\nContent-Type: application/json\r\n", body.len());
+        for (k, v) in headers {
+            req.push_str(&format!("{k}: {v}\r\n"));
+        }
+        req.push_str("\r\n");
+        s.write_all(req.as_bytes()).unwrap();
+        let _ = s.write_all(body);
+        let mut reply = Vec::new();
+        let _ = s.read_to_end(&mut reply);
+        let reply = String::from_utf8_lossy(&reply).to_string();
+        let head = reply.split("\r\n\r\n").next().unwrap_or_default().to_string();
+        (head.get(9..12).and_then(|s| s.parse().ok()).unwrap_or(0), head)
+    }
+
+    #[test]
+    fn a_webhook_wakes_its_rivet_and_every_wrong_request_looks_the_same() {
+        let (addr, code, data) = start_in("riveting-hooks");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        fake_claude(&data, "Build 42 failed on the lint step.");
+        let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Builds", "model": "claude" }))).2;
+        let (id, conv) = (nova["id"].as_str().unwrap().to_string(), nova["conv"].as_str().unwrap().to_string());
+        let (status, _, made) = call(&addr, "POST", "/api/v1/riveting/hooks", &a, Some(json!({ "rivet": id, "name": "GitHub builds", "instruction": "When a build fails, tell me why.", "auth": "path" })));
+        assert_eq!(status, 201, "{made}");
+        let path = made["path"].as_str().unwrap().to_string();
+        let secret = made["secret"].as_str().unwrap();
+        assert!(path.ends_with(secret));
+        let listed = call(&addr, "GET", "/api/v1/riveting/routines", &a, None).2;
+        assert!(!listed.to_string().contains(secret), "the list never shows the secret");
+        let mut events = follow(&addr, &auth, None);
+        let (status, _) = hook_post(&addr, &path, &[("X-GitHub-Event", "workflow_run")], br#"{"conclusion":"failure"}"#);
+        assert_eq!(status, 202);
+        until(&mut events, |e| e["type"] == "idle" && e["conv"] == conv.as_str());
+        let lines = call(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/lines?from=0"), &a, None).2;
+        let said: Vec<(Value, Value)> = lines["lines"].as_array().unwrap().iter().map(|l| (l["line"]["text"].clone(), l["line"]["run"].clone())).collect();
+        assert_eq!(said[said.len() - 2..], [(json!("Webhook: GitHub builds"), json!(format!("hook:{}", made["id"].as_str().unwrap()))), (json!("Build 42 failed on the lint step."), Value::Null)]);
+        let runs = call(&addr, "GET", "/api/v1/riveting/routines", &a, None).2["hooks"][0]["runs"].clone();
+        assert_eq!(runs[0]["outcome"], "done", "{runs}");
+
+        let base = path.rsplit_once('/').unwrap().0.to_string();
+        let instance = base.split('/').nth(2).unwrap().to_string();
+        let wrong = [format!("{base}/{}", "0".repeat(64)), base.clone(), format!("/hooks/{instance}/nohook/{secret}"), format!("/hooks/someone-else/{}/{secret}", made["id"].as_str().unwrap()), format!("/hooks/../{instance}/x")];
+        for w in &wrong {
+            let (status, head) = hook_post(&addr, w, &[], b"{}");
+            assert_eq!(status, 404, "{w}: {head}");
+        }
+        let (status, _) = hook_post(&addr, &path, &[], &vec![b'x'; crate::routines::BODY_MAX + 1]);
+        assert_eq!(status, 413, "a body over the limit is turned away");
+
+        // The first request counted; five more fit in the minute, and the next is turned away.
+        let fitted: Vec<u16> = (1..crate::routines::PER_MINUTE).map(|_| hook_post(&addr, &path, &[], b"{}").0).collect();
+        assert_eq!(fitted, [202; crate::routines::PER_MINUTE - 1]);
+        let (status, head) = hook_post(&addr, &path, &[], b"{}");
+        assert_eq!(status, 429, "{head}");
+        assert!(head.to_ascii_lowercase().contains("retry-after:"), "{head}");
+
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/hooks/{}/revoke", made["id"].as_str().unwrap()), &a, None).0, 204);
+        assert_eq!(hook_post(&addr, &path, &[], b"{}").0, 404, "revoked");
+        let again = call(&addr, "POST", &format!("/api/v1/riveting/hooks/{}/secret", made["id"].as_str().unwrap()), &a, Some(json!({ "auth": "signature" }))).2;
+        let signed_path = again["path"].as_str().unwrap();
+        assert_eq!(signed_path, base);
+        assert_eq!(hook_post(&addr, signed_path, &[("X-Hub-Signature-256", "sha256=00")], b"{}").0, 404, "a wrong signature");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_routine_is_made_paused_and_run_now_from_the_api() {
+        let (addr, code, data) = start_in("riveting-routines");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        fake_claude(&data, "Three meetings today.");
+        let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Mornings", "model": "claude" }))).2;
+        let conv = nova["conv"].as_str().unwrap().to_string();
+        let draft = json!({ "rivet": "Nova", "name": "Morning brief", "instruction": "Sum up my day.", "zone": "America/New_York", "schedule": { "kind": "days", "days": [true, true, true, true, true, false, false], "time": "09:00" } });
+        let (status, _, made) = call(&addr, "POST", "/api/v1/riveting/routines", &a, Some(draft.clone()));
+        assert_eq!(status, 201, "{made}");
+        let rid = made["id"].as_str().unwrap().to_string();
+        let r = call(&addr, "GET", "/api/v1/riveting/routines", &a, None).2["routines"][0].clone();
+        assert_eq!((r["words"].as_str(), r["rivet"].as_str()), (Some("Every weekday at 9:00"), nova["id"].as_str()));
+        assert!(r["next"].as_i64().unwrap() > crate::http::now());
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/routines/{rid}"), &a, Some(json!({ "paused": true }))).0, 204);
+        assert!(call(&addr, "GET", "/api/v1/riveting/routines", &a, None).2["routines"][0]["next"].is_null(), "paused: no next run");
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/routines", &a, Some(json!({ "name": "x" }))).0, 400);
+        let mut events = follow(&addr, &auth, None);
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/routines/{rid}/run"), &a, None).0, 202);
+        until(&mut events, |e| e["type"] == "idle" && e["conv"] == conv.as_str());
+        let lines = call(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/lines?from=0"), &a, None).2;
+        let texts: Vec<&str> = lines["lines"].as_array().unwrap().iter().filter_map(|l| l["line"]["text"].as_str()).collect();
+        assert_eq!(texts, ["Routine: Morning brief", "Three meetings today."]);
+        let run = call(&addr, "GET", "/api/v1/riveting/routines", &a, None).2["routines"][0]["runs"][0].clone();
+        assert_eq!((run["outcome"].as_str(), run["line"].as_u64()), (Some("done"), Some(0)));
+        assert!(std::fs::read_to_string(data.join("instances").read_dir().unwrap().next().unwrap().unwrap().path().join("riveting/routines")).unwrap().contains("Morning brief"), "kept in the Riveting folder, which Move carries");
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/riveting/routines/{rid}"), &a, None).0, 204);
         let _ = std::fs::remove_dir_all(&data);
     }
 

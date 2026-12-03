@@ -12,7 +12,7 @@ const FACE_COLORS = ["#e9dee5", "#e07aab", "#fff270", "#3ecf9a", "#40a3ca"];
 const REACTIONS = [["👍", "Thumbs up"], ["❤", "Heart"], ["😂", "Laugh"], ["🎉", "Party"], ["👀", "Eyes"], ["🙏", "Thanks"], ["✅", "Done"], ["🤔", "Thinking"]];
 
 const RV = {
-  view: "chat", // chat, board or memory
+  view: "chat", // chat, board, memory or routines
   details: (() => {
     try {
       return localStorage.getItem(DETAILS) !== "false";
@@ -48,6 +48,8 @@ const sharedShows = (what) => {
 };
 // The memory the Memory view shows: the conversation's own, or the shared one.
 const memWhose = () => (RV.shared && whoseOf() ? "shared" : whoseOf());
+// The views that list every Rivet's things rather than the open conversation's.
+const overview = () => RV.view === "board" || RV.view === "routines";
 const detailsRivet = () => {
   const r = openRivet();
   return r && !r.archived ? r : null;
@@ -59,14 +61,14 @@ const conversationPath = (key) => "/api/v1/riveting/chats/" + encodeURIComponent
 // What the layout draws for the Rivets app in a wide window.
 function rivetingScreen() {
   const r = detailsRivet();
-  const details = RV.details && r && fitsDetails() && RV.view !== "board";
+  const details = RV.details && r && fitsDetails() && !overview();
   return '<div class="split">' + rvSide() + '<section class="pane">' + rvMain() + "</section>" + (details ? rvDetails(r) : "") + "</div>";
 }
 
 // --- The left column ---------------------------------------------------------------------------
 
 function rvSide() {
-  const views = [["chat", "chat", "Chat", !!S.conv], ["board", "board", "Board", !guest() || !!sharedShows("board")], ["memory", "brain", "Memory", !!whoseOf() || !!sharedShows("memory")]];
+  const views = [["chat", "chat", "Chat", !!S.conv], ["board", "board", "Board", !guest() || !!sharedShows("board")], ["routines", "clock", "Routines", !guest()], ["memory", "brain", "Memory", !!whoseOf() || !!sharedShows("memory")]];
   let h = '<aside class="pane side rv-side"><nav class="rv-views" aria-label="Views">';
   for (const [id, icon, label, on] of views) h += '<button class="btn ghost icon" data-act="rv-view" data-view="' + id + '" title="' + label + '" aria-label="' + label + '"' + (on ? "" : " disabled") + ' aria-current="' + (RV.view === id) + '">' + I(icon) + "</button>";
   h += '</nav><div class="scroll" id="roster">';
@@ -110,7 +112,7 @@ function rvRow(conv, people, name, title, it, ask, dim, place) {
   const faces = people.length > 1 ? '<span class="faces">' + people.map((p) => face(p, true)).join("") + "</span>" : face(people[0] || null, true);
   const drag = place ? ' draggable="true" data-group="' + esc(place[0]) + '" data-i="' + place[1] + '" data-rivet="' + esc(place[2]) + '"' : "";
   return (
-    '<button class="item rv-row' + (dim ? " dim" : "") + '" data-act="open" data-conv="' + esc(conv) + '"' + drag + ' aria-current="' + (S.conv === conv && RV.view !== "board") + '">' + faces +
+    '<button class="item rv-row' + (dim ? " dim" : "") + '" data-act="open" data-conv="' + esc(conv) + '"' + drag + ' aria-current="' + (S.conv === conv && !overview()) + '">' + faces +
     '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(name) + (place && rvTag(place[2]) ? ' <span class="rv-tag">' + rvTag(place[2]) + "</span>" : "") + (title ? ' <span class="sub">' + esc(title) + "</span>" : "") + "</span>" + (it ? '<span class="sub tnum">' + when(it.last && it.last.at) + "</span>" : "") + "</span>" +
     (it ? '<span class="row"><span class="sub ell grow">' + lastLine(it) + "</span>" + (ask ? '<span class="chip warn">Needs you</span>' : "") + "</span>" : "") + "</span></button>"
   );
@@ -360,6 +362,7 @@ function rvMain() {
   if (RV.view === "board" && sharedShows("board")) return rvHeader(false) + '<div class="scroll" id="board">' + sharedBoard(sharedShows("board")) + "</div>";
   if (RV.view === "memory" && sharedShows("memory")) return rvHeader(false) + '<div class="scroll" id="rv-mem">' + sharedMemory(sharedShows("memory")) + "</div>";
   if (RV.view === "board") return rvBoard();
+  if (RV.view === "routines") return rtView(false);
   if (!S.conv) return emptyPane("chat", "Choose a chat", "Pick a Rivet or a room to read the chat and write to it.");
   if (RV.view === "memory" && whoseOf()) return rvHeader(false) + rvMemory();
   return rvHeader(true) + offlineBanner() + rvChat();
@@ -409,6 +412,7 @@ function rvChat() {
   }
   const ask = r && askFor(r);
   if (ask) h += rvAsk(r, ask);
+  h += rtProposalsIn(key);
   h += offersIn(key).map(offerCard).join("");
   h += "</div></div>";
   return h + '<div class="rv-compose"><div class="rv-mentions" hidden></div>' + composer(key, side, working, r) + "</div>";
@@ -419,6 +423,7 @@ function rvChat() {
 // folded under one line.
 function rvLine(key, i, l, follows) {
   const id = key + ":" + i;
+  if (l.state === "note" && l.run) return rtRunLine(i, l);
   if (l.aside) return rvAside(key, i, l);
   if (l.state === "note") {
     const undo = l.noted && !l.noted.undone && computer() ? '<button class="btn ghost" data-act="rv-undo" data-i="' + i + '">Undo</button>' : "";
@@ -617,6 +622,7 @@ function rvDetails(r) {
     prop("rv-provider", "Provider", esc(rvModelName(r.model)), "menu") +
     prop("rv-replies", "Replies", esc((REPLIES.find(([v]) => v === (r.replies || "")) || REPLIES[0])[1]), "menu") +
     '<div class="rv-soul-at">' + prop("rv-soul", "Soul", soul ? esc(soul) : '<span class="muted">Not set</span>', "dialog") + (RV.soul && can ? rvSoulPop() : "") + "</div>" +
+    '<button class="rv-prop" data-act="rt-for" data-rivet="' + esc(r.id) + '" title="Open this Rivet' + "'" + 's routines"><span class="rv-prop-k">Routines</span><span class="rv-prop-v ell">' + rtCount(r.id) + "</span>" + I("next", "sm") + "</button>" +
     "</div>" +
     (can ? rvAdvanced(r) : '<p class="hint">Change this Rivet from a paired computer.</p>') +
     "</div></div></aside>"
@@ -876,7 +882,7 @@ function rvPaint(root) {
 
 // A conversation was opened from the list.
 function rvOpened() {
-  if (RV.view === "board") RV.view = "chat";
+  if (overview()) RV.view = "chat";
   if (RV.view === "memory" && sharedShows("memory")) loadExtra(S.conv, "memory").then(draw, () => {});
   RV.react = "";
   RV.query = "";
@@ -890,6 +896,7 @@ async function rvClick(act, el) {
     const lent = sharedShows(RV.view);
     if (lent) return loadExtra(S.conv, RV.view).then(draw, (e) => toast(e.message));
     if (RV.view === "board") await loadBoard().then(draw, (e) => toast(e.message));
+    if (RV.view === "routines") await rtChanged();
     if (RV.view === "memory") loadMemory(memWhose());
     if (RV.view === "chat" && S.conv) await loadConv(S.conv).then(draw, () => {});
     return;
