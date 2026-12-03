@@ -3,6 +3,11 @@
 // binary, makes a vault with a note in a folder, shares it to read with a guest, and checks a wide
 // window with a mouse and a phone with touch.
 //
+// It also checks the editor's commands as a person gives them: the slash menu, the shortcuts, the
+// handle that drags a block, and the bar's Add Block, Move Up and Move Down on a phone. Each
+// command is typed or pressed in the page and must leave the Markdown and the cursor that Rivet
+// Notes' vectors say (apps/rivet-notes/tests/editor-vectors.json).
+//
 //   cargo build -p rivet-cloud
 //   npm install --no-save playwright && npx playwright install chromium
 //   node apps/rivet-cloud/tests/web/notes.mjs [target/debug/rivet-cloud]
@@ -14,12 +19,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
 const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
 const shots = process.env.RIVET_CLOUD_NOTES_SHOTS || "";
+const V = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../rivet-notes/tests/editor-vectors.json"), "utf8"));
+const M = "▮";
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-notes-"));
 const port = 47000 + Math.floor(Math.random() * 900);
 const base = "http://127.0.0.1:" + port;
@@ -79,6 +87,17 @@ function onDisk() {
   };
   return fs.readFileSync(walk(path.join(data, "instances")), "utf8");
 }
+const findFile = (name) => {
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      const hit = e.isDirectory() ? walk(p) : e.name === name && !p.includes(path.sep + "trash" + path.sep) ? p : null;
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(path.join(data, "instances"));
+};
 async function saved(word) {
   for (let i = 0; i < 40; i++) {
     if (onDisk().includes(word)) return true;
@@ -182,7 +201,186 @@ async function main() {
     await ctx.close();
   }
 
+  // The note's text and cursor put as a vector has them, and read back the same way.
+  const marks = (s) => {
+    const at = [];
+    let out = "";
+    for (const c of s) c === M ? at.push(out.length) : (out += c);
+    return [out, at];
+  };
+  const set = async (page, text, a, b) => {
+    await page.evaluate(([text, a, b]) => {
+      ED.lines = text.split("\n");
+      ED.slashHide = null;
+      edPaint();
+      ED.root.focus();
+      const x = edAt(a), y = edAt(b);
+      edSetSel(x.l, x.o, y.l, y.o);
+      edActive();
+    }, [text, a, b]);
+    await page.waitForTimeout(40);
+  };
+  const get = (page) =>
+    page.evaluate((M) => {
+      const s = edGetSel(), t = ED.lines.join("\n");
+      const a = edAbs(s.l1, s.o1), b = edAbs(s.l2, s.o2);
+      return a === b ? t.slice(0, a) + M + t.slice(a) : t.slice(0, a) + M + t.slice(a, b) + M + t.slice(b);
+    }, M);
+  const rows = (page) => page.$$eval(".edpop.blocks [role=option] .bname", (els) => els.map((e) => e.textContent));
+  // Arrow keys to the row with this name, then Enter.
+  const choose = async (page, label) => {
+    for (let i = 0; i < 14; i++) {
+      if ((await page.$eval(".edpop.blocks [aria-selected=true] .bname", (e) => e.textContent)) === label) break;
+      await page.keyboard.press("ArrowDown");
+    }
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(40);
+  };
+  const d = new Date();
+  const today = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  const labels = Object.fromEntries(V.items.map((i) => [i[0], i[1]]));
+
+  // A wide window: the slash menu, the shortcuts and the handle.
+  {
+    const { ctx, page } = await open("wide", token, "modern", "dark");
+    await page.click('[data-act=note][data-path="Ideas.md"]');
+    await page.waitForTimeout(600);
+
+    // The menu: every block Rivet Notes lists, in its order, narrowed by what's typed, hidden by Esc.
+    await set(page, "", 0, 0);
+    await page.keyboard.type("/");
+    ok("slash: the menu lists Rivet Notes' blocks in its order", JSON.stringify(await rows(page)) === JSON.stringify(V.items.map((i) => i[1])), JSON.stringify(await rows(page)));
+    ok("slash: the menu says how to add and hide", (await page.locator(".edpop.blocks").textContent()).includes("Enter to add  ·  Esc to hide"));
+    await page.keyboard.type("he");
+    ok("slash: typing narrows it", JSON.stringify(await rows(page)) === JSON.stringify(["Heading 1", "Heading 2", "Heading 3"]), JSON.stringify(await rows(page)));
+    await page.keyboard.press("Escape");
+    await page.keyboard.type("a");
+    ok("slash: Esc hides it until the slash is gone", (await page.locator(".edpop").count()) === 0 && (await get(page)) === "/hea" + M, await get(page));
+    await set(page, "", 0, 0);
+    await page.keyboard.type("/quo");
+    await page.locator(".edpop.blocks [role=option]").first().click();
+    ok("slash: a click adds the block", (await get(page)) === "> " + M, await get(page));
+
+    // Each vector, typed: the text before the slash is there, "/words" is typed, and the block chosen.
+    for (const v of V.slash) {
+      if (v.tag !== "task") continue;
+      const [text, at] = marks(v.in);
+      const slash = text.lastIndexOf("/", at[0] - 1);
+      await set(page, text.slice(0, slash) + text.slice(at[0]), slash, slash);
+      await page.keyboard.type(text.slice(slash, at[0]));
+      await choose(page, labels[v.kind]);
+      const want = v.out.replace(v.today, today);
+      ok("slash: " + v.kind + " at " + JSON.stringify(v.in), (await get(page)) === want, JSON.stringify(await get(page)) + ", not " + JSON.stringify(want));
+    }
+    await set(page, "see ", 4, 4);
+    await page.keyboard.type("/li");
+    await choose(page, "Link to note");
+    await page.waitForTimeout(150);
+    ok("slash: Link to note goes on to the vault's notes", (await page.locator(".edpop:not(.blocks) [role=option]").count()) > 0);
+    await page.keyboard.press("Escape");
+
+    // Each formatting vector, by its shortcut.
+    const keys = { bold: "Control+b", italic: "Control+i", strike: "Control+Shift+X", code: "Control+e", link: "Control+k", h0: "Control+0", h1: "Control+1", h2: "Control+2", h3: "Control+3", bullet: "Control+Shift+8", number: "Control+Shift+7", task: "Control+Shift+9", tick: "Control+Enter", quote: "Control+Shift+Q", codeblock: "Control+Shift+E" };
+    for (const v of V.format) {
+      const [text, at] = marks(v.in);
+      await set(page, text, at[0], at[at.length - 1]);
+      await page.keyboard.press(keys[v.cmd]);
+      await page.waitForTimeout(30);
+      ok("keys: " + v.cmd + " on " + JSON.stringify(v.in), (await get(page)) === v.out, JSON.stringify(await get(page)) + ", not " + JSON.stringify(v.out));
+    }
+    for (const [line, tag, want] of V.super) {
+      if (tag !== "task") continue;
+      await set(page, line, 0, 0);
+      await page.keyboard.press("Control+Shift+T");
+      await page.waitForTimeout(30);
+      const got = await page.evaluate(() => ED.lines.join("\n"));
+      ok("keys: a super todo from " + JSON.stringify(line), got === want, JSON.stringify(got) + ", not " + JSON.stringify(want));
+    }
+
+    // The handle: it shows beside the line under the pointer and drags the item with what's under it.
+    await set(page, "# Head\n- a\n  - a1\n- b\ntext", 0, 0);
+    const line = async (n) => page.locator("#ed .el").nth(n).boundingBox();
+    const a = await line(1);
+    await page.mouse.move(a.x + 40, a.y + a.height / 2);
+    await page.waitForTimeout(60);
+    const grip = await page.locator("#ed-grip").boundingBox();
+    ok("handle: it shows in the margin beside the line under the pointer", grip && Math.abs(grip.y + grip.height / 2 - (a.y + a.height / 2)) < 8 && grip.x + grip.width <= a.x + 1, JSON.stringify([grip, a]));
+    if (grip) {
+      const last = await line(4);
+      await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(grip.x + grip.width / 2, last.y - 30, { steps: 4 });
+      await page.mouse.move(grip.x + grip.width / 2, last.y + last.height - 3, { steps: 4 });
+      ok("handle: a line shows where the block would go, and the block dims", (await page.locator("#ed-drop:visible").count()) === 1 && (await page.locator("#ed .el.moving").count()) === 2);
+      if (shots) await page.screenshot({ path: path.join(shots, "wide-modern-dark-dragging.png") });
+      await page.mouse.up();
+      await page.waitForTimeout(60);
+      const got = await page.evaluate(() => ED.lines.join("\n"));
+      ok("handle: the item moves with what's under it", got === "# Head\n- b\ntext\n- a\n  - a1", JSON.stringify(got));
+      ok("handle: the move is saved", await (async () => { for (let i = 0; i < 40; i++) { if (fs.readFileSync(findFile("Ideas.md"), "utf8") === "# Head\n- b\ntext\n- a\n  - a1") return true; await sleep(150); } return false; })());
+      await page.keyboard.press("Control+z");
+      ok("handle: Undo puts it back", (await page.evaluate(() => ED.lines.join("\n"))) === "# Head\n- a\n  - a1\n- b\ntext");
+    }
+    await ctx.close();
+  }
+
+  // A phone: the menu sits over the bar, and the bar adds blocks and moves them.
+  {
+    const { ctx, page } = await open("phone", phone, "modern", "dark");
+    await page.tap("[data-ed=write]");
+    await set(page, "- a\n  - a1\n- b", 14, 14);
+    const over = async () =>
+      page.evaluate(() => {
+        const p = document.querySelector(".edpop.blocks"), b = document.getElementById("ed-bar");
+        return Boolean(p && b && !b.hidden && p.getBoundingClientRect().bottom <= b.getBoundingClientRect().top + 1 && p.getBoundingClientRect().top >= 0 && document.documentElement.scrollWidth <= innerWidth);
+      });
+    await page.keyboard.type("\n/");
+    await page.waitForTimeout(80);
+    ok("phone: the slash menu opens over the bar", await over());
+    await page.locator(".edpop.blocks [role=option]", { hasText: "Heading 2" }).tap();
+    ok("phone: a tap adds the block, on a line of its own after the list's mark", (await get(page)) === "- a\n  - a1\n- b\n- \n## " + M, await get(page));
+    await set(page, "- a\n  - a1\n- b", 14, 14);
+    await page.tap("[data-ed=blocks]");
+    await page.waitForTimeout(80);
+    ok("phone: Add Block opens the menu over the bar", (await over()) && (await rows(page)).length === V.items.length);
+    await page.locator(".edpop.blocks [role=option]", { hasText: "Super todo" }).tap();
+    ok("phone: Add Block puts the block on a new line", (await get(page)) === "- a\n  - a1\n- b\n- [ ] " + M + " #task", await get(page));
+    await set(page, "- a\n  - a1\n- b", 14, 14);
+    await page.tap("[data-ed=up]");
+    ok("phone: Move Up takes the item past the one above and what's under it", (await get(page)) === "- b" + M + "\n- a\n  - a1", await get(page));
+    await page.tap("[data-ed=down]");
+    ok("phone: Move Down puts it back", (await get(page)) === "- a\n  - a1\n- b" + M, await get(page));
+    await set(page, "- a\n- b", 7, 7);
+    await page.locator("[data-ed=indent]").tap();
+    ok("phone: Indent puts an item under the one above", (await page.evaluate(() => ED.lines.join("\n"))) === "- a\n\t- b");
+    await page.locator("[data-ed=outdent]").tap();
+    ok("phone: Outdent brings it back", (await page.evaluate(() => ED.lines.join("\n"))) === "- a\n- b");
+    await ctx.close();
+  }
+
   if (shots) {
+    for (const look of ["modern", "retro"]) for (const theme of ["light", "dark"]) {
+      const sample = "# Launch\n\nThe site goes live soon.\n\n- [ ] Book the venue\n  - Ask about parking\n- [x] Pick a date\n\n";
+      const w = await open("wide", token, look, theme);
+      await set(w.page, sample, sample.length, sample.length);
+      await w.page.keyboard.type("/");
+      await w.page.waitForTimeout(150);
+      const b = await w.page.locator("#ed .el").nth(4).boundingBox();
+      await w.page.mouse.move(b.x + 60, b.y + b.height / 2);
+      await w.page.screenshot({ path: path.join(shots, "wide-" + look + "-" + theme + "-slash.png") });
+      await w.ctx.close();
+      const p = await open("phone", phone, look, theme);
+      await p.page.tap("[data-ed=write]");
+      await set(p.page, sample, sample.length, sample.length);
+      await p.page.keyboard.type("/to");
+      await p.page.waitForTimeout(150);
+      await p.page.screenshot({ path: path.join(shots, "phone-" + look + "-" + theme + "-slash.png") });
+      await set(p.page, sample, sample.length, sample.length);
+      await p.page.tap("[data-ed=blocks]");
+      await p.page.waitForTimeout(150);
+      await p.page.screenshot({ path: path.join(shots, "phone-" + look + "-" + theme + "-add-block.png") });
+      await p.ctx.close();
+    }
     for (const size of ["wide", "phone"]) for (const look of ["modern", "retro"]) for (const theme of ["light", "dark"]) {
       const { ctx, page } = await open(size, size === "wide" ? token : phone, look, theme);
       await page.screenshot({ path: path.join(shots, size + "-" + look + "-" + theme + "-opened.png") });
@@ -208,4 +406,4 @@ if (failures.length) {
   console.error(failures.length + " of " + checked + " checks failed:\n  " + failures.join("\n  "));
   process.exit(1);
 }
-console.log("All " + checked + " checks passed: a note opened from the tree takes typing and saves it.");
+console.log("All " + checked + " checks passed: a note opened from the tree takes typing and saves it, and its commands write what Rivet Notes writes.");

@@ -1,0 +1,5 @@
+- **The slash menu from Rivet Notes.** In a note, type `/` at the start of a line or after a space for the same blocks, in the same order: headings, bulleted and numbered lists, a todo, a super todo, a quote, a code block, a divider, a link to a note and today's date. Keep typing to narrow it, choose with Up and Down, and add with Enter.
+- **The same keys.** Ctrl+1, Ctrl+2 and Ctrl+3 make headings and Ctrl+0 plain text, Shift+Ctrl+E makes a code block, and Shift+Ctrl+T makes the line a super todo, beside the keys the editor already had. In a browser tab, Chromium keeps Ctrl+1 to Ctrl+3 and Shift+Ctrl+T for itself, so use the slash menu there, or install the app.
+- **Drag a block.** Point at a line and a handle shows in the margin. Drag it up or down: a list item or todo brings the items nested under it, and a code block moves whole.
+- **On a phone.** The slash menu opens over the keyboard, and the formatting bar has Add Block, Indent, Outdent, Move Up and Move Down.
+- **The same Markdown as Rivet Notes.** Each command writes what it writes on your computer, so a note reads the same in both.

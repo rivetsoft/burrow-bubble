@@ -155,6 +155,24 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
   the cursor at its end and the formatting bar over it, so typing works at once; with touch it opens
   to read, and Edit Note (the pencil in its header) or a tap in the text starts writing. A note
   shared to read says To read in its header. It's plain JavaScript with no editor library.
+- **Blocks and commands, as in Rivet Notes** (`src/app/md.js`): typing `/` at the start of a line or
+  after a space opens the slash menu, with the same blocks in the same order: headings 1 to 3,
+  bulleted and numbered lists, a todo, a super todo (where the Todos app is on, with the vault's
+  first todo tag), a quote, a code block, a divider, a link to a note and today's date. Typing
+  narrows it, Up and Down choose, Enter or Tab adds, and Esc hides it. The keys are Rivet Notes'
+  too: Ctrl+B, Ctrl+I, Shift+Ctrl+X, Ctrl+E and Ctrl+K, Ctrl+1 to Ctrl+3 for headings and Ctrl+0
+  for plain text, Shift+Ctrl+8, 7 and 9 for the lists, Ctrl+Enter to tick a todo, Shift+Ctrl+Q for
+  a quote, Shift+Ctrl+E for a code block and Shift+Ctrl+T to make the line a super todo. A browser
+  keeps some of these for itself in a tab (Ctrl+1 to Ctrl+3 and Shift+Ctrl+T in Chromium), so every
+  one is also in the slash menu or on the bar; the installed app gets them all. With a mouse, a
+  handle in the margin beside the line under the pointer drags it up or down, with the items
+  nested under a list item or the whole of a code block. With touch, the slash menu opens over
+  the formatting bar on the keyboard, and the bar has Add Block (the same menu), Indent, Outdent,
+  Move Up and Move Down. Each command writes the Markdown Rivet Notes writes:
+  `apps/rivet-notes/tests/editor-vectors.json` holds what each one makes of a text and where it
+  leaves the cursor, and both editors are tested on it (`src/vectors.rs` there, a test in
+  `src/app.rs` here that runs `md.js` in Node, and `tests/web/notes.mjs`, which types them in a
+  browser).
 - **Todos**: an app of its own in the web app, beside Notes, and the Todos row at the top of a
   vault's notes opens it on that vault. It gathers the todos in one vault, or in all of them, as
   Rivet Notes' Todos page does: tasks tagged `#task` (or the todo tags Rivet Notes syncs), with
