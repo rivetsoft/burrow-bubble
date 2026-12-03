@@ -209,11 +209,7 @@ impl Lockout {
             self.clients.retain(|_, m| !m.spent(now));
         }
         let one = self.clients.entry(client.to_string()).or_default().miss(now, MISSES);
-        if self.all.miss(now, CEILING) {
-            Some(Locked::All)
-        } else {
-            one.then_some(Locked::Client)
-        }
+        if self.all.miss(now, CEILING) { Some(Locked::All) } else { one.then_some(Locked::Client) }
     }
     /// The right code: that address starts over. The server-wide count stays.
     pub(crate) fn clear(&mut self, client: &str) {
