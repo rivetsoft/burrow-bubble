@@ -1611,6 +1611,17 @@ button.hm-th:hover { background: var(--faint); }
 [data-look="retro"] .cf-sw.b, [data-look="retro"] .cf-side.b { --accent: var(--pink); }
 [data-look="retro"] .cf-acts { border-top-color: var(--outline); }
 
+/* A Rivet's computer on the Integrations page: its tools by app, each with a switch. */
+.prow > .ct { flex: 1 0 100%; }
+.ct { display: flex; flex-direction: column; }
+.ct > .ct-note { flex: none; min-height: 0; margin: 0 0 8px; }
+.ct-app { display: flex; align-items: center; gap: 10px; min-height: 44px; border-top: var(--line-w) solid var(--line); }
+.ct-app .sub { font-size: calc(13px * var(--ts)); color: var(--weak); }
+.ct-fold { margin-left: -6px; color: var(--strong); font-size: calc(14px * var(--ts)); }
+.ct-tool { display: flex; align-items: center; gap: 12px; padding: 6px 0 6px 22px; }
+.ct-tool .ttl { color: var(--strong); font-weight: 400; }
+.ct-tool .sub { margin-top: 1px; }
+
 /* ---- Look's options (Preferences, Look). Each is an attribute on <html> that look.js sets, and
    nothing here applies until one is chosen. ---- */
 
