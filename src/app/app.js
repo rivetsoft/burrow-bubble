@@ -130,6 +130,7 @@ const S = {
   aside: {}, // conv key + index -> open
   drafts: {},
   attach: {}, // conv key -> files waiting to go with the next message: [{ file, name, url }]
+  sharedMax: 0, // the biggest attachment the server takes in a shared room, in bytes
   online: true,
   events: null,
   installer: null,
@@ -247,7 +248,9 @@ async function boot() {
 // the stream missed too much.
 async function refresh() {
   try {
-    S.shared = (await api("GET", "/api/v1/shared-rooms")).rooms;
+    const shared = await api("GET", "/api/v1/shared-rooms");
+    S.shared = shared.rooms;
+    S.sharedMax = shared.attachment_max || 0;
     let ov;
     try {
       ov = await api("GET", "/api/v1/riveting");
@@ -1335,7 +1338,11 @@ function lineHtml(key, i, l) {
 // --- Attachments ---------------------------------------------------------------------------
 
 const PICTURE = /\.(png|jpe?g|gif|webp)$/i;
-const attachmentUrl = (key, name) => "/api/v1/riveting/chats/" + encodeURIComponent(key) + "/files/" + encodeURIComponent(name);
+const attachmentUrl = (key, name) => convPath(key) + "/files/" + encodeURIComponent(name);
+
+// Whether files can go with a message here: a chat or room of the person's own, or a room
+// shared with them to talk in.
+const takesFiles = (key) => !sharedRoom(key) || sharedRoom(key).access === "edit";
 
 // A line's attachments: each picture shown, opening full size, and any other file as a chip
 // that downloads it.
@@ -1353,8 +1360,8 @@ function filesHtml(key, files) {
 // server's limit is turned away here, with the limit.
 function addFiles(list) {
   const key = S.conv;
-  if (!key || !list || !list.length || sharedRoom(key)) return;
-  const max = (S.ov && S.ov.attachment_max) || 0;
+  if (!key || !list || !list.length || !takesFiles(key)) return;
+  const max = (sharedRoom(key) ? S.sharedMax : S.ov && S.ov.attachment_max) || 0;
   const q = (S.attach[key] = S.attach[key] || []);
   for (const file of list) {
     const name = file.name || "Pasted picture.png";
@@ -1396,7 +1403,7 @@ function composer(key, side, working, r) {
   const button = working && !ready && !shared
     ? '<button class="btn tall icon danger" data-act="stop" aria-label="Stop">' + I("stop") + "</button>"
     : '<button class="btn tall icon accent" data-act="send" aria-label="Send"' + (ready && !S.sending ? "" : " disabled") + ">" + I("send") + "</button>";
-  const attach = shared ? "" : '<label class="btn tall icon ghost att-add" title="Attach files" aria-label="Attach files">' + I("clip") + '<input type="file" id="attach-input" multiple hidden></label>';
+  const attach = !takesFiles(key) ? "" : '<label class="btn tall icon ghost att-add" title="Attach files" aria-label="Attach files">' + I("clip") + '<input type="file" id="attach-input" multiple hidden></label>';
   return '<div class="composer">' + queueHtml(key) + attach + '<textarea class="input" id="say" rows="1" placeholder="' + (r ? "Message " + esc(r.name) : "Message the room") + '" aria-label="Message">' + esc(draft) + "</textarea>" + button + mpBar(r) + "</div>";
 }
 
@@ -1515,7 +1522,7 @@ async function send() {
     for (const a of q) {
       let res;
       try {
-        res = await fetch("/api/v1/riveting/chats/" + encodeURIComponent(key) + "/files?name=" + encodeURIComponent(a.name), { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, body: a.file });
+        res = await fetch(convPath(key) + "/files?name=" + encodeURIComponent(a.name), { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, body: a.file });
       } catch (e) {
         throw new Failed(0, "Rivet Cloud isn't reachable, so " + a.name + " wasn't sent. Try again.");
       }

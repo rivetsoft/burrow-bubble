@@ -242,8 +242,10 @@ what's shared with them and their own activity, nothing else.
   under the sharer's name. Shared to write, their messages go in under their own name and the
   room's Rivets answer them. Those answers run on the sharer's provider sign-ins, so they use the
   sharer's subscription and count against the sharer's limits; the Share a Room form says so before
-  anything is shared, and a room shared to read costs nothing. The room's memory and board aren't
-  shared yet, and Riveting on a computer doesn't list shared rooms yet.
+  anything is shared, and a room shared to read costs nothing. Its attachments show to both, and
+  shared to write, the guest can attach files too: they're kept in the room's folder, count toward
+  the sharer's storage and take the server's attachment limit. A guest downloads only files a line
+  of the room names. The room's memory and board aren't shared yet.
 - **A calendar or an address book.** It's in the other person's calendar or contacts apps beside
   their own, at `/dav/calendars/@SHARE/` or `/dav/contacts/@SHARE/` (SHARE is the share's id),
   named with who shared it ("Work (Aaron)"). A guest signs in to `/dav` like anyone else: Rivet
@@ -592,9 +594,11 @@ that its own script can't read.
 | `PATCH /api/v1/shares/ID` | The sharer: `{"access": "read" or "edit"}` |
 | `DELETE /api/v1/shares/ID` | The sharer stops sharing, or the person it's shared with leaves it |
 | `GET /api/v1/shared-notes/ID/changes`, `/notes`, `/file` | A vault shared with you, through its share: the same calls as `/api/v1/notes/VAULT/…`. Shared to read, `PUT` and `DELETE` answer 403 |
-| `GET /api/v1/shared-rooms` | The rooms shared with you: each one's `share`, `conv` (`share:ID`), name, `by`, `access`, its Rivets' names and faces, last line, whether it's `busy`, and the `event` to follow from |
+| `GET /api/v1/shared-rooms` | `attachment_max`, the biggest attachment the server takes, and the rooms shared with you: each one's `share`, `conv` (`share:ID`), name, `by`, `access`, its Rivets' names and faces, last line, whether it's `busy`, and the `event` to follow from |
 | `GET /api/v1/shared-rooms/ID/lines` | A shared room's lines, as `/api/v1/riveting/chats/CONV/lines` gives them, with the sharer's lines under the sharer's name |
-| `POST /api/v1/shared-rooms/ID/messages` | `{"text"}` under your name, shared to write only (403 otherwise); the room's Rivets answer on the sharer's sign-ins |
+| `POST /api/v1/shared-rooms/ID/messages` | `{"text", "files"}` under your name, shared to write only (403 otherwise); the room's Rivets answer on the sharer's sign-ins. `files` names attachments already sent |
+| `POST /api/v1/shared-rooms/ID/files` | The file's bytes as the body, `?name=NAME`: keeps an attachment in the shared room, shared to write only (403 otherwise), up to `attachment_max` from `GET /api/v1/shared-rooms`, and answers the name it's kept under |
+| `GET /api/v1/shared-rooms/ID/files/NAME` | An attachment a line of the shared room names, as `/api/v1/riveting/chats/CONV/files/NAME` gives it |
 | `GET /api/v1/shared-rooms/ID/events` | The sharer's event stream with only that room's `line`, `ended`, `count`, `busy` and `idle` events, under `share:ID`. It ends when the share does |
 | `GET /api/v1/audit` | The activity log, newest first: everyone's for the owner and admins, your own otherwise |
 | `DELETE /api/v1/devices/ID` | Forgets a device; a phone may forget only itself |
