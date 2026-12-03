@@ -1256,12 +1256,12 @@ function chatPane() {
 }
 
 // A Rivet asking before it changes something through an integration, answered from any device.
-const integrationAsk = (a) => ({ kind: "integration", id: a.id, once: a.once, detail: a.detail, sentence: nameOf(a.rivet) + " wants to use " + a.integration + ": " + a.tool });
+const integrationAsk = (a) => ({ kind: "integration", id: a.id, once: a.once, detail: a.detail, tile: a.tile, sentence: nameOf(a.rivet) + " wants to use " + a.integration + ": " + a.tool });
 
 function integrationCard(ask) {
   const b = (answer, label, cls) => '<button class="btn small ' + cls + '" data-act="int-answer" data-id="' + esc(ask.id) + '" data-answer="' + answer + '">' + label + "</button>";
   const buttons = b("allow", "Allow", "accent") + (ask.once ? "" : b("always", "Allow for This Chat", "")) + b("deny", "Don't Allow", "");
-  return '<div class="card pad rv-ask" role="status"><div class="row"><span class="chip warn">' + I("lock", "sm") + "Allow a change?</span></div><p>" + esc(ask.sentence) + "</p>" + (ask.detail ? '<p class="muted small"><code>' + esc(ask.detail) + "</code></p>" : "") + '<div class="row int-acts">' + buttons + "</div></div>";
+  return '<div class="card pad rv-ask" role="status"><div class="row"><span class="chip warn">' + I("lock", "sm") + 'Allow a change?</span></div><div class="row int-who">' + intTileHtml(ask.tile) + "<p>" + esc(ask.sentence) + "</p></div>" + (ask.detail ? '<p class="muted small"><code>' + esc(ask.detail) + "</code></p>" : "") + '<div class="row int-acts">' + buttons + "</div></div>";
 }
 
 function askCard(r, ask) {

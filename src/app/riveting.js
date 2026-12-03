@@ -732,6 +732,7 @@ function deleteRivet(r) {
 // Colors the swatches, which the page's policy can't do with a style attribute.
 function rvPaint(root) {
   for (const s of (root || app).querySelectorAll(".rv-swatch[data-color]")) s.style.background = s.dataset.color;
+  paintTiles(root || app);
 }
 
 // --- What app.js hands over --------------------------------------------------------------------

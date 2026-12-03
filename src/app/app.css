@@ -318,6 +318,12 @@ a { color: var(--link); }
 .tile.has-fav { background: #fff; color: transparent; border: var(--line-w) solid var(--line); }
 .tile.has-fav .fav { opacity: 1; }
 [data-look="retro"] .tile.has-fav { border: 1.5px solid var(--outline); }
+/* An integration's tile: its service's mark, or its letters, in one color on its color. */
+.itile { font-size: 14px; }
+.itile svg { width: 58%; height: 58%; display: block; }
+.ihead { display: flex; align-items: center; gap: 10px; }
+.rv-ask .int-who { gap: 10px; align-items: center; margin-top: 10px; }
+.rv-ask .int-who p { margin: 0; }
 .mform { padding: 18px 16px; display: flex; flex-direction: column; gap: 16px; }
 .ends { display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 4px; }
 .mform .err { margin-top: 0; }

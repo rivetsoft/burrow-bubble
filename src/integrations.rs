@@ -306,7 +306,8 @@ impl Held {
                 let _ = SystemRandom::new().fill(&mut bytes);
                 let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
                 let a = &p.ask;
-                let event = json!({ "type": "integration_ask", "id": id, "rivet": a.rivet, "integration": a.integration, "tool": a.tool, "detail": a.detail, "once": a.once });
+                let tile = self.list().iter().find(|i| i.name == a.integration).map_or_else(|| tile_json(&Entry { name: a.integration.clone(), color: "#555555".into(), ..Default::default() }), |i| tile_json(&entry_of(i)));
+                let event = json!({ "type": "integration_ask", "id": id, "rivet": a.rivet, "integration": a.integration, "tile": tile, "tool": a.tool, "detail": a.detail, "once": a.once });
                 self.pending.insert(id, p);
                 event
             })
@@ -367,13 +368,26 @@ fn entry_json(e: &Entry, has_activepieces: bool) -> Value {
         Auth::McpOAuth => "mcp_oauth",
         Auth::None => "none",
     };
-    json!({ "id": e.id, "name": e.name, "category": e.category, "about": e.about, "auth": auth, "engine": e.engine, "address": e.address, "asks_address": e.asks_address(), "key": e.key, "key_help": e.key_help, "note": e.note, "color": e.color, "letters": e.letters(), "here": addable(e, has_activepieces) })
+    json!({ "id": e.id, "name": e.name, "category": e.category, "about": e.about, "auth": auth, "engine": e.engine, "address": e.address, "asks_address": e.asks_address(), "key": e.key, "key_help": e.key_help, "note": e.note, "color": e.color, "tile": tile_json(e), "here": addable(e, has_activepieces) })
+}
+
+/// The library entry an integration was added from, under the integration's own name.
+fn entry_of(i: &Integration) -> Entry {
+    catalog::get(&i.entry).map(|e| Entry { name: i.name.clone(), ..e }).unwrap_or_else(|| Entry { name: i.name.clone(), color: "#555555".into(), ..Default::default() })
+}
+
+/// An entry's tile for the web app: its colors, and its mark's SVG or its letters.
+fn tile_json(e: &Entry) -> Value {
+    let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+    let t = e.tile();
+    json!({ "fill": hex(t.fill), "ink": hex(t.ink), "mark": e.mark(), "letters": e.letters() })
 }
 
 pub fn integration_json(i: &Integration, key: bool) -> Value {
     let mut v = record::to_json(i);
     v["key"] = json!(key);
     v["runs_here"] = json!(runs_here(i));
+    v["tile"] = tile_json(&entry_of(i));
     v
 }
 

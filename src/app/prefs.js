@@ -91,6 +91,27 @@ function put(el, ...kids) {
 
 const tile = (name) => h("span", { class: "tile", html: I(name) });
 
+// An integration's tile, as HTML: its service's mark, or its letters, in one color on its
+// color. The colors are set by paintTiles, since the page's policy allows no inline styles.
+function intTileHtml(t) {
+  const hex = (c) => (/^#[0-9a-f]{6}$/i.test(c || "") ? c : "");
+  const inner = t && t.mark ? t.mark.replace("<svg ", '<svg fill="currentColor" aria-hidden="true" focusable="false" ') : esc((t && t.letters) || "");
+  return '<span class="tile itile' + (t && t.mark ? " has-mark" : "") + '" data-fill="' + hex(t && t.fill) + '" data-ink="' + hex(t && t.ink) + '">' + inner + "</span>";
+}
+
+function paintTiles(root) {
+  for (const t of root.querySelectorAll(".itile[data-fill]")) {
+    if (t.dataset.fill) t.style.background = t.dataset.fill;
+    if (t.dataset.ink) t.style.color = t.dataset.ink;
+  }
+}
+
+function intTile(t) {
+  const box = h("span", { html: intTileHtml(t) });
+  paintTiles(box);
+  return box.firstChild;
+}
+
 // Runs a change, then draws the page again; an error shows at its top.
 async function act(go) {
   P.error = "";
@@ -115,7 +136,7 @@ function sureBtn(key, label, sureLabel, go) {
 
 function row(icon, title, chip, sub, acts, more) {
   const ttl = h("span", { class: "ttl" }, [title, chip ? " " : null, chip]);
-  return h("div", { class: "prow" }, [tile(icon), h("span", { class: "grow" }, [ttl, sub ? h("span", { class: "sub block", text: sub }) : null]), h("span", { class: "acts" }, acts), more]);
+  return h("div", { class: "prow" }, [typeof icon === "string" ? tile(icon) : icon, h("span", { class: "grow" }, [ttl, sub ? h("span", { class: "sub block", text: sub }) : null]), h("span", { class: "acts" }, acts), more]);
 }
 
 const chip = (text, cls) => h("span", { class: "chip " + (cls || ""), text });
@@ -137,7 +158,7 @@ const input = (props) => h("input", Object.assign({ class: "input", autocomplete
 function form(title, text, fields, label, go) {
   const err = h("p", { class: "err", role: "alert" });
   const go_ = h("button", { class: "btn accent", text: label });
-  const f = h("form", { class: "card pad stack pcard", novalidate: true }, [h("h3", { text: title }), text ? h("p", { class: "muted small", text }) : null, ...fields, err, h("div", { class: "ends" }, [btn("Cancel", "ghost", () => ((P.form = ""), showPage())), go_])]);
+  const f = h("form", { class: "card pad stack pcard", novalidate: true }, [Array.isArray(title) ? h("h3", { class: "ihead" }, title) : h("h3", { text: title }), text ? h("p", { class: "muted small", text }) : null, ...fields, err, h("div", { class: "ends" }, [btn("Cancel", "ghost", () => ((P.form = ""), showPage())), go_])]);
   f.onsubmit = async (e) => {
     e.preventDefault();
     go_.setAttribute("aria-busy", "true");
@@ -698,7 +719,7 @@ function integrationRow(x, e, keys, ap) {
   if (full() && isAp && keys && P.sure !== "int:" + x.id) acts.push(btn(x.key ? "Sign In Again" : "Sign In", needsSignIn ? "accent" : "", () => act(() => integrationSignIn(x.id))));
   if (full()) acts.push(sureBtn("int:" + x.id, "Remove", "Remove " + x.name, () => api("DELETE", "/api/v1/integrations/" + encodeURIComponent(x.id))));
   const more = full() && x.runs_here && P.sure !== "int:" + x.id ? h("div", { class: "setrow" }, [h("span", { class: "grow sub", text: "Ask me before a change" }), switchBtn(x.changes === "ask", "Ask me before a change", (on) => act(() => api("PATCH", "/api/v1/integrations/" + encodeURIComponent(x.id), { changes: on ? "ask" : "allow" })))]) : null;
-  return row("link", P.sure === "int:" + x.id ? "Remove " + x.name + "?" : x.name, tag, P.sure === "int:" + x.id ? "Your Rivets can't reach it any more, and its key is deleted from this server." : sub, acts, more);
+  return row(intTile(x.tile), P.sure === "int:" + x.id ? "Remove " + x.name + "?" : x.name, tag, P.sure === "int:" + x.id ? "Your Rivets can't reach it any more, and its key is deleted from this server." : sub, acts, more);
 }
 
 PAGES.integrations = async (box) => {
@@ -713,13 +734,13 @@ PAGES.integrations = async (box) => {
   if (keyFor) {
     const e = entries[keyFor.entry];
     const key = input({ type: "password", placeholder: e.key, required: true });
-    put(box, form(e.key + " for " + keyFor.name, e.key_help, [field(e.key, key, "Saved on your Rivet Cloud server, encrypted. Your Rivets never see it, and it isn't in any chat.")], "Save Key", () => api("PUT", "/api/v1/integrations/" + encodeURIComponent(keyFor.id) + "/secret", { key: key.value })));
+    put(box, form([intTile(e.tile), e.key + " for " + keyFor.name], e.key_help, [field(e.key, key, "Saved on your Rivet Cloud server, encrypted. Your Rivets never see it, and it isn't in any chat.")], "Save Key", () => api("PUT", "/api/v1/integrations/" + encodeURIComponent(keyFor.id) + "/secret", { key: key.value })));
   }
   const adding = P.form.startsWith("add:") && entries[P.form.slice(4)];
   if (adding) {
     const name = input({ placeholder: "Home Assistant", required: true });
     const address = input({ type: "url", placeholder: "https://", required: true });
-    put(box, form("Add " + adding.name, adding.about, [field("Name", name), field("Address", address, "The MCP server's address, starting with https://.")], "Add Integration", async () => {
+    put(box, form([intTile(adding.tile), "Add " + adding.name], adding.about, [field("Name", name), field("Address", address, "The MCP server's address, starting with https://.")], "Add Integration", async () => {
       const x = await api("POST", "/api/v1/integrations", { entry: adding.id, name: name.value, address: address.value });
       if (adding.key && got.keys) setTimeout(() => ((P.form = "key:" + x.id), showPage()));
     }));
@@ -728,7 +749,7 @@ PAGES.integrations = async (box) => {
   put(box, list(got.added.map((x) => integrationRow(x, entries[x.entry], got.keys, ap))));
   const free = got.catalog.filter((e) => e.here && (e.asks_address || !got.added.some((x) => x.entry === e.id)));
   if (free.length) put(box, heading("Library", 2));
-  put(box, list(free.map((e) => row("link", e.name, chip(INT_HOW[e.auth] || ""), e.about, full() ? btn("Add", "", () => act(async () => {
+  put(box, list(free.map((e) => row(intTile(e.tile), e.name, chip(INT_HOW[e.auth] || ""), e.about, full() ? btn("Add", "", () => act(async () => {
     if (e.asks_address) return (P.form = "add:" + e.id);
     const x = await api("POST", "/api/v1/integrations", { entry: e.id });
     if (e.engine === "activepieces" && got.keys) return integrationSignIn(x.id);
