@@ -71,7 +71,7 @@ function rivetingScreen() {
 function rvSide() {
   const views = [["chat", "chat", "Chat", !!S.conv], ["board", "board", "Board", !guest() || !!sharedShows("board")], ["routines", "clock", "Routines", !guest()], ["memory", "brain", "Memory", !!whoseOf() || !!sharedShows("memory")]];
   let h = '<aside class="pane side rv-side"><nav class="rv-views" aria-label="Views">';
-  for (const [id, icon, label, on] of views) h += '<button class="btn ghost icon" data-act="rv-view" data-view="' + id + '" title="' + label + '" aria-label="' + label + '"' + (on ? "" : " disabled") + ' aria-current="' + (RV.view === id) + '">' + I(icon) + "</button>";
+  for (const [id, icon, label, on] of views) h += '<button class="btn ghost icon" data-act="rv-view" data-view="' + id + '" title="' + (id === "routines" ? "Routines: every Rivet's, and webhooks" : label) + '" aria-label="' + label + '"' + (on ? "" : " disabled") + ' aria-current="' + (RV.view === id) + '">' + I(icon) + "</button>";
   h += '</nav><div class="scroll" id="roster">';
   if (!S.ov) return h + '<div class="empty"><div class="spin"></div></div></div></aside>';
   if (guest()) return h + (S.shared.length ? rvShared() : '<p class="rv-none">Rooms people share with you show here.</p>') + "</div></aside>";
@@ -657,8 +657,8 @@ function rvDetails(r, sheet) {
     prop("rv-replies", "Replies", esc((REPLIES.find(([v]) => v === (r.replies || "")) || REPLIES[0])[1]), "menu") +
     (r.computer ? prop("rv-computer", "Computer", r.computer.on ? (r.computer.running ? "Running" : "On") : "Off", "menu") : "") +
     '<div class="rv-soul-at">' + prop("rv-soul", "Soul", soul ? esc(soul) : '<span class="muted">Not set</span>', "dialog") + (RV.soul && can ? rvSoulPop() : "") + "</div>" +
-    '<button class="rv-prop" data-act="rt-for" data-rivet="' + esc(r.id) + '" title="Open this Rivet' + "'" + 's routines"><span class="rv-prop-k">Routines</span><span class="rv-prop-v ell">' + rtCount(r.id) + "</span>" + I("next", "sm") + "</button>" +
     "</div>" +
+    rtSide(r) +
     (can ? rvAdvanced(r) : '<p class="hint">Change this Rivet from a paired computer.</p>') +
     "</div></div></aside>"
   );
