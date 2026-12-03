@@ -1,0 +1,3 @@
+- Notes in the web app shows when a note was changed on two devices: the tree marks the note and its copy, and the note has a banner with Resolve.
+- Resolve settles a conflict where nothing would be lost at once, or opens the two versions side by side (stacked on a phone), where you keep one, keep both, or tick the parts to keep from each. Resolve All settles every conflict that needs no choice.
+- What's removed goes to the server's trash for 30 days, and Undo puts both versions back.

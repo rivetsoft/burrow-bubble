@@ -6,7 +6,7 @@
 // properties. Changes save a moment after typing stops, on the version they were made on, so the
 // server merges them with what other devices changed.
 
-const ED = { key: "", fm: "", lines: [], eol: "\n", root: null, hist: [], fut: [], snapAt: 0, snapKind: "", base: 0, dirty: false, sent: null, saving: false, again: false, timer: 0, state: "synced", copy: "", pop: null, sel: null, focused: false };
+const ED = { key: "", fm: "", lines: [], eol: "\n", root: null, hist: [], fut: [], snapAt: 0, snapKind: "", base: 0, dirty: false, sent: null, saving: false, again: false, timer: 0, state: "synced", pop: null, sel: null, focused: false };
 const ED_SAVE_AFTER = 900;
 const edHost = document.getElementById("app");
 
@@ -34,7 +34,7 @@ function edLoad(n, force) {
   ED.lines = body.split(ED.eol);
   ED.base = n.version;
   ED.dirty = false;
-  if (!same) Object.assign(ED, { hist: [], fut: [], state: "synced", copy: "", sel: null });
+  if (!same) Object.assign(ED, { hist: [], fut: [], state: "synced", sel: null });
 }
 
 // --- Drawing a line --------------------------------------------------------------------------
@@ -540,10 +540,11 @@ async function edSave() {
     const data = await res.json().catch(() => ({}));
     if (ED.key !== key) return;
     if (res.status === 409) {
-      ED.copy = await edKeepCopy(vault, path, text);
+      await edKeepCopy(vault, path, text);
       ED.dirty = false;
       ED.saving = false;
       await edReload(true);
+      loadNotes().then(draw, () => {});
     } else if (!res.ok) {
       ED.state = "problem";
       toast(data.error || "The server couldn't save it (" + res.status + ").");
@@ -639,8 +640,6 @@ function edStatus() {
   const st = ro ? "read" : ED.saving || (ED.dirty && ED.state !== "waiting" && ED.state !== "problem") ? "syncing" : waiting || ED.state === "waiting" ? (S.online ? "waiting" : "offline") : ED.state === "problem" ? "problem" : "synced";
   el.dataset.state = st;
   el.textContent = { read: "To read", syncing: "Syncing…", waiting: "1 change waiting to send", offline: "Can't reach Rivet Cloud", problem: "Couldn't sync", synced: "Synced" }[st];
-  const box = document.getElementById("ed-copy");
-  if (box) box.hidden = !ED.copy;
 }
 
 // --- Properties -------------------------------------------------------------------------------
@@ -1118,7 +1117,7 @@ function edScreen() {
   const write = ro ? '<span class="chip">To read</span>' : inline ? "" : '<button type="button" class="btn ghost icon tall" data-ed="write" aria-label="Edit Note" title="Edit Note">' + I("edit") + "</button>";
   const head = '<header class="top">' + back + '<h1 class="titles"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(folder) + '</span></h1><span class="edstate" id="ed-state" role="status"></span>' + write + "</header>";
   if (n.text == null) return head + offlineBanner() + '<div class="scroll" id="note"><div class="empty"><div class="spin"></div></div></div>';
-  const copy = '<div class="banner info" id="ed-copy" role="status" hidden>' + I("info") + '<div class="grow">Changed here and on another device, so both copies were kept. Keep what you want from each copy, then delete it.</div><button class="btn" data-act="ed-copy">Open the Copy</button></div>';
+  const copy = cfBanner(n);
   const bar = ro
     ? ""
     : '<div class="edbar' + (inline ? " inline" : "") + '" id="ed-bar" role="toolbar" aria-label="Formatting"' + (inline ? "" : " hidden") + ">" +
