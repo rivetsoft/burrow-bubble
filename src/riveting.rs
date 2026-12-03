@@ -183,7 +183,8 @@ impl Rivetings {
 }
 
 /// How a Rivet's turn runs on the server: as on the desktop, with the engine the server
-/// installed and the person's sign-in from `signins`. Rivets have no computer here yet.
+/// installed and the person's sign-in from `signins`. Rivets have no computer here yet; when they
+/// do, nothing of the instance that `crate::ai::allowed` hides may be put in one.
 struct Jobs {
     providers: Providers,
     data: PathBuf,

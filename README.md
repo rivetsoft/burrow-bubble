@@ -271,8 +271,8 @@ before anything is shared.
 ## AI agents
 
 The server is an MCP server at `/mcp` (MCP's Streamable HTTP transport), so an AI agent such as
-Claude, ChatGPT, Claude Code or Codex can read and change your notes. It's off until you turn on
-**Let AI agents use my data** in Preferences, AI agents.
+Claude, ChatGPT, Claude Code or Codex can read and change your notes, in the vaults you let AI
+read (see [AI access](#ai-access)).
 
 - **Connecting an agent.** Add `https://your-server/mcp` as a connector in the agent. It signs in
   with OAuth: the server sends you to an approval page in a browser paired as a computer, showing
@@ -286,9 +286,28 @@ Claude, ChatGPT, Claude Code or Codex can read and change your notes. It's off u
   rename it, add a task, tick a task. A change goes through the same code as a device's sync, so
   Rivet Notes takes it like another device's edit, with the same merge and conflict copies. A note
   moved away goes to the trash.
-- **Limits.** An agent's token opens `/mcp` and nothing else. Turning the switch off turns every
-  agent away until it's on again, and forgetting one ends its token. Each agent may make 120 calls
-  a minute.
+- **Limits.** An agent's token opens `/mcp` and nothing else, and reaches only the vaults AI may
+  read. Forgetting an agent ends its token. Each agent may make 120 calls a minute.
+
+## AI access
+
+Nothing you sync is open to AI until you say so. Each vault, calendar, address book and bookmark
+group has a switch for whether AI may read it, and each app has one, **Allow AI providers to access
+my data**, that every item without its own follows, items synced later included. Turning an app's
+switch on or off sets every item of that app to match; then one item can be turned the other way.
+Both are in Preferences, AI access, from a computer, and in Rivet Notes, Rivet Calendar and Rivet
+Bookmarks once they sync.
+
+- **What it covers.** Every way AI reaches your data on the server: agents at `/mcp`, and Rivets,
+  on the server or on a computer, that use Your Rivet Cloud integration. An item AI can't read isn't
+  listed, and a tool that names it is refused with a sentence saying where to turn it on, which the
+  Rivet or agent passes on to you. Each refusal is in Activity.
+- **Rivet memories** is the exception: your Rivets always read it, since it's how they remember, and
+  AI agents never do.
+- **Where it's kept.** A vault's switch is in the server's records with the vault, a calendar's or an
+  address book's in a file named `ai` in its folder (`on` or `off`), and a bookmark group's as one of
+  its synced fields. Over CalDAV and CardDAV a collection's `ai-access` property (in
+  `https://rivetsoft.github.io/ns/sync/`) says `on` or `off`; it's changed through the API, not PROPPATCH.
 
 ## In a browser
 
@@ -619,7 +638,9 @@ that its own script can't read.
 | `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-authorization-server` | Where an agent signs in (RFC 9728, RFC 8414) |
 | `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` | An agent's sign-in: registration, the approval page, and its code exchanged with PKCE |
 | `GET /api/v1/agents`, `POST /api/v1/agents`, `DELETE /api/v1/agents/ID` | The switch and the agents let in; a token made by hand (shown once); forgetting one |
-| `PUT /api/v1/agents/access` | `{"on"}`: Let AI agents use my data |
+| `GET /api/v1/ai` | Whether AI may read each app's and each item's data: `{"apps": {APP: {"on", "set"}}, "items": {APP: [{"id", "name", "ai", "set"}]}}`, APP being notes, calendar, contacts or bookmarks |
+| `PUT /api/v1/ai/APP` | From a computer, `{"on"}`: the app's switch, which every item of the app then follows |
+| `PUT /api/v1/ai/APP/ID` | From a computer, `{"on": true, false or null}`: one item's switch, or null to follow the app's |
 | `GET /api/v1/settings` | From a computer: the apps whose settings sync, with how many settings each has |
 | `GET /api/v1/settings/look` | For any device: the look a computer synced last (`theme`, `accent`, `style`, and the `app` that synced it), or `{}` when none has |
 | `POST /api/v1/settings/APP/changes` | `{"since", "changes": [{"key", "value", "clock"}]}`: takes the newer changes and answers with every setting changed since, and the value kept for each one sent. From a computer, or for `rivet-cloud-web` (the web app's own) from a phone too |
