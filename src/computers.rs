@@ -459,19 +459,22 @@ impl Computers {
             // Looked up for each message, so a Rivet whose computer was turned off loses it at once.
             let Some(seat) = lock(&self.inner).seats.get(token.trim()).cloned() else { break };
             tag = Some(seat.tag());
-            let reply = if message.get("method").and_then(Value::as_str) == Some("tools/call") {
-                match self.enter(&seat) {
-                    Ok(computer) => {
-                        let reply = mcp::handle(&computer, &message, &used);
-                        self.leave(&seat.tag());
-                        reply
-                    }
-                    Err(why) => Some(json!({"jsonrpc": "2.0", "id": message.get("id").cloned().unwrap_or(Value::Null), "result": {"content": [{"type": "text", "text": why}], "isError": true}})),
+            let method = message.get("method").and_then(Value::as_str);
+            // With nowhere set up any more, the tool server is answered no more.
+            let Some((_, provider)) = self.place() else { break };
+            let computer = self.computer(provider, &seat);
+            // Listing the Rivet apps' tools wakes the computer to ask them, so it waits its turn
+            // as a call does. When it can't have one, the Rivet gets the tools that need no apps.
+            let wakes = method == Some("tools/call") || (method == Some("tools/list") && !computer.apps().is_empty());
+            let reply = match wakes.then(|| self.enter(&seat)) {
+                None => mcp::handle(&computer, &message, &used),
+                Some(Ok(computer)) => {
+                    let reply = mcp::handle(&computer, &message, &used);
+                    self.leave(&seat.tag());
+                    reply
                 }
-            } else {
-                // With nowhere set up any more, the tool server is answered no more.
-                let Some((_, provider)) = self.place() else { break };
-                mcp::handle(&self.computer(provider, &seat), &message, &used)
+                Some(Err(_)) if method == Some("tools/list") => mcp::handle(&computer.with_image(Image::Plain), &message, &used),
+                Some(Err(why)) => Some(json!({"jsonrpc": "2.0", "id": message.get("id").cloned().unwrap_or(Value::Null), "result": {"content": [{"type": "text", "text": why}], "isError": true}})),
             };
             if let Some(reply) = reply
                 && writeln!(out, "{reply}").and_then(|_| out.flush()).is_err()
@@ -1081,7 +1084,8 @@ mod tests {
         let kim = seat(&all, &data, "i2", "p2", "ada");
         assert_ne!(ada, kim, "two people's Rivets of one id have a token each");
         let replies = ask(&all, &ada, &[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), run(2, "ls")]);
-        assert_eq!(replies[0]["result"]["tools"].as_array().unwrap().len(), 3);
+        let names: Vec<&str> = replies[0]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["run", "read_file", "write_file", "screenshot"], "the fake's apps have no tool servers, so only screenshot is added");
         assert_eq!(said(&replies[1]), ("bash -lc ls".to_string(), false));
         let made: Vec<_> = fake.computers().into_values().map(|c| (c.spec.server, c.spec.rivet, c.running)).collect();
         assert_eq!(made, [(all.server.clone(), "i1.ada".to_string(), false)], "only Ada's computer was made, and it sleeps once its tool server closes");
@@ -1109,6 +1113,33 @@ mod tests {
         let token = seat(&other, &data, "i2", "p2", "kai");
         ask(&other, &token, &[run(1, "ls")]);
         assert!(fake.computers().into_values().any(|c| c.spec.image == Image::Rivet { name: "registry.example/computer:9".into(), pull: true }));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn listing_the_apps_tools_waits_its_turn_and_gets_the_plain_tools_when_none_is_free() {
+        let data = folder("apps");
+        let fake = Arc::new(Fake::scripted(|argv, input| match argv {
+            ["rivet-notes", "mcp"] => {
+                let asked = String::from_utf8_lossy(input.unwrap_or_default()).to_string();
+                let tools = if asked.contains("tools/list") { r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"search","inputSchema":{"type":"object"}}]}}"# } else { r#"{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"found"}],"isError":false}}"# };
+                rivet_computer::Ran { code: Some(0), output: format!("{}\n{tools}", r#"{"jsonrpc":"2.0","id":1,"result":{}}"#) }
+            }
+            _ => rivet_computer::Ran { code: Some(127), output: String::new() },
+        }));
+        let all = Computers::new(fake.clone(), &data, Caps { running: 1, wait: Duration::from_millis(100), ..Caps::default() }, None);
+        let ada = seat(&all, &data, "i1", "p1", "ada");
+        let kai = seat(&all, &data, "i1", "p1", "kai");
+        let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+        let names = |reply: &Value| reply["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let busy = Seat { instance: "i1".into(), person: "p1".into(), rivet: "ada".into(), settings: on() };
+        all.enter(&busy).unwrap().wake().unwrap();
+        assert_eq!(names(&ask(&all, &kai, std::slice::from_ref(&list))[0]), ["run", "read_file", "write_file"], "with no computer free, listing wakes none");
+        assert!(!fake.computers().values().any(|c| c.spec.rivet == "i1.kai"));
+        all.leave("i1.ada");
+        let replies = ask(&all, &ada, &[list, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "notes_search", "arguments": {"query": "plan"}}})]);
+        assert_eq!(names(&replies[0]), ["run", "read_file", "write_file", "screenshot", "notes_search"]);
+        assert_eq!(said(&replies[1]), ("found".to_string(), false));
         let _ = std::fs::remove_dir_all(&data);
     }
 

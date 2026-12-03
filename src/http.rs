@@ -64,6 +64,7 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .merge(crate::notes::routes())
         .merge(crate::home::routes())
         .merge(crate::settings::routes())
+        .merge(crate::look::routes())
         .merge(crate::agents::routes())
         .merge(crate::ai::routes())
         .merge(crate::mcp::routes())
