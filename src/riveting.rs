@@ -37,7 +37,7 @@ const MOVE_LIMIT: usize = 100 * 1024 * 1024;
 
 /// What Move and Bring Back carry: Riveting's files, without each Rivet's engine folder, which
 /// is that engine's own and is made again where the Rivet runs.
-const MOVED: &[&str] = &["rivets.conf", "computers.conf", "chats", "rooms", "sides", "tasks", "seen", "layout", "memory", "files", "rivets", "offers", "faces", rivet_team::routines::FILE];
+const MOVED: &[&str] = &["rivets.conf", "computers.conf", "chats", "rooms", "sides", "tasks", "seen", "layout", "memory", "files", "rivets", "offers", "changes", "faces", rivet_team::routines::FILE];
 
 /// Events kept for a client that reconnects.
 const KEPT: usize = 1000;
@@ -346,6 +346,7 @@ fn line_json(l: &Line) -> Value {
         "aside": l.aside.as_ref().map(|a| json!({ "conv": Conv::Side(a.side.clone()).key(), "from": a.from })),
         "noted": l.noted.as_ref().map(|n| json!({ "whose": n.whose, "text": n.text, "undone": n.undone })),
         "run": l.run,
+        "change": l.change,
     })
 }
 
@@ -539,6 +540,19 @@ impl Place {
                     self.save();
                     json!({ "type": "offers", "offers": self.offers() })
                 }
+                // A card on every device until it's answered on one, with a notification; a
+                // change the Rivet may make on its own changes the Rivets everywhere.
+                Notice::Change(rivet, conv, id) => {
+                    let Some(c) = self.desk.change(&id).cloned() else { continue };
+                    if c.state == rivet_team::changes::State::Waiting {
+                        let name = self.desk.rivet(&rivet).map(|r| r.name.clone()).unwrap_or_else(|| rivet.clone());
+                        (self.alert)(name, format!("Needs you: {}?", rivet_team::changes::describe(&c, rivet_team::changes::Words::Asks)), conv.key(), format!("change-{id}"), true);
+                    } else {
+                        self.changed("rivets");
+                    }
+                    self.save();
+                    json!({ "type": "changes", "changes": self.changes() })
+                }
             };
             self.events.send(event);
         }
@@ -593,11 +607,27 @@ impl Place {
             .map(|r| {
                 let [a, b, c] = r.face.color;
                 let lines = self.desk.lines(&Conv::Chat(r.id.clone()));
-                json!({ "id": r.id, "name": r.name, "title": r.title, "soul": r.soul, "model": r.model, "replies": r.replies.name(), "archived": r.archived, "conv": Conv::Chat(r.id.clone()).key(), "lines": lines.len(), "last": last(lines), "face": { "pose": r.face.pose, "color": format!("#{a:02x}{b:02x}{c:02x}"), "picture": r.face.picture } })
+                json!({ "id": r.id, "name": r.name, "title": r.title, "soul": r.soul, "model": r.model, "replies": r.replies.name(), "archived": r.archived, "conv": Conv::Chat(r.id.clone()).key(), "lines": lines.len(), "last": last(lines), "face": { "pose": r.face.pose, "color": format!("#{a:02x}{b:02x}{c:02x}"), "picture": r.face.picture }, "may": { "own": r.may.own, "others": r.may.others } })
             })
             .collect();
         let rooms: Vec<Value> = self.desk.rooms.iter().map(|r| json!({ "id": r.id, "name": r.name, "members": r.members, "lead": r.lead, "conv": Conv::Room(r.id.clone()).key(), "lines": r.lines.len(), "last": last(&r.lines) })).collect();
-        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "rivets": rivets, "rooms": rooms, "layout": self.desk.layout.json(), "busy": self.busy, "asks": self.asks.values().collect::<Vec<_>>(), "offers": self.offers() })
+        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "rivets": rivets, "rooms": rooms, "layout": self.desk.layout.json(), "busy": self.busy, "asks": self.asks.values().collect::<Vec<_>>(), "offers": self.offers(), "changes": self.changes() })
+    }
+
+    /// Rivets' changes to Rivets, as every device shows them: the cards waiting, and the ones
+    /// made, which a change line's Undo needs.
+    fn changes(&self) -> Value {
+        let look = |l: &rivet_team::changes::Look| {
+            let [a, b, c] = l.face.color;
+            json!({ "name": l.name, "title": l.title, "face": { "pose": l.face.pose, "color": format!("#{a:02x}{b:02x}{c:02x}"), "picture": l.face.picture } })
+        };
+        json!(
+            self.desk
+                .changes
+                .iter()
+                .map(|c| json!({ "id": c.id, "from": c.from, "rivet": c.rivet, "conv": c.conv, "state": c.state.name(), "why": c.why, "asks": rivet_team::changes::describe(c, rivet_team::changes::Words::Asks), "before": look(&c.before), "after": look(&c.after) }))
+                .collect::<Vec<_>>()
+        )
     }
 
     /// The new Rivets suggested and waiting for the person, as the phone and the window show them.
@@ -810,6 +840,9 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/riveting/rivets", post(add_rivet))
         .route("/api/v1/riveting/rooms", post(add_room))
         .route("/api/v1/riveting/offers/{id}", post(answer_offer))
+        .route("/api/v1/riveting/changes/{id}", post(answer_change))
+        .route("/api/v1/riveting/changes/{id}/undo", post(undo_change))
+        .route("/api/v1/riveting/changes/{id}/face", get(change_face))
         .route("/api/v1/riveting/rivets/{id}", patch(edit_rivet).delete(delete_rivet))
         .route("/api/v1/riveting/rooms/{id}", patch(edit_room).delete(delete_room))
         .route("/api/v1/riveting/memory/{whose}", get(get_memory).put(put_memory))
@@ -912,6 +945,49 @@ async fn answer_offer(State(app): State<App>, headers: HeaderMap, UrlPath(id): U
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The person's answer to a Rivet's change card, from any of their devices, their phone too:
+/// `apply` true makes it. The switches that let a Rivet skip the card change only from a computer.
+async fn answer_change(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let apply = body["apply"] == true;
+    i.call(move |p, _| {
+        p.desk.change(&id).filter(|c| c.state == rivet_team::changes::State::Waiting).ok_or(Error::NotFound)?;
+        p.desk.answer_change(&id, apply).map_err(Error::Conflict)?;
+        p.publish();
+        if apply {
+            p.changed("rivets");
+        }
+        p.changed("changes");
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Undo on a change's line, from any of the person's devices: the Rivet goes back to how it was.
+async fn undo_change(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<StatusCode, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    i.call(move |p, _| {
+        p.desk.change(&id).ok_or(Error::NotFound)?;
+        p.desk.undo_change(&id).map_err(Error::Conflict)?;
+        p.publish();
+        p.changed("rivets");
+        p.changed("changes");
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The picture a change card would make a Rivet's face, while the card waits.
+async fn change_face(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<Response, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let path = i.call(move |p, _| Ok(json!(p.desk.change(&id).filter(|c| !c.after.face.picture.is_empty()).and_then(|c| p.desk.change_picture(&c.id, false)).ok_or(Error::NotFound)?.to_string_lossy()))).await?;
+    let bytes = std::fs::read(path.as_str().unwrap_or_default()).map_err(|_| Error::NotFound)?;
+    let headers = [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=31536000, immutable"), (header::CONTENT_SECURITY_POLICY, "sandbox"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")];
+    Ok((headers, bytes).into_response())
+}
+
 async fn add_room(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
     let (s, i) = instance(&app, &headers).await?;
     full(&s, "make a room")?;
@@ -932,8 +1008,9 @@ async fn add_room(State(app): State<App>, headers: HeaderMap, Json(body): Json<V
     Ok((StatusCode::CREATED, Json(v)).into_response())
 }
 
-/// Rivet Settings from a computer: any of name, title, soul, model, replies and face, and archived to
-/// archive or restore it. A Rivet whose model changes, or that is archived, stops its engine.
+/// Rivet Settings from a computer: any of name, title, soul, model, replies, face and what its
+/// changes to Rivets may do without a card (`may`), and archived to archive or restore it. Only a
+/// device the person paired reaches this, so a Rivet can't turn its own switches on. A Rivet whose model changes, or that is archived, stops its engine.
 async fn edit_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
     let (s, i) = instance(&app, &headers).await?;
     full(&s, "change a Rivet")?;
@@ -956,6 +1033,11 @@ async fn edit_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): Url
             {
                 r.face.color = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
             }
+        }
+        if let Some(may) = body.get("may")
+            && let Some(r) = p.desk.rivets.iter_mut().find(|r| r.id == id)
+        {
+            r.may = rivet_team::changes::Allow { own: may["own"].as_bool().unwrap_or(r.may.own), others: may["others"].as_bool().unwrap_or(r.may.others) };
         }
         match body.get("archived").and_then(Value::as_bool) {
             Some(true) if !r.archived => {
@@ -1965,6 +2047,41 @@ pub(crate) mod tests {
         until(&mut live, |e| e["type"] == "answered" && e["rivet"] == id.as_str());
         assert_eq!(call(&addr, "GET", "/api/v1/riveting", &a, None).2["asks"], json!([]));
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_rivets_change_is_a_card_on_every_device_until_its_switch_is_on() {
+        let (addr, code, data) = start_in("riveting-change");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        fake_claude(&data, "Kai books now.\n```change\nrivet: Kai\nname: Juno\nwhy: Kai books the tables.\n```");
+        let nova = rivet(&addr, &auth, "Nova");
+        let kai = rivet(&addr, &auth, "Kai");
+        let mut events = follow(&addr, &auth, None);
+        let say = |text: &str| call(&addr, "POST", &format!("/api/v1/riveting/chats/chat:{nova}/messages"), &a, Some(json!({ "text": text }))).0;
+        assert_eq!(say("Rename Kai?"), 202);
+        let seen = until(&mut events, |e| e["type"] == "changes");
+        let card = seen.last().unwrap().1["changes"][0].clone();
+        assert_eq!((card["state"].as_str(), card["after"]["name"].as_str(), card["asks"].as_str()), (Some("waiting"), Some("Juno"), Some("rename Kai to Juno")));
+        let overview = || call(&addr, "GET", "/api/v1/riveting", &a, None).2;
+        assert_eq!(overview()["rivets"][1]["name"], "Kai", "nothing changes until the person says so");
+        let id = card["id"].as_str().unwrap().to_string();
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/changes/{id}"), &a, Some(json!({ "apply": true }))).0, 204);
+        until(&mut events, |e| e["type"] == "rivets" && e["rivets"][1]["name"] == "Juno");
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/changes/{id}"), &a, Some(json!({ "apply": true }))).0, 404, "a card is answered once");
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/changes/{id}/undo"), &a, None).0, 204);
+        assert_eq!(overview()["rivets"][1]["name"], "Kai", "Undo puts it back on every device");
+
+        assert_eq!(overview()["rivets"][0]["may"], json!({ "own": false, "others": false }), "both switches start off");
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{nova}"), &a, Some(json!({ "may": { "others": true } }))).0, 204);
+        assert_eq!(overview()["rivets"][0]["may"], json!({ "own": false, "others": true }));
+        assert_eq!(say("Rename Kai again?"), 202);
+        until(&mut events, |e| e["type"] == "rivets" && e["rivets"][1]["name"] == "Juno");
+        let (_, _, lines) = call(&addr, "GET", &format!("/api/v1/riveting/chats/chat:{nova}/lines"), &a, None);
+        let line = lines["lines"].as_array().unwrap().iter().rev().find(|l| !l["line"]["change"].is_null()).unwrap()["line"].clone();
+        assert_eq!(line["text"], "Nova renamed Kai to Juno.");
+        assert!(overview()["changes"].as_array().unwrap().iter().all(|c| c["state"] != "waiting"), "with the switch on there's no card");
+        let _ = (kai, std::fs::remove_dir_all(&data));
     }
 
     #[test]
