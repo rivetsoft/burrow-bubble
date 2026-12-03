@@ -358,6 +358,8 @@ impl Instance {
         let (mut book, mut hooks) = (rivet_team::routines::Book::read(&data), crate::routines::Hooks::read(&data));
         book.interrupted("The server stopped before it finished.");
         hooks.interrupted("The server stopped before it finished.");
+        // A Rivet whose computer was on where it came from has none here until the owner sets them up.
+        desk.no_computers = seats.is_none();
         let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations, book, hooks, proposals: Vec::new(), providers: providers.clone(), seats };
         place.shown = place.convs().into_iter().map(|c| (c.key(), place.desk.lines(&c).to_vec())).collect();
         std::thread::Builder::new().name("riveting".into()).spawn(move || place.run(rx, jobs)).map_err(|e| Error::Internal(format!("starting Riveting: {e}")))?;
@@ -1113,7 +1115,15 @@ async fn edit_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): Url
                 return Err(Error::Conflict("This server has no computers for Rivets. Its owner can set them up.".into()));
             };
             let num = |k: &str, old: u32, most: u32| c[k].as_u64().map_or(old, |n| (n as u32).clamp(1, most));
-            let new = rivet_computer::Settings { on: c["on"].as_bool().unwrap_or(r.computer.on), memory_mb: num("memory_mb", r.computer.memory_mb, s.all.caps.memory_mb).max(256), cpus: num("cpus", r.computer.cpus, s.all.caps.cpus), network: c["network"].as_bool().unwrap_or(r.computer.network), host: false, shared: None, disk_gb: r.computer.disk_gb };
+            let new = rivet_computer::Settings {
+                on: c["on"].as_bool().unwrap_or(r.computer.on),
+                memory_mb: num("memory_mb", r.computer.memory_mb, s.all.caps.memory_mb).max(256),
+                cpus: num("cpus", r.computer.cpus, s.all.caps.cpus),
+                network: c["network"].as_bool().unwrap_or(r.computer.network),
+                host: false,
+                shared: None,
+                disk_gb: r.computer.disk_gb,
+            };
             if new != r.computer {
                 // The provider starts again with or without the computer's tools.
                 p.team.close(&mut p.desk, &id);

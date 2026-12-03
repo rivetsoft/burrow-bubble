@@ -759,6 +759,17 @@ mod tests {
     }
 
     #[test]
+    fn a_rivet_whose_computer_was_on_elsewhere_is_told_it_has_none_on_a_server_without_computers() {
+        let mut desk = rivet_team::desk::Desk::sample();
+        desk.rivets[0].computer.on = true;
+        let id = desk.rivets[0].id.clone();
+        assert!(!desk.system_for(&id).contains("You have no computer of your own here"));
+        desk.no_computers = true;
+        assert!(desk.system_for(&id).contains("You have no computer of your own here"));
+        assert!(!desk.system_for(&id).contains("You have a computer of your own"));
+    }
+
+    #[test]
     fn a_person_turns_a_rivets_computer_on_from_a_computer_and_deleting_the_rivet_removes_it() {
         let fake = Arc::new(Fake::new());
         let held = Arc::new(Mutex::new(None));
