@@ -6,10 +6,17 @@
 // sent only while it answers. The device keeps only the look, which apps show, the Bookmarks
 // app's last list, and the Notes app's last lists and the notes last read, with any edits to
 // either that are waiting for the server. Setup, pairing and joining are in start.js,
-// Preferences in prefs.js, and the Rivets app in a wide window in riveting.js.
+// Preferences in prefs.js, the Rivets app in a wide window in riveting.js, and Notes' Todos in
+// todos.js.
 
 const ICONS = {
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+  star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/>',
+  // Rivet's own marks for the AI providers, as rivet-look draws them: a spark for Claude, a
+  // prompt in a window for Codex, a broken ring for Grok.
+  pclaude: '<path d="M12 3.5v5.5M12 15v5.5M3.5 12H9M15 12h5.5M6 6l3.9 3.9M14.1 14.1L18 18M18 6l-3.9 3.9M9.9 14.1L6 18"/>',
+  pcodex: '<rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><path d="M8 9.5l3 2.5-3 2.5M13.5 15h3"/>',
+  pgrok: '<path d="M17.8 7.2A7.5 7.5 0 1 0 19.4 13"/><path d="M5.5 18.5l13-13"/>',
   board: '<rect x="3.5" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="16.5" y="4" width="4" height="7" rx="1.5"/>',
   server: '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
@@ -25,10 +32,13 @@ const ICONS = {
   door: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  flag: '<path d="M6 21V4h11l-2.5 4 2.5 4H6"/>',
+  list: '<path d="M9.5 6.5H20M9.5 12H20M9.5 17.5H20M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/>',
   cal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
   mark: '<path d="M6.5 4h11v16l-5.5-4-5.5 4z"/>',
   note: '<path d="M6 3.5h8.5L19 8v12.5H6z"/><path d="M14 3.5V8h5M9 12.5h7M9 16h5"/>',
   folder: '<path d="M3.5 6.5h6l2 2h9v10h-17z"/>',
+  "folder-new": '<path d="M3.5 6.5h6l2 2h9v10h-17z"/><path d="M12 11v5M9.5 13.5h5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   cog: '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/><circle cx="12" cy="12" r="6.5"/>',
@@ -126,6 +136,8 @@ const S = {
   vaultMenu: false, // the vault picker's menu is open
   noteQuery: "",
   note: null, // the note open: { vault, path, version, text, editing, isNew }
+  todos: false, // the Todos page is open in Notes, in place of a note
+  noteFrom: null, // "todos" when the note open was opened from Todos, to go back to it
   web: recall(WEB) || {}, // the web app's settings: an app's id -> "off", welcome -> "done"
   wide: matchMedia("(min-width: 900px)").matches, // the ribbon and panes side by side
   page: null, // the Preferences page open
@@ -329,6 +341,9 @@ function onEvent(ev) {
       break;
     case "rooms":
       ov.rooms = ev.rooms;
+      break;
+    case "layout":
+      ov.layout = ev.layout;
       break;
     case "reload":
       return refresh();
@@ -561,6 +576,7 @@ function viewKey() {
   if (S.tab === "prefs") return "p:" + (S.page || "");
   if (S.wide && S.tab === "rivets") return "r:" + RV.view + ":" + (S.conv || "");
   if (S.tab === "bookmarks" && S.markEdit) return "m:" + (S.markEdit.id || "new");
+  if (S.tab === "notes" && S.todos) return "d:" + (S.vault || "");
   if (S.tab === "notes" && S.note) return (S.note.editing ? "e:" : "n:") + S.note.vault + "/" + S.note.path + "|" + (S.vault || "");
   if (S.tab === "notes") return "t:notes/" + (S.vault || "");
   return "t:" + S.tab;
@@ -580,8 +596,9 @@ function draw() {
   const scrolls = {};
   for (const el of app.querySelectorAll(".scroll[id]")) scrolls[el.id] = [el.scrollTop, el.scrollHeight - el.scrollTop - el.clientHeight < 60];
   const active = document.activeElement;
-  const focused = active && (active.id === "say" || active.id === "mark-q" || active.id === "note-q" || active.id.startsWith("rv-")) ? active.id : "";
+  const focused = active && (active.id === "say" || active.id === "mark-q" || active.id === "note-q" || active.id === "td-q" || active.id.startsWith("rv-")) ? active.id : "";
   const sel = focused && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
+  const card = active && active.classList.contains("tcard") ? [active.dataset.path, active.dataset.line] : null;
 
   app.innerHTML = layout();
   app.dataset.view = view;
@@ -602,6 +619,8 @@ function draw() {
     if (sel) try { back.setSelectionRange(sel[0], sel[1]); } catch (e) {}
     if (focused === "say" && S.wide) mentions(back);
   }
+  const again = card && [...app.querySelectorAll(".tcard")].find((c) => c.dataset.path === card[0] && c.dataset.line === card[1]);
+  if (again) again.focus();
   const first = $("#m-name") || $("#note-title") || $("#note-text");
   if (first && !same) first.focus();
   if (S.tab === "prefs" && S.page && !(!S.wide && S.conv)) showPage();
@@ -651,7 +670,7 @@ function appScreen() {
   if (S.tab === "calendar") return bar("Calendar", "The next two weeks") + offlineBanner() + '<div class="scroll" id="cal">' + agenda() + "</div>";
   if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
   if (S.tab === "notes") {
-    const note = S.note ? (S.note.editing ? noteForm() : noteScreen()) : null;
+    const note = S.todos ? todosScreen() : S.note ? (S.note.editing ? noteForm() : noteScreen()) : null;
     if (!S.vault) return S.wide ? '<div class="split"><section class="pane">' + noVaults() + "</section></div>" : noVaults();
     if (!S.wide) return note || noteList();
     return '<div class="split"><aside class="pane side">' + noteList() + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", "It opens here, to read or to change.")) + "</section></div>";
@@ -676,13 +695,15 @@ function roster() {
   const shown = rivets().filter((r) => !r.archived);
   if (!shown.length) return '<div class="empty"><div class="big-ic">' + I("chat") + '</div><div class="ttl">No Rivets yet</div><p class="muted">Add one in Riveting on a computer, and it shows up here.</p></div>';
   let h = '<div class="hd"><span class="t">Rivets</span></div><div class="boxed">';
-  for (const r of shown) {
+  // Pinned Rivets and sections as Riveting lays them out; a long press opens a row's menu.
+  h += rvGrouped((r, group, i) => {
     const ask = askFor(r);
-    h +=
-      '<button class="item" data-act="open" data-conv="' + esc(r.conv) + '" aria-current="' + (S.wide && S.conv === r.conv) + '">' + face(r) +
+    return (
+      '<button class="item" data-act="open" data-conv="' + esc(r.conv) + '" data-group="' + esc(group) + '" data-i="' + i + '" data-rivet="' + esc(r.id) + '" aria-current="' + (S.wide && S.conv === r.conv) + '">' + face(r) +
       '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(r.name) + (r.title ? ' <span class="sub">' + esc(r.title) + "</span>" : "") + '</span><span class="sub tnum">' + when(r.last && r.last.at) + "</span></span>" +
-      '<span class="row"><span class="sub ell grow">' + lastLine(r) + "</span>" + (ask ? '<span class="chip warn">Needs you</span>' : "") + "</span></span></button>";
-  }
+      '<span class="row"><span class="sub ell grow">' + lastLine(r) + "</span>" + (ask ? '<span class="chip warn">Needs you</span>' : "") + "</span></span></button>"
+    );
+  });
   h += "</div>";
   const rooms = (S.ov.rooms || []);
   if (rooms.length) {
@@ -871,6 +892,7 @@ async function loadNotes() {
     const got = await api("GET", vaultUrl(S.vault) + "/notes" + (q ? "?q=" + encodeURIComponent(q) : ""));
     if (!q) S.notes.lists[S.vault] = got.notes;
     else S.found = got.notes;
+    if (S.todos) await loadTodos();
   }
   notesKept();
 }
@@ -1015,7 +1037,7 @@ function noteList() {
     '<header class="top">' + vaultPicker() + add + "</header>" +
     offlineBanner() + waiting +
     '<div class="search"><input id="note-q" class="input" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off" value="' + esc(S.noteQuery) + '"></div>' +
-    '<div class="scroll" id="notes">' + rows + "</div>"
+    '<div class="scroll" id="notes">' + (S.noteQuery.trim() ? "" : todosEntry()) + rows + "</div>"
   );
 }
 
@@ -1341,7 +1363,7 @@ function composer(key, side, working, r) {
   const button = working && !draft.trim() && !shared
     ? '<button class="btn tall icon danger" data-act="stop" aria-label="Stop">' + I("stop") + "</button>"
     : '<button class="btn tall icon accent" data-act="send" aria-label="Send"' + (draft.trim() && !S.sending ? "" : " disabled") + ">" + I("send") + "</button>";
-  return '<div class="composer"><textarea class="input" id="say" rows="1" placeholder="' + (r ? "Message " + esc(r.name) : "Message the room") + '" aria-label="Message">' + esc(draft) + "</textarea>" + button + "</div>";
+  return '<div class="composer"><textarea class="input" id="say" rows="1" placeholder="' + (r ? "Message " + esc(r.name) : "Message the room") + '" aria-label="Message">' + esc(draft) + "</textarea>" + button + mpBar(r) + "</div>";
 }
 
 // Tells the server which conversation is on screen, so it sends no notification for it.
@@ -1478,6 +1500,8 @@ app.addEventListener("click", async (e) => {
   if (!el || el.disabled) return;
   const act = el.dataset.act;
   if (act.startsWith("rv-")) return rvClick(act, el);
+  if (act.startsWith("td-")) return tdClick(act, el);
+  if (act.startsWith("mp-")) return mpClick(act, el);
   if (act === "open") return openConv(el.dataset.conv);
   if (act === "back") return history.back();
   if (act === "tab") {
@@ -1499,7 +1523,7 @@ app.addEventListener("click", async (e) => {
     return first ? first.focus() : undefined;
   }
   if (act === "vault") {
-    if (el.dataset.vault !== S.vault) S.note = null;
+    if (el.dataset.vault !== S.vault) S.note = S.noteFrom = null;
     S.vault = el.dataset.vault;
     remember(VAULT, S.vault);
     S.noteQuery = "";
@@ -1507,7 +1531,11 @@ app.addEventListener("click", async (e) => {
     draw();
     return loadNotes().then(draw, (err) => (err.status === 0 ? draw() : toast(err.message)));
   }
-  if (act === "note") return openNote(S.vault, el.dataset.path);
+  if (act === "note") {
+    S.todos = false;
+    S.noteFrom = null;
+    return openNote(S.vault, el.dataset.path);
+  }
   if (act === "vault-new") return newVault();
   if (act === "push-on" || act === "push-off") return setPush(act === "push-on");
   if (act === "install" && S.installer) {
@@ -1524,6 +1552,8 @@ app.addEventListener("click", async (e) => {
   }
   if (act === "note-back") {
     S.note = null;
+    S.todos = S.noteFrom === "todos";
+    S.noteFrom = null;
     draw();
     return loadNotes().then(draw, () => draw());
   }

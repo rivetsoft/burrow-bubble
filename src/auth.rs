@@ -22,6 +22,12 @@ pub const RECOVERY_LIFE: i64 = 10 * 60;
 /// Wrong codes in a row before codes are refused for a while.
 const MISSES: u32 = 5;
 const LOCKOUT: i64 = 15 * 60;
+/// Wrong codes of one kind from every address together, within LOCKOUT, that lock that kind of
+/// code for everyone: a backstop against guesses spread over many addresses, set high so one
+/// stranger can't reach it.
+const CEILING: u32 = 100;
+/// Addresses with wrong codes kept before the ones whose misses have run out are dropped.
+const CLIENTS: usize = 4096;
 /// The longest name a person or device may have, in characters.
 const NAME_MAX: usize = 60;
 
@@ -131,25 +137,87 @@ pub struct Pairing {
 #[derive(Default)]
 pub(crate) struct Misses {
     count: u32,
+    since: i64,
     locked_until: i64,
 }
 
 impl Misses {
     pub(crate) fn check(&mut self, now: i64) -> Result<(), Error> {
+        match self.wait(now) {
+            Some(minutes) => Err(Error::TooMany(format!("Too many wrong codes. Try again in {minutes} minutes."))),
+            None => Ok(()),
+        }
+    }
+    /// The minutes left while locked. A lock that has ended starts the count over.
+    fn wait(&mut self, now: i64) -> Option<i64> {
         if now < self.locked_until {
-            let minutes = (self.locked_until - now + 59) / 60;
-            return Err(Error::TooMany(format!("Too many wrong codes. Try again in {minutes} minutes.")));
+            return Some((self.locked_until - now + 59) / 60);
         }
         if self.locked_until != 0 {
             *self = Misses::default();
         }
-        Ok(())
+        None
     }
-    pub(crate) fn miss(&mut self, now: i64) {
-        self.count += 1;
-        if self.count >= MISSES {
-            self.locked_until = now + LOCKOUT;
+    /// Counts a wrong code, and says whether it locked. Misses spread over longer than a
+    /// lockout start over, so a few typos a week never add up to one.
+    pub(crate) fn miss(&mut self, now: i64, limit: u32) -> bool {
+        if self.count > 0 && now - self.since >= LOCKOUT {
+            *self = Misses::default();
         }
+        if self.count == 0 {
+            self.since = now;
+        }
+        self.count += 1;
+        if self.count >= limit && self.locked_until <= now {
+            self.locked_until = now + LOCKOUT;
+            return true;
+        }
+        false
+    }
+    fn spent(&self, now: i64) -> bool {
+        now >= self.locked_until && now - self.since >= LOCKOUT
+    }
+}
+
+/// What a wrong code locked, for the audit log.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Locked {
+    /// The address it came from.
+    Client,
+    /// Everyone, at the server-wide ceiling.
+    All,
+}
+
+/// Wrong codes of one kind (setup, pairing or invites), counted per client address, so a
+/// stranger at the pairing screen locks out only their own address, and across the server as a
+/// backstop.
+#[derive(Default)]
+pub(crate) struct Lockout {
+    clients: std::collections::HashMap<String, Misses>,
+    all: Misses,
+}
+
+impl Lockout {
+    pub(crate) fn check(&mut self, client: &str, now: i64) -> Result<(), Error> {
+        if let Some(minutes) = self.all.wait(now) {
+            return Err(Error::TooMany(format!("Too many wrong codes have been tried on this server. Try again in {minutes} minutes.")));
+        }
+        self.clients.get_mut(client).map_or(Ok(()), |m| m.check(now))
+    }
+    pub(crate) fn miss(&mut self, client: &str, now: i64) -> Option<Locked> {
+        if self.clients.len() >= CLIENTS {
+            self.clients.retain(|_, m| !m.spent(now));
+        }
+        let one = self.clients.entry(client.to_string()).or_default().miss(now, MISSES);
+        if self.all.miss(now, CEILING) {
+            Some(Locked::All)
+        } else {
+            one.then_some(Locked::Client)
+        }
+    }
+    /// The right code: that address starts over. The server-wide count stays.
+    pub(crate) fn clear(&mut self, client: &str) {
+        self.clients.remove(client);
     }
 }
 
@@ -160,10 +228,13 @@ pub struct Cloud {
     /// The setup code and when it stops working, while the server has no owner. Kept only in
     /// memory: a restart prints a new one.
     setup: Option<(String, i64)>,
-    setup_misses: Misses,
-    pair_misses: Misses,
+    setup_misses: Lockout,
+    pair_misses: Lockout,
     /// Wrong invite codes, which lock invites the way wrong pairing codes lock pairing.
-    pub(crate) invite_misses: Misses,
+    pub(crate) invite_misses: Lockout,
+    /// How many proxies stand in front of the server (RIVET_CLOUD_TRUSTED_PROXIES), so the
+    /// client's address is read from X-Forwarded-For. With none, the header is ignored.
+    pub proxies: usize,
     /// Wrong app passwords, per user name, so one client with an old password can't lock
     /// out everyone else.
     password_misses: std::collections::HashMap<String, Misses>,
@@ -174,7 +245,7 @@ pub struct Cloud {
 impl Cloud {
     pub fn open(data: PathBuf, now: i64) -> Result<Cloud, String> {
         let db = store::open(&data, now)?;
-        let mut cloud = Cloud { data, db, random: SystemRandom::new(), setup: None, setup_misses: Misses::default(), pair_misses: Misses::default(), invite_misses: Misses::default(), password_misses: Default::default(), shares_ended: tokio::sync::watch::Sender::new(()) };
+        let mut cloud = Cloud { data, db, random: SystemRandom::new(), setup: None, setup_misses: Lockout::default(), pair_misses: Lockout::default(), invite_misses: Lockout::default(), proxies: 0, password_misses: Default::default(), shares_ended: tokio::sync::watch::Sender::new(()) };
         if !cloud.has_owner().map_err(|e| format!("{e:?}"))? {
             cloud.new_setup_code(now, false);
         }
@@ -207,18 +278,19 @@ impl Cloud {
     }
 
     /// Makes the owner, their instance and their first device, from the code in the log.
-    pub fn set_up(&mut self, code: &str, person_name: &str, device_name: &str, now: i64) -> Result<Joined, Error> {
+    pub fn set_up(&mut self, code: &str, person_name: &str, device_name: &str, client: &str, now: i64) -> Result<Joined, Error> {
         if self.has_owner()? {
             return Err(Error::Conflict("This server already has an owner. Pair this device from one of theirs.".into()));
         }
-        self.setup_misses.check(now)?;
+        self.setup_misses.check(client, now)?;
         let (want, until) = self.setup.clone().ok_or_else(|| Error::Internal("no setup code".into()))?;
         if now >= until {
             self.new_setup_code(now, true);
             return Err(Error::Forbidden("That setup code has expired. There's a new one in the server's log.".into()));
         }
         if digits(code) != digits(&want) {
-            self.setup_misses.miss(now);
+            let locked = self.setup_misses.miss(client, now);
+            self.audit_lockout(locked, "setup", client, now);
             return Err(Error::Forbidden("That isn't the setup code. Check the server's log for the current one.".into()));
         }
         let person_name = clean_name(person_name, "Your name")?;
@@ -291,13 +363,14 @@ impl Cloud {
     }
 
     /// Pairs a new device with a code or the secret from a pairing link. Either works once.
-    pub fn pair(&mut self, code_or_secret: &str, device_name: &str, now: i64) -> Result<Joined, Error> {
-        self.pair_misses.check(now)?;
+    pub fn pair(&mut self, code_or_secret: &str, device_name: &str, client: &str, now: i64) -> Result<Joined, Error> {
+        self.pair_misses.check(client, now)?;
         let given = code_or_secret.trim();
         let key = if given.len() == 64 { hash(given) } else { hash(&digits(given)) };
         let found: Option<(String, String, String)> = self.db.query_row("SELECT id, person, kind FROM pairings WHERE (secret = ?1 OR code = ?1) AND expires > ?2", params![key, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
         let Some((pairing, person, kind)) = found else {
-            self.pair_misses.miss(now);
+            let locked = self.pair_misses.miss(client, now);
+            self.audit_lockout(locked, "pairing", client, now);
             return Err(Error::Forbidden("That code doesn't match a pairing, or it has expired. Make a new one on a paired device.".into()));
         };
         let device_name = clean_name(device_name, "The device's name")?;
@@ -308,7 +381,7 @@ impl Cloud {
         tx.execute("DELETE FROM pairings WHERE id = ?1", [&pairing])?;
         insert_device(&tx, &device, &token, &person, &device_name, Kind::parse(&kind).unwrap_or(Kind::Phone), now)?;
         tx.commit()?;
-        self.pair_misses = Misses::default();
+        self.pair_misses.clear(client);
         self.audit(now, Some(&person), Some(&device), "paired", &kind);
         Ok(Joined { session: self.session(&token, now)?, token })
     }
@@ -489,7 +562,7 @@ impl Cloud {
                 Ok((name, instance))
             }
             _ => {
-                self.password_misses.entry(key).or_default().miss(now);
+                self.password_misses.entry(key).or_default().miss(now, MISSES);
                 Err(Error::Unauthorized)
             }
         }
@@ -539,6 +612,15 @@ impl Cloud {
     /// sync journal, the bookmarks' fields).
     pub(crate) fn db(&self) -> &Connection {
         &self.db
+    }
+
+    /// A lockout a wrong code caused, in the audit log with the address it came from.
+    pub(crate) fn audit_lockout(&self, locked: Option<Locked>, what: &str, client: &str, now: i64) {
+        match locked {
+            Some(Locked::Client) => self.audit(now, None, None, &format!("locked {what} for an address after {MISSES} wrong codes"), client),
+            Some(Locked::All) => self.audit(now, None, None, &format!("locked {what} for everyone after {CEILING} wrong codes in 15 minutes"), client),
+            None => {}
+        }
     }
 
     pub(crate) fn audit(&self, now: i64, person: Option<&str>, device: Option<&str>, action: &str, detail: &str) {
@@ -621,7 +703,7 @@ mod tests {
 
     fn owner(c: &mut Cloud) -> Joined {
         let code = c.setup_code().unwrap().to_string();
-        c.set_up(&code, "Aaron", "Latitude", 1000).unwrap()
+        c.set_up(&code, "Aaron", "Latitude", "203.0.113.5", 1000).unwrap()
     }
 
     #[test]
@@ -630,7 +712,7 @@ mod tests {
         assert!(!c.has_owner().unwrap());
         let code = c.setup_code().unwrap().to_string();
         assert_eq!(code.len(), 7);
-        let joined = c.set_up(&code.replace('-', " "), " Aaron ", "Latitude", 1000).unwrap();
+        let joined = c.set_up(&code.replace('-', " "), " Aaron ", "Latitude", "203.0.113.5", 1000).unwrap();
         assert_eq!(joined.token.len(), 64);
         let s = c.session(&joined.token, 1001).unwrap();
         assert_eq!((s.person_name.as_str(), s.role.as_str(), s.scope), ("Aaron", "owner", Scope::Full));
@@ -645,7 +727,7 @@ mod tests {
     fn setup_happens_once() {
         let (mut c, _s) = cloud("once");
         owner(&mut c);
-        let again = c.set_up("000-000", "Someone", "Laptop", 1002).unwrap_err();
+        let again = c.set_up("000-000", "Someone", "Laptop", "203.0.113.5", 1002).unwrap_err();
         assert!(matches!(again, Error::Conflict(_)));
     }
 
@@ -655,20 +737,20 @@ mod tests {
         let code = c.setup_code().unwrap().to_string();
         let wrong = if code == "000-000" { "111-111" } else { "000-000" };
         for _ in 0..5 {
-            assert!(matches!(c.set_up(wrong, "A", "B", 1000), Err(Error::Forbidden(_))));
+            assert!(matches!(c.set_up(wrong, "A", "B", "203.0.113.5", 1000), Err(Error::Forbidden(_))));
         }
         // Even the right code waits out the lock.
-        assert!(matches!(c.set_up(&code, "A", "B", 1000), Err(Error::TooMany(_))));
-        assert!(c.set_up(&code, "A", "B", 1000 + LOCKOUT).is_ok());
+        assert!(matches!(c.set_up(&code, "A", "B", "203.0.113.5", 1000), Err(Error::TooMany(_))));
+        assert!(c.set_up(&code, "A", "B", "203.0.113.5", 1000 + LOCKOUT).is_ok());
     }
 
     #[test]
     fn an_expired_setup_code_is_replaced() {
         let (mut c, _s) = cloud("expired");
         let code = c.setup_code().unwrap().to_string();
-        assert!(matches!(c.set_up(&code, "A", "B", 1000 + SETUP_LIFE), Err(Error::Forbidden(_))));
+        assert!(matches!(c.set_up(&code, "A", "B", "203.0.113.5", 1000 + SETUP_LIFE), Err(Error::Forbidden(_))));
         let fresh = c.setup_code().unwrap().to_string();
-        assert!(c.set_up(&fresh, "A", "B", 1000 + SETUP_LIFE + 1).is_ok());
+        assert!(c.set_up(&fresh, "A", "B", "203.0.113.5", 1000 + SETUP_LIFE + 1).is_ok());
     }
 
     #[test]
@@ -677,13 +759,13 @@ mod tests {
         let me = owner(&mut c).session;
         let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
         assert_eq!(p.code.len(), 6);
-        let phone = c.pair(&p.code, "Pixel", 1010).unwrap();
+        let phone = c.pair(&p.code, "Pixel", "203.0.113.5", 1010).unwrap();
         assert_eq!(phone.session.scope, Scope::Phone);
         assert_eq!(phone.session.person, me.person);
         // A code works once.
-        assert!(matches!(c.pair(&p.code, "Again", 1011), Err(Error::Forbidden(_))));
+        assert!(matches!(c.pair(&p.code, "Again", "203.0.113.5", 1011), Err(Error::Forbidden(_))));
         let p = c.start_pairing(&me, Kind::Computer, 1020).unwrap();
-        let laptop = c.pair(&p.secret, "Tower", 1030).unwrap();
+        let laptop = c.pair(&p.secret, "Tower", "203.0.113.5", 1030).unwrap();
         assert_eq!(laptop.session.scope, Scope::Full);
         assert_eq!(c.devices(&me).unwrap().as_array().unwrap().len(), 3);
     }
@@ -693,7 +775,7 @@ mod tests {
         let (mut c, _s) = cloud("pair-expiry");
         let me = owner(&mut c).session;
         let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
-        assert!(matches!(c.pair(&p.code, "Pixel", 1000 + PAIRING_LIFE), Err(Error::Forbidden(_))));
+        assert!(matches!(c.pair(&p.code, "Pixel", "203.0.113.5", 1000 + PAIRING_LIFE), Err(Error::Forbidden(_))));
     }
 
     #[test]
@@ -703,9 +785,58 @@ mod tests {
         let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
         let wrong = if p.code == "000000" { "111111" } else { "000000" };
         for _ in 0..5 {
-            assert!(matches!(c.pair(wrong, "Pixel", 1001), Err(Error::Forbidden(_))));
+            assert!(matches!(c.pair(wrong, "Pixel", "203.0.113.5", 1001), Err(Error::Forbidden(_))));
         }
-        assert!(matches!(c.pair(&p.code, "Pixel", 1002), Err(Error::TooMany(_))));
+        assert!(matches!(c.pair(&p.code, "Pixel", "203.0.113.5", 1002), Err(Error::TooMany(_))));
+    }
+
+    fn lockouts(c: &Cloud) -> Vec<String> {
+        let mut q = c.db().prepare("SELECT action || ': ' || detail FROM audit WHERE action LIKE 'locked %' ORDER BY rowid").unwrap();
+        q.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    }
+
+    #[test]
+    fn a_strangers_wrong_codes_lock_out_only_their_address() {
+        let (mut c, _s) = cloud("pair-stranger");
+        let code = c.setup_code().unwrap().to_string();
+        let wrong = if code == "000-000" { "111-111" } else { "000-000" };
+        for _ in 0..MISSES {
+            assert!(matches!(c.set_up(wrong, "A", "B", "198.51.100.7", 1000), Err(Error::Forbidden(_))));
+        }
+        assert!(matches!(c.set_up(&code, "A", "B", "198.51.100.7", 1000), Err(Error::TooMany(_))));
+        let me = c.set_up(&code, "Aaron", "Latitude", "203.0.113.5", 1000).unwrap().session;
+        let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
+        let wrong = if p.code == "000000" { "111111" } else { "000000" };
+        for _ in 0..MISSES {
+            assert!(matches!(c.pair(wrong, "Pixel", "198.51.100.7", 1001), Err(Error::Forbidden(_))));
+        }
+        assert!(matches!(c.pair(&p.code, "Pixel", "198.51.100.7", 1002), Err(Error::TooMany(_))), "the stranger waits");
+        assert!(c.pair(&p.code, "Pixel", "203.0.113.5", 1002).is_ok(), "the owner pairs from their own address");
+        assert_eq!(lockouts(&c), ["locked setup for an address after 5 wrong codes: 198.51.100.7", "locked pairing for an address after 5 wrong codes: 198.51.100.7"]);
+    }
+
+    #[test]
+    fn wrong_codes_from_many_addresses_lock_pairing_for_everyone() {
+        let (mut c, _s) = cloud("pair-ceiling");
+        let me = owner(&mut c).session;
+        let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
+        let wrong = if p.code == "000000" { "111111" } else { "000000" };
+        for i in 0..CEILING {
+            assert!(matches!(c.pair(wrong, "Pixel", &format!("198.51.100.{}", i % 50), 1001), Err(Error::Forbidden(_))));
+        }
+        assert!(matches!(c.pair(&p.code, "Pixel", "203.0.113.5", 1002), Err(Error::TooMany(m)) if m.contains("on this server")));
+        assert_eq!(lockouts(&c), ["locked pairing for everyone after 100 wrong codes in 15 minutes: 198.51.100.49"]);
+        let later = c.start_pairing(&me, Kind::Phone, 1001 + LOCKOUT).unwrap();
+        assert!(c.pair(&later.code, "Pixel", "203.0.113.5", 1001 + LOCKOUT).is_ok(), "the lock ends");
+    }
+
+    #[test]
+    fn misses_spread_out_never_lock() {
+        let mut m = Misses::default();
+        for i in 0..10 {
+            assert!(m.check(1000 + i * LOCKOUT).is_ok());
+            assert!(!m.miss(1000 + i * LOCKOUT, MISSES), "a miss a quarter hour starts over each time");
+        }
     }
 
     #[test]
@@ -713,7 +844,7 @@ mod tests {
         let (mut c, _s) = cloud("scopes");
         let me = owner(&mut c).session;
         let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
-        let phone = c.pair(&p.code, "Pixel", 1001).unwrap().session;
+        let phone = c.pair(&p.code, "Pixel", "203.0.113.5", 1001).unwrap().session;
         assert!(matches!(c.start_pairing(&phone, Kind::Computer, 1002), Err(Error::Forbidden(_))));
         assert!(matches!(c.forget(&phone, &me.device, 1003), Err(Error::Forbidden(_))));
         c.forget(&phone, &phone.device, 1004).unwrap();
@@ -724,10 +855,10 @@ mod tests {
         let (mut c, _s) = cloud("last-computer");
         let me = owner(&mut c).session;
         let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
-        let phone = c.pair(&p.code, "Pixel", 1001).unwrap().session;
+        let phone = c.pair(&p.code, "Pixel", "203.0.113.5", 1001).unwrap().session;
         assert!(matches!(c.forget(&me, &me.device, 1002), Err(Error::Forbidden(_))), "not from itself, though a phone is left");
         let p = c.start_pairing(&me, Kind::Computer, 1003).unwrap();
-        let laptop = c.pair(&p.code, "Laptop", 1004).unwrap().session;
+        let laptop = c.pair(&p.code, "Laptop", "203.0.113.5", 1004).unwrap().session;
         c.forget(&laptop, &me.device, 1005).unwrap();
         assert!(matches!(c.forget(&laptop, &laptop.device, 1006), Err(Error::Forbidden(_))), "the laptop is the last one now");
         c.forget(&phone, &phone.device, 1007).unwrap();
@@ -738,7 +869,7 @@ mod tests {
         let (mut c, _s) = cloud("rename");
         let me = owner(&mut c).session;
         let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
-        let phone = c.pair(&p.code, "Pixel", 1001).unwrap().session;
+        let phone = c.pair(&p.code, "Pixel", "203.0.113.5", 1001).unwrap().session;
         c.rename(&me, &phone.device, "  Pixel 9 ", 1002).unwrap();
         c.rename(&me, &me.device, "Tower", 1003).unwrap();
         let names: Vec<String> = c.devices(&me).unwrap().as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap().to_string()).collect();
@@ -756,13 +887,13 @@ mod tests {
         let (mut c, _s) = cloud("narrow");
         let me = owner(&mut c);
         let p = c.start_pairing(&me.session, Kind::Computer, 1000).unwrap();
-        let laptop = c.pair(&p.code, "Pixel by mistake", 1001).unwrap();
+        let laptop = c.pair(&p.code, "Pixel by mistake", "203.0.113.5", 1001).unwrap();
         let pending = c.start_pairing(&laptop.session, Kind::Computer, 1002).unwrap();
         c.set_kind(&me.session, &laptop.session.device, Kind::Phone, 1003).unwrap();
         let now_phone = c.session(&laptop.token, 1004).unwrap();
         assert_eq!(now_phone.scope, Scope::Phone);
         assert!(matches!(c.start_pairing(&now_phone, Kind::Computer, 1005), Err(Error::Forbidden(_))));
-        assert!(c.pair(&pending.code, "Sneaky", 1006).is_err(), "pairings it made as a computer are cancelled");
+        assert!(c.pair(&pending.code, "Sneaky", "203.0.113.5", 1006).is_err(), "pairings it made as a computer are cancelled");
         let logged: i64 = c.db.query_row("SELECT count(*) FROM audit WHERE action = 'made a device a phone'", [], |r| r.get(0)).unwrap();
         assert_eq!(logged, 1);
     }
@@ -772,7 +903,7 @@ mod tests {
         let (mut c, _s) = cloud("widen");
         let me = owner(&mut c).session;
         let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
-        let phone = c.pair(&p.code, "Pixel", 1001).unwrap();
+        let phone = c.pair(&p.code, "Pixel", "203.0.113.5", 1001).unwrap();
         assert!(matches!(c.set_kind(&me, &phone.session.device, Kind::Computer, 1002), Err(Error::Forbidden(_))));
         assert!(matches!(c.set_kind(&phone.session, &phone.session.device, Kind::Computer, 1002), Err(Error::Forbidden(_))));
         assert_eq!(c.session(&phone.token, 1003).unwrap().scope, Scope::Phone);
@@ -786,7 +917,7 @@ mod tests {
         assert!(matches!(c.set_kind(&me.session, &me.session.device, Kind::Phone, 1000), Err(Error::Forbidden(_))));
         assert_eq!(c.session(&me.token, 1001).unwrap().scope, Scope::Full);
         let p = c.start_pairing(&me.session, Kind::Computer, 1002).unwrap();
-        let laptop = c.pair(&p.code, "Laptop", 1003).unwrap().session;
+        let laptop = c.pair(&p.code, "Laptop", "203.0.113.5", 1003).unwrap().session;
         c.set_kind(&laptop, &me.session.device, Kind::Phone, 1004).unwrap();
         assert!(matches!(c.set_kind(&laptop, &laptop.device, Kind::Phone, 1005), Err(Error::Forbidden(_))), "the laptop is the last one now");
     }
@@ -798,11 +929,11 @@ mod tests {
         let me = owner(&mut c).session;
         let p = c.owner_pairing(1000).unwrap();
         assert_eq!(p.expires, 1000 + RECOVERY_LIFE);
-        let new = c.pair(&p.code, "New laptop", 1000 + RECOVERY_LIFE - 1).unwrap().session;
+        let new = c.pair(&p.code, "New laptop", "203.0.113.5", 1000 + RECOVERY_LIFE - 1).unwrap().session;
         assert_eq!((new.person.as_str(), new.role.as_str(), new.scope), (me.person.as_str(), "owner", Scope::Full));
-        assert!(matches!(c.pair(&p.code, "Again", 1000 + RECOVERY_LIFE - 1), Err(Error::Forbidden(_))), "a code works once");
+        assert!(matches!(c.pair(&p.code, "Again", "203.0.113.5", 1000 + RECOVERY_LIFE - 1), Err(Error::Forbidden(_))), "a code works once");
         let late = c.owner_pairing(2000).unwrap();
-        assert!(matches!(c.pair(&late.code, "Late", 2000 + RECOVERY_LIFE), Err(Error::Forbidden(_))), "and expires");
+        assert!(matches!(c.pair(&late.code, "Late", "203.0.113.5", 2000 + RECOVERY_LIFE), Err(Error::Forbidden(_))), "and expires");
     }
 
     #[test]
@@ -810,11 +941,11 @@ mod tests {
         let (mut c, _s) = cloud("forget-pairings");
         let me = owner(&mut c).session;
         let p = c.start_pairing(&me, Kind::Computer, 1000).unwrap();
-        let laptop = c.pair(&p.code, "Laptop", 1001).unwrap().session;
+        let laptop = c.pair(&p.code, "Laptop", "203.0.113.5", 1001).unwrap().session;
         // A stolen laptop makes a pairing just before it's forgotten; the pairing goes with it.
         let stolen = c.start_pairing(&laptop, Kind::Computer, 1002).unwrap();
         c.forget(&me, &laptop.device, 1003).unwrap();
-        assert!(matches!(c.pair(&stolen.secret, "Again", 1004), Err(Error::Forbidden(_))));
+        assert!(matches!(c.pair(&stolen.secret, "Again", "203.0.113.5", 1004), Err(Error::Forbidden(_))));
     }
 
     #[test]
@@ -822,7 +953,7 @@ mod tests {
         let (mut c, _s) = cloud("forget");
         let me = owner(&mut c).session;
         let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
-        let phone = c.pair(&p.code, "Pixel", 1001).unwrap();
+        let phone = c.pair(&p.code, "Pixel", "203.0.113.5", 1001).unwrap();
         c.forget(&me, &phone.session.device, 1002).unwrap();
         assert_eq!(c.session(&phone.token, 1003), Err(Error::Unauthorized));
         assert_eq!(c.session("not a token", 1003), Err(Error::Unauthorized));

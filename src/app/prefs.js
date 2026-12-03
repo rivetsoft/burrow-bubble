@@ -27,7 +27,7 @@ function pages() {
 
 function prefsScreen() {
   const list = pages();
-  const nav = '<div class="boxed">' + list.map(([id, label, icon]) => '<button class="item" data-act="page" data-page="' + id + '" aria-current="' + (S.wide && S.page === id) + '"><span class="tile">' + I(icon) + '</span><span class="grow ttl">' + label + "</span>" + (S.wide ? "" : I("next", "sm muted")) + "</button>").join("") + "</div>";
+  const nav = '<nav class="pnav">' + list.map(([id, label, icon]) => '<button class="item" data-act="page" data-page="' + id + '" aria-current="' + (S.wide && S.page === id) + '">' + I(icon) + '<span class="grow ttl">' + label + "</span></button>").join("") + "</nav>";
   const page = list.find((p) => p[0] === S.page);
   const body = '<div class="scroll" id="prefs"><div id="page" class="prefs"></div><div class="gap"></div></div>';
   if (S.wide) return '<div class="split"><aside class="pane side">' + bar("Preferences", S.me.person.name) + '<div class="scroll" id="prefs-nav"><div class="gap-s"></div>' + nav + '</div></aside><section class="pane">' + bar(page ? page[1] : "") + offlineBanner() + body + "</section></div>";
@@ -236,7 +236,7 @@ PAGES.devices = async (box) => {
     installRow() });
   box.append(heading("This device", 2), card);
 
-  box.append(intro("Devices", "Everything paired with this server. Forget one and it's signed out at once.", full() ? btn("", "accent", () => ((P.form = "kinds"), (P.pairing = null), stopPairing(), showPage()), { html: I("plus") + "Pair a Device" }) : null));
+  box.append(intro("Devices", "Everything paired with this server, at " + location.origin + ". Forget one and it's signed out at once.", full() ? btn("", "accent", () => ((P.form = "kinds"), (P.pairing = null), stopPairing(), showPage()), { html: I("plus") + "Pair a Device" }) : null));
   if (P.form === "kinds") {
     const kind = (k, icon, label, sub) => h("button", { type: "button", class: "kind", onclick: () => act(async () => {
       P.form = "";
