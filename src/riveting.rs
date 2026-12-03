@@ -938,11 +938,16 @@ async fn put_memory(State(app): State<App>, headers: HeaderMap, UrlPath(whose): 
     i.call(move |p, _| {
         let name = p.desk.memory_name(&whose).ok_or(Error::NotFound)?;
         let memories = Memories::at(p.data.join("memory"));
+        let now = memories.read(&whose);
         if whose == Whose::Shared {
             memory.readers = match readers {
                 Some(r) => r,
-                None => memory.readers.or_else(|| memories.read(&whose).readers),
+                None => memory.readers.or(now.readers),
             };
+        }
+        // The web app sends only the lines, so the properties a person added in Rivet Notes stay.
+        if memory.props.is_empty() {
+            memory.props = now.props;
         }
         memories.write(&whose, &rivet_team::memory::title(&whose, &name), &memory).map_err(Error::Internal)?;
         Ok(Value::Null)
