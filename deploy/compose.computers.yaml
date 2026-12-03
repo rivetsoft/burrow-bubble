@@ -19,6 +19,8 @@ services:
       # Cloud, outside its own memory and processor limits, so count them against the machine.
       - RIVET_CLOUD_COMPUTER_MEMORY_MB=${RIVET_CLOUD_COMPUTER_MEMORY_MB:-2048}
       - RIVET_CLOUD_COMPUTER_CPUS=${RIVET_CLOUD_COMPUTER_CPUS:-2}
+      # The image computers are made from. Empty: the Rivet apps' image at this server's version.
+      - RIVET_CLOUD_COMPUTER_IMAGE=${RIVET_CLOUD_COMPUTER_IMAGE:-}
     volumes:
       # The folder that holds the rootless Podman socket of the user made for computers
       # (RIVET_COMPUTERS_RUN, for example /run/user/1500/podman).

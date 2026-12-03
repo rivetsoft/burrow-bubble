@@ -1,0 +1,2 @@
+- **Rivets' computers have the Rivet apps.** A computer on the server now has Rivet Notes, Files, Edit, Calendar, Bookmarks and Terminal and rivetctl, for the Rivet to use from the command line. When the server is updated to a new version of them, each computer is made again on its next use, keeping its home folder.
+- The owner can name another image for computers with `RIVET_CLOUD_COMPUTER_IMAGE`. If the image can't be fetched, computers start without the Rivet apps and the log says why.
