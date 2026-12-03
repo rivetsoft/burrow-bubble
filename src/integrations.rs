@@ -22,7 +22,7 @@ use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
 use rivet_integrations::ask::{Answer, Listener, Pending};
 use rivet_integrations::catalog::{self, Auth, Entry};
-use rivet_integrations::{Changes, Integration, Who, onepassword, record};
+use rivet_integrations::{Changes, Integration, Who, composio, onepassword, record};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -131,16 +131,16 @@ pub struct Paths {
     sealer: Option<Sealer>,
 }
 
-/// The sources a Rivet on the server can use: an MCP server at an address, and 1Password.
+/// The sources a Rivet on the server can use: an MCP server at an address, 1Password and Composio.
 /// Signing in (to a vendor's server, or to Google) happens on a computer for now.
 fn runs_here(i: &Integration) -> bool {
     let signs_in = catalog::get(&i.entry).is_some_and(|e| e.auth == Auth::McpOAuth);
-    i.served() && !signs_in && (i.source == "mcp" || i.source == onepassword::SOURCE)
+    i.served() && !signs_in && (i.source == "mcp" || i.source == onepassword::SOURCE || i.source == composio::SOURCE)
 }
 
 /// Whether a library entry can be added on the server.
 fn addable(e: &Entry) -> bool {
-    e.needs != "cloud" && ((e.engine == "mcp" && matches!(e.auth, Auth::ApiKey | Auth::None)) || e.engine == onepassword::SOURCE)
+    e.needs != "cloud" && ((e.engine == "mcp" && matches!(e.auth, Auth::ApiKey | Auth::None)) || e.engine == onepassword::SOURCE || e.engine == composio::SOURCE)
 }
 
 /// One person's integrations, held by their instance's thread.

@@ -662,8 +662,9 @@ const INT_HOW = { api_key: "API key", none: "No key", oauth: "Sign in", mcp_oaut
 function integrationRow(x, e, keys) {
   const needsKey = e && e.key && !e.asks_address && !x.key && !x.key_ref;
   let sub = x.who === "all" ? "Every Rivet" : x.rivets.length === 1 ? "1 Rivet" : x.rivets.length + " Rivets";
+  const keyWords = e && e.key.split(" ").map((w) => (/[A-Z].*[A-Z]/.test(w) ? w : w.toLowerCase())).join(" ");
   if (!x.runs_here) sub = "Added on a computer, and used by Rivets there. It signs in, so it can't run here yet.";
-  else if (needsKey) sub = keys ? "Needs its " + e.key.toLowerCase() + " before a Rivet can use it." : "Needs its " + e.key.toLowerCase() + ", and this server can't keep keys.";
+  else if (needsKey) sub = keys ? "Needs its " + keyWords + " before a Rivet can use it." : "Needs its " + keyWords + ", and this server can't keep keys.";
   const tag = !x.runs_here ? chip("On a computer") : needsKey ? chip("Needs a key", "warn") : null;
   const acts = [];
   if (full() && x.runs_here && e && e.key && keys && P.sure !== "int:" + x.id) acts.push(btn(x.key ? "Change Key" : "Add Key", needsKey ? "accent" : "", () => ((P.form = "key:" + x.id), (P.sure = ""), showPage())));
