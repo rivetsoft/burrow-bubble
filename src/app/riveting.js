@@ -380,7 +380,7 @@ function rvHeader(search) {
   const members = room ? (room.members || []).map(rivetBy).filter(Boolean) : shared ? shared.members || [] : [];
   const faces = r ? face(r) : members.length ? '<span class="faces">' + members.slice(0, 4).map((m) => face(m, true)).join("") + "</span>" : "";
   let tools = "";
-  if (search) tools += '<label class="rv-search">' + I("search", "sm") + '<input class="input" id="rv-search" type="search" placeholder="Search this chat" aria-label="Search this chat" value="' + esc(RV.query) + '"></label>';
+  if (search) tools += searchBox("rv-search", "Search this chat", RV.query, "rv-search");
   if (room && computer()) tools += '<button class="btn ghost icon" data-act="rv-room-settings" title="Room Settings" aria-label="Room Settings">' + I("cog") + "</button>";
   // Beside the chat the details show and hide; in a narrower window they open over it.
   const beside = fitsDetails();
