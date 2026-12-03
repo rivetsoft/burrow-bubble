@@ -69,6 +69,12 @@ starts you with one calendar (Personal) and one address book (Contacts); apps ca
   using the app.
 - **The web app's Calendar** shows the next two weeks, read only, with each calendar shared with
   you named with who shared it.
+- **The web app's Contacts** lists your address books and those shared with you, marked with who
+  shared them, with a search. Open a contact to call or email it, change it, or add one; an address
+  book shared to read only has neither. It reads `GET /api/v1/contacts` and saves a whole card with
+  `PUT /api/v1/contacts/BOOK/ITEM` on the version it was read at, under the same rules as `/dav`, so
+  phones see the change at their next sync. Lines of a card it doesn't show, such as a photo, stay
+  as they were.
 
 Each calendar and address book is a plain folder in your instance (`instances/ID/calendars/NAME/`
 and `contacts/NAME/`), one `.ics` or `.vcf` file for each event or contact, with `displayname` and
@@ -298,7 +304,8 @@ group has a switch for whether AI may read it, and each app has one, **Allow AI 
 my data**, that every item without its own follows, items synced later included. Turning an app's
 switch on or off sets every item of that app to match; then one item can be turned the other way.
 Both are in Preferences, AI access, from a computer, and in Rivet Notes, Rivet Calendar and Rivet
-Bookmarks once they sync.
+Bookmarks once they sync. The web app's Contacts marks an address book of yours that AI can't read
+with Hidden from AI.
 
 - **What it covers.** Every way AI reaches your data on the server: agents at `/mcp`, and Rivets,
   on the server or on a computer, that use Your Rivet Cloud integration. An item AI can't read isn't
@@ -319,7 +326,7 @@ with an invite, and approving an AI agent. A browser paired as a computer can do
 can; one paired as a phone, what a phone can. It's an early alpha.
 
 In a window 900 pixels wide or more, a ribbon down the left edge holds the apps (Rivets, Notes,
-Calendar and Bookmarks) and, at its foot, a cog that opens Preferences. Rivets shows your Rivets
+Calendar, Contacts and Bookmarks) and, at its foot, a cog that opens Preferences. Rivets shows your Rivets
 and rooms beside the open chat; Notes shows the notes beside the open note.
 A narrower window gets the phone's tabs. The board is part of Rivets: one of its views in a wide
 window, and on a phone the Board button in the Rivets screen's header.
