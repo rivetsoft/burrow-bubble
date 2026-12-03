@@ -384,6 +384,7 @@ function rvChat() {
   }
   const ask = r && askFor(r);
   if (ask) h += rvAsk(r, ask);
+  h += offersIn(key).map(offerCard).join("");
   h += "</div></div>";
   return h + '<div class="rv-compose"><div class="rv-mentions" hidden></div>' + composer(key, side, working, r) + "</div>";
 }
@@ -393,11 +394,11 @@ function rvChat() {
 // folded under one line.
 function rvLine(key, i, l, follows) {
   const id = key + ":" + i;
+  if (l.aside) return rvAside(key, i, l);
   if (l.state === "note") {
     const undo = l.noted && !l.noted.undone && computer() ? '<button class="btn ghost" data-act="rv-undo" data-i="' + i + '">Undo</button>' : "";
     return '<div class="note' + (l.noted && l.noted.undone ? " undone" : "") + '">' + I("info", "sm") + esc(l.text) + undo + "</div>";
   }
-  if (l.aside) return rvAside(key, i, l);
   const me = mine(l, key);
   let body;
   if (l.state === "working" && !l.text) body = '<span class="working"><span class="dots"><i></i><i></i><i></i></span></span>';
