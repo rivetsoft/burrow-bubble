@@ -10,6 +10,7 @@ mod ai;
 mod app;
 mod auth;
 mod bookmarks;
+mod conflicts;
 mod dav;
 mod engines;
 mod favicons;
