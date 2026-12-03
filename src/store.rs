@@ -242,6 +242,23 @@ pub const MIGRATIONS: &[&str] = &[
         at INTEGER NOT NULL,
         PRIMARY KEY (instance, app)
     );",
+    // 13: what a room's share shows besides the room (its memory, its board), and the most
+    // messages a day the people a room is shared with may write in it, counted per day (UTC).
+    "ALTER TABLE shares ADD COLUMN memory INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE shares ADD COLUMN board INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE room_limits (
+        instance TEXT NOT NULL,
+        room TEXT NOT NULL,
+        per_day INTEGER NOT NULL,
+        PRIMARY KEY (instance, room)
+    );
+    CREATE TABLE room_sends (
+        instance TEXT NOT NULL,
+        room TEXT NOT NULL,
+        day INTEGER NOT NULL,
+        count INTEGER NOT NULL,
+        PRIMARY KEY (instance, room, day)
+    );",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {

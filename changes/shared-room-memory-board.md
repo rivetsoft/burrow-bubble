@@ -1,0 +1,2 @@
+- When you share a room, choose whether they also see its memory and its board. Shared to write, they can add cards for the room's Rivets. Change either later beside the share in Preferences, Shares.
+- Cap how many messages a day everyone you share a room with may write in it, so they can't use up your subscription.
