@@ -26,11 +26,25 @@ function ctGroups(tools) {
   return out;
 }
 
-// The blocked list with these tools allowed (on) or blocked. Names no longer listed stay.
-function ctSwitched(blocked, tools, on) {
-  const names = new Set(tools.map((t) => t.name));
-  const out = blocked.filter((b) => !names.has(b));
-  return on ? out : out.concat(tools.map((t) => t.name));
+// The entry in the blocked list that turns a tool's whole group off, tools the group gets later
+// included: "notes_" for a Rivet Notes tool, "-own" for one of the computer's own.
+function ctMark(t) {
+  return t.app ? t.name.slice(0, t.name.indexOf("_") + 1) : "-own";
+}
+
+function ctOff(blocked, t) {
+  return blocked.includes(t.name) || blocked.includes(ctMark(t));
+}
+
+// The blocked list after a switch is turned: one tool of a group, or the whole group (no tool).
+// A group with every tool off is kept as its one entry. Names no longer listed stay.
+function ctSwitched(blocked, group, tool, on) {
+  const mark = ctMark(group[0]);
+  const names = new Set(group.map((t) => t.name));
+  const off = new Set(group.filter((t) => ctOff(blocked, t)).map((t) => t.name));
+  for (const t of tool ? [tool] : group) on ? off.delete(t.name) : off.add(t.name);
+  const out = blocked.filter((b) => b !== mark && !names.has(b));
+  return off.size === group.length ? out.concat(mark) : out.concat([...off]);
 }
 
 // The section, added to the page in box, when any Rivet's computer is on.
@@ -45,7 +59,7 @@ async function computerTools(box) {
 function ctRow(r) {
   const tools = r.computer.tools;
   const blocked = r.computer.blocked || [];
-  const off = tools ? tools.filter((t) => blocked.includes(t.name)).length : 0;
+  const off = tools ? tools.filter((t) => ctOff(blocked, t)).length : 0;
   const sub = !tools ? "Not listed yet" : off ? off + " of " + tools.length + " tools off" : "All " + tools.length + " tools on";
   const open = CTOOLS.open === r.id;
   const save = (next) => act(() => api("PATCH", "/api/v1/riveting/rivets/" + encodeURIComponent(r.id), { computer: { blocked: next } }));
@@ -57,12 +71,12 @@ function ctRow(r) {
 }
 
 function ctGroup(r, g, blocked, save) {
-  const off = g.tools.filter((t) => blocked.includes(t.name)).length;
+  const off = g.tools.filter((t) => ctOff(blocked, t)).length;
   const key = r.id + "/" + g.name;
   const unfolded = CTOOLS.apps.has(key);
   const fold = h("button", { type: "button", class: "rv-fold ct-fold", "aria-expanded": String(unfolded), html: I(unfolded ? "down" : "next", "sm") + esc(g.name), onclick: () => ((unfolded ? CTOOLS.apps.delete(key) : CTOOLS.apps.add(key)), showPage()) });
-  const head = h("div", { class: "ct-app" }, [fold, h("span", { class: "grow" }), off && off < g.tools.length ? h("span", { class: "sub", text: off + " off" }) : null, switchBtn(off === 0, "All of " + g.name, (on) => save(ctSwitched(blocked, g.tools, on)), !full())]);
+  const head = h("div", { class: "ct-app" }, [fold, h("span", { class: "grow" }), off && off < g.tools.length ? h("span", { class: "sub", text: off + " off" }) : null, switchBtn(off === 0, "All of " + g.name, (on) => save(ctSwitched(blocked, g.tools, null, on)), !full())]);
   if (!unfolded) return head;
-  const tool = (t) => h("div", { class: "ct-tool" }, [h("span", { class: "grow" }, [h("span", { class: "ttl block", text: ctLabel(t) }), t.about ? h("span", { class: "sub block", text: t.about }) : null]), switchBtn(!blocked.includes(t.name), ctLabel(t), (on) => save(ctSwitched(blocked, [t], on)), !full())]);
+  const tool = (t) => h("div", { class: "ct-tool" }, [h("span", { class: "grow" }, [h("span", { class: "ttl block", text: ctLabel(t) }), t.about ? h("span", { class: "sub block", text: t.about }) : null]), switchBtn(!ctOff(blocked, t), ctLabel(t), (on) => save(ctSwitched(blocked, g.tools, t, on)), !full())]);
   return [head, g.tools.map(tool)];
 }
