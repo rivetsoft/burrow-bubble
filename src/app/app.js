@@ -53,6 +53,12 @@ const ICONS = {
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5z"/>',
   share: '<circle cx="6.5" cy="12" r="2.5"/><circle cx="17.5" cy="6" r="2.5"/><circle cx="17.5" cy="18" r="2.5"/><path d="M8.7 10.8l6.6-3.6M8.7 13.2l6.6 3.6"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  // The note editor's formatting bar.
+  bold: '<path d="M7 4.5h6a3.75 3.75 0 010 7.5H7zM7 12h7a3.75 3.75 0 010 7.5H7z"/>',
+  task: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12.5l3 3 5-6"/>',
+  pic: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 16l5-5 4 4 3-3 5 5"/><circle cx="15.5" cy="9" r="1.3"/>',
+  undo: '<path d="M9 7L4.5 11.5 9 16"/><path d="M4.5 11.5H14a5.5 5.5 0 010 11h-2" transform="translate(0 -3)"/>',
+  redo: '<path d="M15 7l4.5 4.5L15 16"/><path d="M19.5 11.5H10a5.5 5.5 0 000 11h2" transform="translate(0 -3)"/>',
   next: '<path d="M9 5l7 7-7 7"/>',
   brain: '<path d="M9 4.5a3 3 0 00-3 3 3 3 0 00-1.5 5.6A3 3 0 008 17.5a2.5 2.5 0 004 1V5.5a2.5 2.5 0 00-3-1z"/><path d="M15 4.5a3 3 0 013 3 3 3 0 011.5 5.6 3 3 0 01-3.5 4.4 2.5 2.5 0 01-4 1"/>',
   search: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',
@@ -136,7 +142,7 @@ const S = {
   vault: null, // the vault open in the Notes tab
   vaultMenu: false, // the vault picker's menu is open
   noteQuery: "",
-  note: null, // the note open: { vault, path, version, text, editing, isNew }
+  note: null, // the note open: { vault, path, version, text }
   todos: false, // the Todos page is open in Notes, in place of a note
   noteFrom: null, // "todos" when the note open was opened from Todos, to go back to it
   web: recall(WEB) || {}, // the web app's settings: an app's id -> "off", welcome -> "done"
@@ -554,7 +560,12 @@ function askText(title, label, value, button, hint) {
 }
 
 let toastTimer = 0;
+// A message at the bottom. Nothing shows for an empty one, and a raw script error is put in plain
+// words first, with the error after them for anyone reporting it.
 function toast(text) {
+  if (text == null || String(text).trim() === "" || /^(null|undefined|NaN)$/.test(String(text).trim())) return;
+  text = String(text);
+  if (/Cannot read propert|is not a function|is not defined|is (null|undefined)|^\w*Error\b/.test(text)) text = "Something went wrong on this page. Go back and try again. (" + text + ")";
   const t = document.getElementById("toast");
   t.textContent = text;
   t.hidden = false;
@@ -578,7 +589,7 @@ function viewKey() {
   if (S.wide && S.tab === "rivets") return "r:" + RV.view + ":" + (S.conv || "");
   if (S.tab === "bookmarks" && S.markEdit) return "m:" + (S.markEdit.id || "new");
   if (S.tab === "notes" && S.todos) return "d:" + (S.vault || "");
-  if (S.tab === "notes" && S.note) return (S.note.editing ? "e:" : "n:") + S.note.vault + "/" + S.note.path + "|" + (S.vault || "");
+  if (S.tab === "notes" && S.note) return "n:" + S.note.vault + "/" + S.note.path + "|" + (S.vault || "");
   if (S.tab === "notes") return "t:notes/" + (S.vault || "");
   return "t:" + S.tab;
 }
@@ -622,7 +633,8 @@ function draw() {
   }
   const again = card && [...app.querySelectorAll(".tcard")].find((c) => c.dataset.path === card[0] && c.dataset.line === card[1]);
   if (again) again.focus();
-  const first = $("#m-name") || $("#note-title") || $("#note-text");
+  edMount();
+  const first = $("#m-name");
   if (first && !same) first.focus();
   if (S.tab === "prefs" && S.page && !(!S.wide && S.conv)) showPage();
 }
@@ -671,7 +683,7 @@ function appScreen() {
   if (S.tab === "calendar") return bar("Calendar", "The next two weeks") + offlineBanner() + '<div class="scroll" id="cal">' + agenda() + "</div>";
   if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
   if (S.tab === "notes") {
-    const note = S.todos ? todosScreen() : S.note ? (S.note.editing ? noteForm() : noteScreen()) : null;
+    const note = S.todos ? todosScreen() : S.note ? edScreen() : null;
     if (!S.vault) return S.wide ? '<div class="split"><section class="pane">' + noVaults() + "</section></div>" : noVaults();
     if (!S.wide) return note || noteList();
     return '<div class="split"><aside class="pane side">' + noteList() + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", "It opens here, to read or to change.")) + "</section></div>";
@@ -878,10 +890,10 @@ const readOnly = (key) => Boolean((vaultOf(key) || {}).read_only);
 
 // Sends the saves waiting here, then reads the vaults and the open vault's notes again.
 async function loadNotes() {
-  while (S.notesWaiting.length) {
-    const w = S.notesWaiting[0];
+  for (const w of S.notesWaiting.slice()) {
+    if (ED.key === w.vault + "/" + w.path) continue;
     await putNote(w.vault, w.path, w.base, w.text);
-    S.notesWaiting.shift();
+    S.notesWaiting = S.notesWaiting.filter((x) => x !== w);
     remember(NOTES_WAITING, S.notesWaiting.length ? S.notesWaiting : null);
   }
   const got = await api("GET", "/api/v1/notes");
@@ -892,6 +904,9 @@ async function loadNotes() {
     const q = S.noteQuery.trim();
     const got = await api("GET", vaultUrl(S.vault) + "/notes" + (q ? "?q=" + encodeURIComponent(q) : ""));
     if (!q) S.notes.lists[S.vault] = got.notes;
+    S.notes.attachments = Object.assign(S.notes.attachments || {}, { [S.vault]: got.attachments != null ? got.attachments : "Attachments" });
+    const open = S.note && S.note.vault === S.vault && got.notes.find((x) => x.path === S.note.path);
+    if (open && open.version > ED.base && ED.key === S.vault + "/" + open.path) edReload(false);
     else S.found = got.notes;
     if (S.todos) await loadTodos();
   }
@@ -926,7 +941,8 @@ async function putNote(vault, path, base, text) {
 async function openNote(vault, path) {
   const key = vault + "/" + path;
   const kept = S.notes.texts[key];
-  S.note = { vault, path, version: kept ? kept.version : 0, text: kept ? kept.text : null, editing: false };
+  edFlush();
+  S.note = { vault, path, version: kept ? kept.version : 0, text: kept ? kept.text : null };
   draw();
   try {
     const res = await noteFetch("GET", fileUrl(vault, path));
@@ -935,7 +951,10 @@ async function openNote(vault, path) {
     const version = +res.headers.get("x-rivet-version") || 0;
     S.notes.texts[key] = { version, text };
     notesKept();
-    if (S.note && S.note.vault === vault && S.note.path === path && !S.note.editing) Object.assign(S.note, { version, text });
+    if (S.note && S.note.vault === vault && S.note.path === path && !(ED.key === key && (ED.dirty || ED.saving))) {
+      Object.assign(S.note, { version, text });
+      edFresh(S.note);
+    }
   } catch (e) {
     if (e.status !== 0 || !kept) toast(e.message);
   }
@@ -1042,149 +1061,9 @@ function noteList() {
   );
 }
 
-// A note's Markdown, drawn: headings, paragraphs, lists, tasks to tick, quotes, code and links.
-function inline(t) {
-  return esc(t)
-    .replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>")
-    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, a, b) => '<span class="wiki">' + (b || a) + "</span>")
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-}
-
-function markdown(text) {
-  let body = text, tags = [];
-  const fm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
-  let first = 0;
-  if (fm) {
-    body = text.slice(fm[0].length);
-    first = fm[0].split("\n").length - 1;
-    const t = /^tags:\s*\[(.*)\]\s*$/m.exec(fm[1]);
-    if (t) tags = t[1].split(",").map((x) => x.trim().replace(/^["']|["']$/g, "").replace(/^#/, "")).filter(Boolean);
-  }
-  let h = tags.length ? '<p class="tags">' + tags.map((t) => '<span class="chip">#' + esc(t) + "</span>").join(" ") + "</p>" : "";
-  const lines = body.split("\n");
-  let para = [], code = null, list = null;
-  const flush = () => {
-    if (para.length) h += "<p>" + para.map(inline).join("<br>") + "</p>";
-    para = [];
-    if (list) h += "</" + list + ">";
-    list = null;
-  };
-  lines.forEach((line, i) => {
-    const at = first + i;
-    if (code != null) {
-      if (/^\s*\x60\x60\x60/.test(line)) {
-        h += "<pre><code>" + esc(code) + "</code></pre>";
-        code = null;
-      } else code += (code ? "\n" : "") + line;
-      return;
-    }
-    if (/^\s*\x60\x60\x60/.test(line)) {
-      flush();
-      code = "";
-      return;
-    }
-    let m;
-    if ((m = /^(#{1,6})\s+(.*)$/.exec(line))) {
-      flush();
-      h += "<h" + Math.min(6, m[1].length + 1) + ">" + inline(m[2]) + "</h" + Math.min(6, m[1].length + 1) + ">";
-    } else if ((m = /^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(line))) {
-      if (list !== "ul") {
-        flush();
-        list = "ul";
-        h += '<ul class="tasks">';
-      }
-      const done = m[2] !== " ";
-      h += '<li class="' + (done ? "done" : "") + '"><button class="tick" data-act="tick" data-line="' + at + '" role="checkbox" aria-checked="' + done + '" aria-label="' + esc(m[3]) + '">' + (done ? I("check") : "") + "</button><span>" + inline(m[3]) + "</span></li>";
-    } else if ((m = /^\s*([-*+]|\d+[.)])\s+(.*)$/.exec(line))) {
-      const kind = /\d/.test(m[1]) ? "ol" : "ul";
-      if (list !== kind) {
-        flush();
-        list = kind;
-        h += "<" + kind + ">";
-      }
-      h += "<li>" + inline(m[2]) + "</li>";
-    } else if ((m = /^>\s?(.*)$/.exec(line))) {
-      flush();
-      h += "<blockquote>" + inline(m[1]) + "</blockquote>";
-    } else if (/^\s*(---|\*\*\*)\s*$/.test(line)) {
-      flush();
-      h += "<hr>";
-    } else if (!line.trim()) flush();
-    else {
-      if (list) flush();
-      para.push(line);
-    }
-  });
-  if (code != null) h += "<pre><code>" + esc(code) + "</code></pre>";
-  flush();
-  return h || '<p class="muted">This note is empty.</p>';
-}
-
 function noteTitle(n) {
   const fm = /^---\r?\n[\s\S]*?^title:\s*(.+)$/m.exec(n.text || "");
   return fm ? fm[1].trim().replace(/^["']|["']$/g, "") : n.path.split("/").pop().replace(/\.md$/, "");
-}
-
-function noteScreen() {
-  const n = S.note;
-  const back = S.wide ? "" : '<button class="btn ghost icon tall back" data-act="note-back" aria-label="Back">' + I("back") + "</button>";
-  const head = '<header class="top">' + back + '<h1 class="titles"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(vaultName(n.vault) + (n.path.includes("/") ? " › " + n.path.slice(0, n.path.lastIndexOf("/")) : "")) + '</span></h1><button class="btn ghost icon tall" data-act="note-edit" aria-label="Edit" title="Edit"' + (n.text == null || readOnly(n.vault) ? " disabled" : "") + ">" + I("edit") + "</button></header>";
-  const body = n.text == null ? '<div class="empty"><div class="spin"></div></div>' : readOnly(n.vault) ? markdown(n.text).replace(/data-act="tick"/g, 'data-act="tick" disabled') : markdown(n.text);
-  return head + offlineBanner() + '<div class="scroll" id="note"><article class="md">' + body + '</article><div class="gap"></div></div>';
-}
-
-function noteForm() {
-  const n = S.note;
-  return (
-    bar(n.isNew ? "New note" : noteTitle(n), n.isNew ? vaultName(n.vault) : "Editing") +
-    offlineBanner() +
-    '<form class="mform nform" id="note-form" novalidate>' +
-    (n.isNew ? '<label class="field"><span>Title</span><input class="input" id="note-title" autocomplete="off"></label>' : "") +
-    '<textarea class="input" id="note-text" aria-label="The note\'s text" spellcheck="true">' + esc(n.isNew ? "" : n.text) + "</textarea>" +
-    '<p class="err" id="note-err" role="alert" hidden></p>' +
-    '<div class="ends"><button type="button" class="btn ghost" data-act="note-cancel">Cancel</button><button class="btn accent">Save</button></div>' +
-    "</form>"
-  );
-}
-
-async function submitNote() {
-  const n = S.note;
-  const text = $("#note-text").value;
-  if (n.isNew) {
-    const title = $("#note-title").value.trim();
-    if (!title) {
-      $("#note-err").textContent = "Give the note a title.";
-      $("#note-err").hidden = false;
-      return;
-    }
-    let base = title.replace(/[\/\\:*?"<>|#^[\]]/g, " ").split(/\s+/).filter(Boolean).join(" ") || "Untitled";
-    const taken = new Set((S.notes.lists[n.vault] || []).map((x) => x.path));
-    let path = base + ".md";
-    for (let k = 2; taken.has(path); k++) path = base + " " + k + ".md";
-    const now = new Date();
-    const made = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0") + " " + String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
-    const full = "---\ntitle: " + JSON.stringify(title) + "\ncreated: " + made + "\ntags: []\n---\n" + (text ? text + (text.endsWith("\n") ? "" : "\n") : "\n");
-    S.note = { vault: n.vault, path, version: 0, text: full, editing: false };
-    draw();
-    return saveNote(n.vault, path, 0, full);
-  }
-  S.note = Object.assign({}, n, { text, editing: false });
-  draw();
-  if (text !== n.text) return saveNote(n.vault, n.path, n.version, text);
-}
-
-async function tickTask(line) {
-  const n = S.note;
-  if (!n || n.text == null) return;
-  const lines = n.text.split("\n");
-  const m = /^(\s*[-*+]\s+\[)([ xX])(\].*)$/.exec(lines[line] || "");
-  if (!m) return;
-  lines[line] = m[1] + (m[2] === " " ? "x" : " ") + m[3];
-  n.text = lines.join("\n");
-  draw();
-  return saveNote(n.vault, n.path, n.version, n.text);
 }
 
 function bookmarks() {
@@ -1626,25 +1505,19 @@ app.addEventListener("click", async (e) => {
     return draw();
   }
   if (act === "note-back") {
+    edFlush();
     S.note = null;
     S.todos = S.noteFrom === "todos";
     S.noteFrom = null;
     draw();
     return loadNotes().then(draw, () => draw());
   }
-  if (act === "note-edit" && S.note) {
-    S.note.editing = true;
-    return draw();
+  if (act === "note-new") return newNote();
+  if (act === "ed-copy" && ED.copy) {
+    const copy = ED.copy;
+    ED.copy = "";
+    return openNote(S.note.vault, copy);
   }
-  if (act === "note-new") {
-    S.note = { vault: S.vault, path: "", version: 0, text: "", editing: true, isNew: true };
-    return draw();
-  }
-  if (act === "note-cancel") {
-    S.note = S.note && !S.note.isNew ? Object.assign({}, S.note, { editing: false }) : null;
-    return draw();
-  }
-  if (act === "tick") return tickTask(+el.dataset.line);
   if (act === "mark-new" || act === "mark-edit") return openMark(act === "mark-edit" ? el.dataset.id : "");
   if (act === "mark-cancel") {
     S.markEdit = null;
@@ -1679,10 +1552,6 @@ for (const type of ["load", "error"])
   );
 
 app.addEventListener("submit", (e) => {
-  if (e.target.id === "note-form") {
-    e.preventDefault();
-    return submitNote();
-  }
   if (e.target.id !== "mark-form") return;
   e.preventDefault();
   saveMark();

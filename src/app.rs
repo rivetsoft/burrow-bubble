@@ -18,6 +18,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("", "text/html; charset=utf-8", include_bytes!("app/index.html")),
     ("look.js", "text/javascript; charset=utf-8", include_bytes!("app/look.js")),
     ("app.js", "text/javascript; charset=utf-8", include_bytes!("app/app.js")),
+    ("editor.js", "text/javascript; charset=utf-8", include_bytes!("app/editor.js")),
     ("prefs.js", "text/javascript; charset=utf-8", include_bytes!("app/prefs.js")),
     ("start.js", "text/javascript; charset=utf-8", include_bytes!("app/start.js")),
     ("riveting.js", "text/javascript; charset=utf-8", include_bytes!("app/riveting.js")),
