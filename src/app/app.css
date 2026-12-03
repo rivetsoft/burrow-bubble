@@ -502,9 +502,15 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 /* Look: where the colors come from, the accents as swatches, and the palettes as tiles in their
    own colors (set from schemes.js when the page draws). */
 .setrow.stack-row { flex-direction: column; align-items: stretch; gap: 10px; }
-.setrow.stack-row .seg { align-self: flex-start; flex-wrap: wrap; }
+.setrow.stack-row .seg { align-self: flex-start; }
+/* On a phone the choices stand one above another, so a long one never wraps inside the track. */
+@media (max-width: 520px) {
+  .setrow.stack-row .seg { align-self: stretch; flex-direction: column; }
+  .setrow.stack-row .seg button { text-align: left; padding: 10px 12px; }
+}
 .setrow.stack-row .pnote { flex: none; }
 .setrow.wrap { flex-wrap: wrap; }
+.setrow.wrap > .ttl { flex: 1 0 auto; }
 .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
 .swatch { width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 0; background: var(--c); box-shadow: 0 0 0 2px var(--surface); }
 .swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--strong); }
