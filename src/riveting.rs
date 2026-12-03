@@ -285,6 +285,21 @@ impl Jobs {
     }
 }
 
+/// What a Rivet's provider is kept from: everything of the server's (`root`) but the engines,
+/// the memories, what the integrations' tool server reads, and the computers' socket. So the
+/// Rivets' settings, and with them what each one's computer may do, are never in its reach.
+fn confine_for(root: &Path, data: &Path, engines: &Path, tools_read: Vec<PathBuf>, seats: Option<&Seats>) -> rivet_engine::Confine {
+    let mut read = vec![engines.to_path_buf(), data.join("memory")];
+    read.extend(tools_read);
+    let mut hide = vec![root.to_path_buf()];
+    if let Some(s) = seats {
+        // The tool server's socket is reached, and Podman's never is.
+        read.push(s.all.socket());
+        hide.extend(s.all.hidden().map(Path::to_path_buf));
+    }
+    rivet_engine::Confine { hide, open: Vec::new(), read, required: confinement_required() }
+}
+
 /// Sends a notification to the person's devices: the Rivet's name, a short line, the
 /// conversation, a tag that replaces an older one, and whether it's urgent.
 type Alert = Box<dyn Fn(String, String, String, String, bool) + Send>;
@@ -339,15 +354,7 @@ impl Instance {
             let _ = asking.send(Cmd::Wake);
         });
         let paths = integrations.paths();
-        let mut read = vec![engines.folder().to_path_buf(), data.join("memory")];
-        read.extend(paths.read_by_tools());
-        let mut hide = vec![root.to_path_buf()];
-        if let Some(s) = &seats {
-            // The tool server's socket is reached, and Podman's never is.
-            read.push(s.all.socket());
-            hide.extend(s.all.hidden().map(Path::to_path_buf));
-        }
-        let confine = rivet_engine::Confine { hide, open: Vec::new(), read, required: confinement_required() };
+        let confine = confine_for(root, &data, engines.folder(), paths.read_by_tools(), seats.as_ref());
         let mut read_providers = Providers::default();
         let providers_file = dir.join(PROVIDERS_FILE);
         for (k, v) in std::fs::read_to_string(&providers_file).unwrap_or_default().lines().filter_map(|l| l.split_once('=')) {
@@ -660,9 +667,18 @@ impl Place {
     }
 
     /// A Rivet's computer as the web app shows it: null on a server with no computers set up.
+    /// Whether it runs is asked of the server's own count, never of the provider, so the
+    /// overview doesn't wait on one. `tools` is what the computer listed last, for the switches
+    /// that block them, and null until it lists them once.
     fn computer_json(&self, r: &Rivet) -> Value {
         let Some(s) = &self.seats else { return Value::Null };
-        s.all.rivet_json(&s.instance, &r.id, &r.computer)
+        let mut computer = s.all.rivet_json(&s.instance, &r.id, &r.computer);
+        if let Some(fields) = computer.as_object_mut() {
+            let tools = rivet_computer::mcp::load_list(&rivet_team::store::computer_tools(&self.data, &r.id)).map(|l| l.iter().map(|t| json!({ "app": t.app, "name": t.name, "about": t.about })).collect::<Vec<_>>());
+            fields.insert("blocked".into(), json!(r.computer.blocked));
+            fields.insert("tools".into(), json!(tools));
+        }
+        computer
     }
 
     fn overview(&self) -> Value {
@@ -1081,7 +1097,8 @@ async fn add_room(State(app): State<App>, headers: HeaderMap, Json(body): Json<V
 /// Rivet Settings from a computer: any of name, title, soul, model, replies, face and what its
 /// changes to Rivets may do without a card (`may`), and archived to archive or restore it. Only a
 /// device the person paired reaches this, so a Rivet can't turn its own switches on. `computer`
-/// turns the Rivet's computer on or off and sets its size, on a server whose owner set computers up. A Rivet whose model changes, or that is archived, stops its engine.
+/// turns the Rivet's computer on or off and sets its size, on a server whose owner set computers up. Its `blocked` is
+/// every tool of the computer the Rivet doesn't get, replacing the list. A Rivet whose model changes, or that is archived, stops its engine.
 async fn edit_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
     let (s, i) = instance(&app, &headers).await?;
     full(&s, "change a Rivet")?;
@@ -1123,6 +1140,10 @@ async fn edit_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): Url
                 host: false,
                 shared: None,
                 disk_gb: r.computer.disk_gb,
+                blocked: match c.get("blocked").and_then(Value::as_array) {
+                    Some(names) => names.iter().filter_map(Value::as_str).filter(|n| rivet_computer::tool_name(n)).take(1000).map(str::to_string).collect::<BTreeSet<_>>().into_iter().collect(),
+                    None => r.computer.blocked.clone(),
+                },
             };
             if new != r.computer {
                 // The provider starts again with or without the computer's tools.
@@ -1932,6 +1953,23 @@ pub(crate) mod tests {
     use std::net::TcpStream;
     use std::path::Path;
     use std::time::Duration;
+
+    #[test]
+    fn a_provider_reaches_none_of_the_rivets_settings_or_what_their_computers_may_do() {
+        let root = std::env::temp_dir().join(format!("rivet-cloud-confine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("instances/i1/riveting")).unwrap();
+        let data = root.join("instances/i1/riveting");
+        let all = crate::computers::Computers::new(std::sync::Arc::new(rivet_computer::fake::Fake::new()), &root, crate::computers::Caps::default(), None);
+        let seats = super::Seats { all: all.clone(), instance: "i1".into(), person: "p".into() };
+        let c = super::confine_for(&root, &data, &root.join("tools"), vec![data.join("integrations"), root.join("instances/i1/asks.sock")], Some(&seats));
+        assert_eq!(c.hide, std::slice::from_ref(&root));
+        assert!(c.read.contains(&all.socket()));
+        for kept in [data.join(rivet_team::store::COMPUTERS), rivet_team::store::computer_tools(&data, "ada"), data.join(rivet_team::store::RIVETS)] {
+            assert!(!c.read.iter().any(|r| kept.starts_with(r)), "{} is out of reach: {:?}", kept.display(), c.read);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// Writes a program from another process, so no test thread's child inherits it open for
     /// writing ("text file busy").

@@ -898,6 +898,7 @@ PAGES.integrations = async (box) => {
   }
   if (got.added.length) put(box, heading("Added", 1));
   put(box, list(got.added.map((x) => integrationRow(x, entries[x.entry], got.keys, ap))));
+  await computerTools(box);
   const free = got.catalog.filter((e) => e.here && (e.asks_address || !got.added.some((x) => x.entry === e.id)));
   if (free.length) put(box, heading("Library", 2));
   put(box, list(free.map((e) => row(intTile(e.tile), e.name, chip(INT_HOW[e.auth] || ""), e.about, full() ? btn("Add", "", () => act(async () => {

@@ -705,6 +705,12 @@ Rivet's first tool call after its computer starts, the server reads the computer
 (`/etc/rivet-computer-version`), and a computer from another version, or with none, is made again
 from the right image, keeping its home folder; what was installed outside it is gone.
 
+**Blocking a computer's tools.** On a paired computer, the Integrations page lists each Rivet's
+computer, its tools grouped by app, each with a switch, and one switch for all of an app's tools.
+A tool switched off isn't offered to that Rivet, and a call to it is refused. Every tool starts on.
+The list is the one the computer gave the last time it was asked, kept on the server, so it shows
+without starting the computer, and is empty until the Rivet first answers with its computer on.
+
 **What a Rivet's provider can reach.** Not Podman. The provider gets one tool server, which only
 passes its requests to Rivet Cloud with a token kept in that Rivet's own folder, and Rivet Cloud
 decides whose computer that means. The Podman socket is walled off from providers with the rest of
