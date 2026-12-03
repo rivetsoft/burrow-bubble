@@ -122,6 +122,7 @@ async fn sync_with(State(app): State<App>, headers: HeaderMap, Path(name): Path<
     let tx = db.unchecked_transaction()?;
     let mut next = version(db, &instance, &name)? + 1;
     let mut taken = 0;
+    let mut took: Vec<Value> = Vec::new();
     for (key, value, clock) in &changes {
         let current: Option<String> = db.query_row("SELECT clock FROM setting_keys WHERE instance = ?1 AND app = ?2 AND key = ?3", params![instance, name, key], |r| r.get(0)).ok();
         if current.is_some_and(|cur| *clock <= cur) {
@@ -134,6 +135,7 @@ async fn sync_with(State(app): State<App>, headers: HeaderMap, Path(name): Path<
         )?;
         next += 1;
         taken += 1;
+        took.push(json!({ "key": key, "value": value }));
     }
     tx.commit()?;
     let mut stmt = db.prepare("SELECT key, value, clock, version FROM setting_keys WHERE instance = ?1 AND app = ?2 ORDER BY key")?;
@@ -145,7 +147,18 @@ async fn sync_with(State(app): State<App>, headers: HeaderMap, Path(name): Path<
         rivet_marks::write_atomic(&dir.join(&name), &text).map_err(|e| Error::Internal(e.to_string()))?;
     }
     let back: Vec<Value> = all.iter().filter(|(k, _, _, v)| *v > since || changes.iter().any(|c| c.0 == *k)).map(|(k, v, c, _)| json!({ "key": k, "value": v, "clock": c })).collect();
-    Ok(Json(json!({ "version": version(db, &instance, &name)?, "taken": taken, "changes": back })))
+    let answer = json!({ "version": version(db, &instance, &name)?, "taken": taken, "changes": back });
+    drop(stmt);
+    drop(cloud);
+    // The web app's own settings (the person's look among them) change on their other devices at
+    // once: each hears what changed, in the order it was taken, and from which device.
+    if taken > 0 && name == WEB {
+        let who = session(&app.cloud, &headers)?;
+        if let Ok(i) = app.rivetings.instance(&who) {
+            i.events.send(json!({ "type": "web-settings", "device": who.device, "changes": took }));
+        }
+    }
+    Ok(Json(answer))
 }
 
 #[cfg(test)]
