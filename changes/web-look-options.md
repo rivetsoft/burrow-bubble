@@ -1,0 +1,6 @@
+- **More of the look is yours.** Preferences, Look has four new groups under Colors, and its preview shows each change as you make it. Nothing changes until you choose something, and what you choose shows on your other devices too.
+- **Text.** Choose a text size from Small to Larger, Rivet's font or your device's, and a mono or serif face for notes' text.
+- **Layout.** Compact rows fit more of your lists, chats, todos and notes on the screen. Reading width sets how wide notes and a chat run in a wide window, and Corners goes from square to round.
+- **Style.** Retro has Calm and Loud: Loud brings back the ink outlines, hard shadows and tilted stickers. Chat can be flat lines like a transcript, Rivets' faces can be initials on their colors, and Home can have rays or dots behind it.
+- **Light and dark on a schedule.** Light or dark has a Schedule: light from one time, dark from another.
+- **Reduce motion.** Turn sliding and fading off in the web app, whatever your device's own setting.

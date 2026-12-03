@@ -920,10 +920,10 @@ PAGES.activity = async (box) => {
   if (!P.auditAll && audit.length > 12) put(box, h("div", { class: "ends pad-x" }, btn("Show All", "ghost", () => ((P.auditAll = true), showPage()))));
 };
 
-// Look: where the colors come from (the apps on your computer, a computer's desktop, a palette,
-// or an accent and a surface), light or dark, and Modern or Retro, with a preview of the colors
-// as they're used. Every change shows at once, here and on the person's other devices unless
-// this one keeps a look of its own.
+// Look: a preview, then Colors (where they come from: the apps on your computer, a computer's
+// desktop, a palette, or an accent and a surface; and light or dark), Text, Layout, Style and
+// Motion. Every change shows at once, here and on the person's other devices unless this one
+// keeps a look of its own. An option nobody has chosen changes nothing.
 PAGES.look = async (box) => {
   const ch = RivetLook.choice();
   const html = document.documentElement;
@@ -954,6 +954,16 @@ PAGES.look = async (box) => {
   const accentName = (c) => (RIVET_ACCENTS.find((a) => a.color === (c || "").toLowerCase()) || { name: "" }).name;
   const dark = html.dataset.theme === "dark";
   const retro = html.dataset.look === "retro";
+  // Look's other options: one is kept only once it's chosen, and choosing the usual forgets it.
+  const o = RivetLook.options();
+  const optsWith = (k, v) => {
+    const all = recall("rivet-cloud-options") || {};
+    if (v === "" || v == null) delete all[k];
+    else all[k] = v;
+    return Object.keys(all).length ? all : null;
+  };
+  const opt = (k, v) => keep("rivet-cloud-options", optsWith(k, v));
+  const pickOne = (title, k, list, sub) => h("div", { class: "setrow wrap" }, [h("div", { class: "grow" }, [h("div", { class: "ttl", text: title })].concat(sub ? [h("div", { class: "sub", text: sub })] : [])), seg(title, list, o[k], (v) => opt(k, v))]);
 
   // Swatches to choose one color from: each { name, color, value, auto }, then any color. A
   // swatch marked auto shows the color that's made when none is chosen.
@@ -983,7 +993,10 @@ PAGES.look = async (box) => {
     h("div", { class: "lp-row" }, [pill("o", "Button"), h("span", { class: "switch", "aria-checked": "true" }, h("span")), h("span", { class: "lp-link", text: "A link" }), h("span", { class: "chip accent", text: "Tag" })]),
   ]);
   put(box, intro("", guest() || lookOwn() ? "How Rivet Cloud looks on this device." : "How Rivet Cloud looks on your devices."));
-  put(box, h("div", { class: "lookprev", role: "img", "aria-label": "The colors as they're used" }, level("Base", "lp-base", level("Card", "lp-card", level("Panel", "lp-panel", top)))));
+  // Two lines of a chat, so faces, bubbles, rows, corners and text show as they're changed.
+  const sample = { name: "Nova", face: { color: "#e07aab" } };
+  const talk = h("div", { class: "conv lp-talk", html: '<div class="ln them">' + face(sample, true) + '<div class="body"><div class="who">Nova</div><div class="bub">The train is booked for Friday.</div></div></div><div class="ln me"><div class="body"><div class="bub">Thanks. Two seats?</div></div></div>' });
+  put(box, h("div", { class: "lookprev", role: "img", "aria-label": "The look as it's used" }, [level("Base", "lp-base", level("Card", "lp-card", level("Panel", "lp-panel", top))), talk]));
 
   // Where the colors come from, and a line on what that gives.
   const APP = { "rivet-notes": "Rivet Notes", "rivet-edit": "Rivet Edit", "rivet-terminal": "Rivet Terminal" };
@@ -1003,7 +1016,18 @@ PAGES.look = async (box) => {
     colors({ source: v, palette: v === "palette" ? ch.palette || { name: RIVET_SCHEMES[0].name, dark: RIVET_SCHEMES[0].dark, colors: RIVET_SCHEMES[0].colors } : ch.palette });
   };
   const rows = [h("div", { class: "setrow stack-row" + (sources.length > 3 ? " tall" : "") }, [h("div", { class: "ttl", text: "Colors" }), seg("Colors", sources, on, choose), h("p", { class: "pnote", text: note })])];
-  if (ch.source === "accent" || (ch.source === "computer" && !s.theme)) rows.push(setrow("Light or dark", seg("Light or dark", [["", "Auto"], ["light", "Light"], ["dark", "Dark"]], read("rivet-cloud-theme"), (v) => keep("rivet-cloud-theme", v))));
+  if (ch.source === "accent" || (ch.source === "computer" && !s.theme)) {
+    const theme = read("rivet-cloud-theme");
+    rows.push(h("div", { class: "setrow wrap" }, [h("div", { class: "grow" }, [h("div", { class: "ttl", text: "Light or dark" }), h("div", { class: "sub", text: theme === "schedule" ? "Light and dark at the times you set." : theme ? "" : "Auto follows this device." })]), seg("Light or dark", [["", "Auto"], ["light", "Light"], ["dark", "Dark"], ["schedule", "Schedule"]], theme, (v) => keep("rivet-cloud-theme", v))]));
+    if (theme === "schedule") {
+      const time = (label, k) => {
+        const t = h("input", { type: "time", class: "input time", "aria-label": label, value: o[k] });
+        t.onchange = () => t.value && opt(k, t.value);
+        return h("label", { class: "timed" }, [h("span", { text: label }), t]);
+      };
+      rows.push(setrow("Times", h("div", { class: "times" }, [time("Light from", "light_at"), time("Dark from", "dark_at")]), "wrap"));
+    }
+  }
   if (ch.source === "accent") {
     const accent = ch.accent || "#d53f8c";
     const made = RivetLook.madeRoles(accent);
@@ -1014,18 +1038,57 @@ PAGES.look = async (box) => {
     rows.push(setrow("Surface", swatches("Surface", RIVET_SURFACES[dark ? "dark" : "light"].map((x) => ({ name: x.name, color: x.color || usual, value: x.color || "", rim: true })), ch[key], key), "wrap"));
     rows.push(setrow("Tint the surface with the accent", switchBtn(ch.tint, "Tint the surface with the accent", (v) => colors({ tint: v }))));
   }
-  if (!(ch.source === "computer" && s.style)) rows.push(setrow("Style", seg("Style", [["modern", "Modern"], ["retro", "Retro"]], retro ? "retro" : "modern", (v) => keep("rivet-cloud-look", v))));
+  put(box, h("div", { class: "boxed" }, rows));
+  if (ch.source === "palette") palettes();
+
+  put(box, intro("Text", ""));
+  put(box, h("div", { class: "boxed" }, [
+    pickOne("Text size", "size", [["s", "Small"], ["", "Default"], ["l", "Large"], ["xl", "Larger"]]),
+    pickOne("Font", "font", [["", "Rivet’s"], ["system", "This Device’s"]]),
+    pickOne("Notes’ text", "note_font", [["", "As the App"], ["mono", "Mono"], ["serif", "Serif"]]),
+  ]));
+
+  put(box, intro("Layout", ""));
+  const round = h("input", { type: "range", class: "range", min: "0", max: "2", step: "0.25", value: String(o.round), "aria-label": "Corners" });
+  // While the slider is held the page isn't drawn again, which would let go of it.
+  round.oninput = () => store("rivet-cloud-options", optsWith("round", Number(round.value) === 1 ? "" : Number(round.value)));
+  round.onchange = () => opt("round", Number(round.value) === 1 ? "" : Number(round.value));
+  put(box, h("div", { class: "boxed" }, [
+    pickOne("Rows", "density", [["", "Comfortable"], ["compact", "Compact"]], "Lists, chat, Todos and Notes."),
+    pickOne("Reading width", "width", [["narrow", "Narrow"], ["", "Medium"], ["full", "Full"]], "How wide notes and a chat run in a wide window."),
+    h("div", { class: "setrow wrap" }, [h("div", { class: "grow" }, [h("div", { class: "ttl", text: "Corners" }), h("div", { class: "sub", text: "Square to round." })]), round]),
+  ]));
+
+  put(box, intro("Style", ""));
+  const style = [];
+  if (!(ch.source === "computer" && s.style)) style.push(setrow("Style", seg("Style", [["modern", "Modern"], ["retro", "Retro"]], retro ? "retro" : "modern", (v) => keep("rivet-cloud-look", v))));
+  if (retro) style.push(pickOne("Retro", "retro", [["", "Calm"], ["loud", "Loud"]], o.retro === "loud" ? "Ink outlines, hard shadows and stickers everywhere." : "Quiet borders, with stickers kept for a few accents."));
+  style.push(pickOne("Chat", "chat", [["", "Bubbles"], ["flat", "Flat"]], o.chat === "flat" ? "Lines one under another, like a transcript." : ""));
+  style.push(pickOne("Rivets’ faces", "faces", [["", "Pictures"], ["initials", "Initials"]], o.faces === "initials" ? "Each Rivet’s initial on its color." : ""));
+  style.push(pickOne("Behind Home", "pattern", [["", "Plain"], ["rays", "Rays"], ["dots", "Dots"]]));
+  put(box, h("div", { class: "boxed" }, style));
+
+  put(box, intro("Motion", ""));
+  put(box, h("div", { class: "boxed" }, [
+    h("div", { class: "setrow" }, [
+      h("div", { class: "grow" }, [h("div", { class: "ttl", text: "Reduce motion" }), h("div", { class: "sub", text: o.motion === "reduce" ? "Nothing slides or fades here." : "Off, motion follows this device’s setting." })]),
+      switchBtn(o.motion === "reduce", "Reduce motion", (v) => opt("motion", v ? "reduce" : "")),
+    ]),
+  ]));
+
   // A guest has no Rivet Cloud of their own to keep a look in, so theirs is this device's.
   if (!guest()) {
-    rows.push(h("div", { class: "setrow" }, [
-      h("div", { class: "grow" }, [h("div", { class: "ttl", text: "Keep this device’s look to itself" }), h("div", { class: "sub", text: lookOwn() ? "Your other devices keep the look you set on them." : "Off, a change here shows on your other devices too." })]),
-      switchBtn(lookOwn(), "Keep this device’s look to itself", (v) => setLookOwn(v).then(showPage)),
+    put(box, intro("This device", ""));
+    put(box, h("div", { class: "boxed" }, [
+      h("div", { class: "setrow" }, [
+        h("div", { class: "grow" }, [h("div", { class: "ttl", text: "Keep this device’s look to itself" }), h("div", { class: "sub", text: lookOwn() ? "Your other devices keep the look you set on them." : "Off, a change here shows on your other devices too." })]),
+        switchBtn(lookOwn(), "Keep this device’s look to itself", (v) => setLookOwn(v).then(showPage)),
+      ]),
     ]));
   }
-  put(box, h("div", { class: "boxed" }, rows));
 
   // The palettes, as tiles in their own colors, under a filter.
-  if (ch.source !== "palette") return;
+  function palettes() {
   const show = P.palettes || "all";
   put(box, intro("Palettes", "", seg("Show", [["all", "All"], ["dark", "Dark"], ["light", "Light"]], show, (v) => ((P.palettes = v), showPage()))));
   put(box, h("div", { class: "ptiles", role: "radiogroup", "aria-label": "Palettes" }, RIVET_SCHEMES.filter((p) => show === "all" || p.dark === (show === "dark")).map((p) => {
@@ -1043,6 +1106,7 @@ PAGES.look = async (box) => {
     t.style.setProperty("--edge", RivetLook.mix(bg, fg, 0.16));
     return t;
   })));
+  }
 };
 
 PAGES.about = async (box) => {

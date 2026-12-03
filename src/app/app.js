@@ -546,6 +546,14 @@ async function loadDesktops() {
 // The person's look is kept on the server with the web app's other settings, and every device
 // of theirs wears it, unless a device keeps a look of its own (Look's switch, kept on the device).
 const lookOwn = () => recall(LOOK_OWN) === true;
+// Look's other options as they're kept and sent: only the ones chosen, in one order, so a look
+// with none reads the same on every device.
+const lookOptions = () => {
+  const o = RivetLook.options();
+  const out = {};
+  for (const k of Object.keys(o).sort()) if (o[k] !== "" && !(k === "round" && o[k] === 1) && !(k === "light_at" && o[k] === "07:00") && !(k === "dark_at" && o[k] === "19:00")) out[k] = o[k];
+  return out;
+};
 const lookText = () => {
   const c = recall("rivet-cloud-colors") || {};
   const text = (k) => {
@@ -556,7 +564,7 @@ const lookText = () => {
     }
   };
   // A palette goes by its name: every device has the colors.
-  return JSON.stringify({ source: c.source || "", palette: (c.palette && c.palette.name) || "", accent: c.accent || "", secondary: c.secondary || "", tertiary: c.tertiary || "", surface_dark: c.surface_dark || "", surface_light: c.surface_light || "", tint: Boolean(c.tint), desktop: c.desktop || "", theme: text("rivet-cloud-theme"), style: text("rivet-cloud-look") });
+  return JSON.stringify({ source: c.source || "", palette: (c.palette && c.palette.name) || "", accent: c.accent || "", secondary: c.secondary || "", tertiary: c.tertiary || "", surface_dark: c.surface_dark || "", surface_light: c.surface_light || "", tint: Boolean(c.tint), desktop: c.desktop || "", theme: text("rivet-cloud-theme"), style: text("rivet-cloud-look"), options: lookOptions() });
 };
 // Sends this device's look to the person's others, after a change in Look.
 function sendLook() {
@@ -568,7 +576,7 @@ function sendLook() {
 function takeLook() {
   if (!S.me || guest() || lookOwn()) return;
   if (!S.web.look) {
-    if (recall("rivet-cloud-colors") || recall("rivet-cloud-synced-look")) sendLook();
+    if (recall("rivet-cloud-colors") || recall("rivet-cloud-synced-look") || recall("rivet-cloud-options")) sendLook();
     return;
   }
   if (S.web.look === lookText()) return;
@@ -580,6 +588,7 @@ function takeLook() {
   }
   const scheme = RIVET_SCHEMES.find((p) => p.name === l.palette);
   remember("rivet-cloud-colors", { source: l.source, palette: scheme ? { name: scheme.name, dark: scheme.dark, colors: scheme.colors } : null, accent: l.accent, secondary: l.secondary, tertiary: l.tertiary, surface_dark: l.surface_dark, surface_light: l.surface_light, tint: Boolean(l.tint), desktop: l.desktop });
+  remember("rivet-cloud-options", l.options && Object.keys(l.options).length ? l.options : null);
   try {
     for (const [k, v] of [["rivet-cloud-theme", l.theme], ["rivet-cloud-look", l.style]]) v ? localStorage.setItem(k, v) : localStorage.removeItem(k);
   } catch (e) {}
@@ -689,8 +698,10 @@ const busy = (conv) => (S.ov && S.ov.busy || []).includes(conv);
 function face(r, small) {
   // A picture face, by its stamp, so a new one is fetched and the old one stays cached.
   const pic = r && r.id && r.face && /^[0-9a-f]{16}$/.test(r.face.picture || "");
-  if (pic) return '<span class="face pic' + (small ? " s" : "") + '"><img src="/api/v1/riveting/rivets/' + encodeURIComponent(r.id) + "/face?v=" + r.face.picture + '" alt=""></span>';
+  if (pic && document.documentElement.dataset.faces !== "initials") return '<span class="face pic' + (small ? " s" : "") + '"><img src="/api/v1/riveting/rivets/' + encodeURIComponent(r.id) + "/face?v=" + r.face.picture + '" alt=""></span>';
   const color = r && r.face && /^#[0-9a-f]{6}$/i.test(r.face.color) ? r.face.color.slice(1).toLowerCase() : "e9dee5";
+  // Look's Initials: the first letter of the name on the Rivet's color, for pictures and poses alike.
+  if (document.documentElement.dataset.faces === "initials") return '<span class="face ini' + (small ? " s" : "") + '"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" fill="#' + color + '"/><text x="20" y="26.5" text-anchor="middle" font-size="18" fill="' + RivetLook.onFill("#" + color) + '">' + esc(((r && r.name) || "").trim().slice(0, 1).toUpperCase()) + "</text></svg></span>";
   return '<span class="face' + (small ? " s" : "") + '"><img src="faces/' + color + '.svg" alt=""></span>';
 }
 
@@ -2173,6 +2184,12 @@ window.addEventListener("popstate", (e) => {
   draw();
   if (key) loadConv(key).then(draw, (err) => toast(err.message));
 });
+// Light and dark on a schedule turn at their times, checked each minute.
+setInterval(() => {
+  const was = document.documentElement.dataset.theme;
+  RivetLook.apply();
+  if (document.documentElement.dataset.theme !== was) draw();
+}, 60000);
 // Light or dark left to the device follows it as it changes.
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
   const was = document.documentElement.dataset.theme;
