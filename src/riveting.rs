@@ -2131,9 +2131,9 @@ pub(crate) mod tests {
         assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/changes/{id}/undo"), &a, None).0, 204);
         assert_eq!(overview()["rivets"][1]["name"], "Kai", "Undo puts it back on every device");
 
-        assert_eq!(overview()["rivets"][0]["may"], json!({ "own": false, "others": false }), "both switches start off");
-        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{nova}"), &a, Some(json!({ "may": { "others": true } }))).0, 204);
-        assert_eq!(overview()["rivets"][0]["may"], json!({ "own": false, "others": true }));
+        assert_eq!(overview()["rivets"][0]["may"], json!({ "own": true, "others": false }), "changes to itself start on, to others off");
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{nova}"), &a, Some(json!({ "may": { "own": false, "others": true } }))).0, 204);
+        assert_eq!(overview()["rivets"][0]["may"], json!({ "own": false, "others": true }), "the person turns either one off or on");
         assert_eq!(say("Rename Kai again?"), 202);
         until(&mut events, |e| e["type"] == "rivets" && e["rivets"][1]["name"] == "Juno");
         let (_, _, lines) = call(&addr, "GET", &format!("/api/v1/riveting/chats/chat:{nova}/lines"), &a, None);

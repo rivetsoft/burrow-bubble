@@ -1,0 +1,2 @@
+- Notes changed on two devices merge in more cases, so fewer conflict copies are made: lines both devices added at the same place (two devices adding to a daily note) are both kept, and so are changes to lines next to each other.
+- A device that joins a vault again no longer gets a conflict copy of every note that differs. A note that's only behind catches up, one that differs only in line endings or trailing spaces is left alone, and when one text has every line of the other, the fuller one is kept.

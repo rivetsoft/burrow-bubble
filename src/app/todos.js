@@ -376,7 +376,7 @@ function tdVaultSelect() {
 }
 const tdTools = () => '<span class="ttools"><button class="btn ghost icon" data-act="td-find" title="Search Todos" aria-label="Search Todos" aria-pressed="' + td().find + '">' + I("search") + '</button><button class="btn ghost icon" data-act="td-view" title="' + (td().board ? "List" : "Board") + '" aria-label="' + (td().board ? "List" : "Board") + '">' + I(td().board ? "list" : "board") + "</button></span>";
 const tdStamps = () => '<div class="tstamps">' + tdCounts().map(([w, cls], k) => '<span class="tstamp s' + k + " " + cls + '">' + w + "</span>").join("") + "</div>";
-const tdFind = () => (td().find || td().query ? '<div class="tfind"><input id="td-q" class="input" type="search" placeholder="Search todos" aria-label="Search todos" autocomplete="off" value="' + esc(td().query) + '"></div>' : "");
+const tdFind = () => (td().find || td().query ? '<div class="tfind">' + searchBox("td-q", "Search todos", td().query) + "</div>" : "");
 
 function tdGroups(cls) {
   return '<div class="tgroups ' + cls + '" role="tablist" aria-label="Groups">' + GROUPS.map((g, k) => '<button role="tab" class="tgrp t-' + g.tone + " k" + k + '" aria-selected="' + (!td().board && !td().query.trim() && td().group === g.id) + '" data-act="td-group" data-group="' + g.id + '"><span class="tgi">' + I(g.icon, "sm") + '</span><span class="tgl">' + g.label + '</span><span class="tgn">' + groupCount(g.id) + "</span></button>").join("") + "</div>";
