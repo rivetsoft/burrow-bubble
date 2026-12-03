@@ -305,6 +305,7 @@ async function refresh() {
     if (S.tab === "home") await loadHome().catch((e) => { if (e.status !== 0) throw e; });
     if (ov.event != null) follow(ov.event);
     followShared();
+    followNotes();
   } catch (e) {
     if (e.status === 401) return signedOut();
     if (e.status === 403) S.ov = { rivets: [], rooms: [], busy: [], none: e.message };
@@ -649,6 +650,8 @@ function signedOut() {
   S.events = null;
   for (const es of S.sharedEvents) es.close();
   S.sharedEvents = [];
+  if (NL.es) NL.es.close();
+  NL.es = null;
   S.shared = [];
   S.lent = [];
   S.me = S.ov = S.marks = S.contacts = null;
@@ -1332,6 +1335,146 @@ async function saveNote(vault, path, base, text) {
     toast("Saved on this phone. It syncs when Rivet Cloud answers.");
   }
   loadNotes().then(draw, () => draw());
+}
+
+// --- Notes, as they change elsewhere ---------------------------------------------------------
+// The server says when a vault changed, on a stream of its own that reaches a guest too. It says
+// only which vault, so what changed is read from the server: the note open takes its new text in
+// place, follows the note to a new name or folder, or says it was deleted, and the tree, Todos and
+// Home are read again. The stream opening again, after the phone slept or the connection dropped,
+// reads the same way, which is how a device that was away catches up.
+
+const NL = { es: null, timer: 0, all: false, vaults: new Set(), busy: false };
+
+function followNotes() {
+  if (NL.es) NL.es.close();
+  const es = (NL.es = new EventSource("/api/v1/notes/events"));
+  es.onopen = () => notesChanged();
+  es.onmessage = (m) => {
+    try {
+      notesChanged(JSON.parse(m.data).vault);
+    } catch (e) {}
+  };
+  es.onerror = () => {
+    if (es.readyState === EventSource.CLOSED) setTimeout(() => NL.es === es && S.me && followNotes(), 3000);
+  };
+}
+
+// A vault changed, or with no vault any of them may have. A folder moved is many changes at
+// once, so they're read together a moment later.
+function notesChanged(vault) {
+  if (vault == null) NL.all = true;
+  else NL.vaults.add(vault);
+  clearTimeout(NL.timer);
+  NL.timer = setTimeout(notesCatchUp, 150);
+}
+
+async function notesCatchUp() {
+  if (!S.me) return;
+  if (NL.busy) return void (NL.timer = setTimeout(notesCatchUp, 150));
+  const all = NL.all, vaults = NL.vaults;
+  const hit = (key) => Boolean(key) && (all || vaults.has(key));
+  NL.all = false;
+  NL.vaults = new Set();
+  NL.busy = true;
+  try {
+    if (S.note && hit(S.note.vault)) await noteCatchUp(S.note);
+    if (S.tab === "notes" && (hit(S.vault) || !S.vault)) {
+      await loadNotes();
+      notesShow();
+    }
+    if (S.tab === "todos" && TD.data && !TD.busy && (TD.data.key === ALL ? all || vaults.size : hit(TD.data.key))) {
+      await loadTodos();
+      draw();
+    }
+    if (S.tab === "home" && HM.data) {
+      await loadHome();
+      draw();
+    }
+  } catch (e) {
+    // Not reachable now: the stream opening again reads everything.
+    if (e.status === 401) signedOut();
+  } finally {
+    NL.busy = false;
+  }
+}
+
+// The note open, after its vault changed. What's typed and not yet sent is never replaced: it
+// goes up on the version it was typed on, and the server merges it or it's kept as a conflict
+// copy. Typing on a note deleted elsewhere saves it again, as an edit wins over a delete.
+async function noteCatchUp(n) {
+  // A save on its way gives the note a new version: wait for it, so its own change isn't read as another's.
+  for (let i = 0; ED.saving && i < 50; i++) await new Promise((r) => setTimeout(r, 100));
+  if (S.note !== n || (n.text == null && !n.gone)) return;
+  const path = n.path, key = n.vault + "/" + path;
+  const since = n.gone ? n.gone.version - 1 : ED.key === key ? ED.base : n.version;
+  if (!since) return;
+  const got = await api("GET", vaultUrl(n.vault) + "/changes?since=" + since);
+  if (S.note !== n || n.path !== path) return;
+  const f = got.files.find((x) => x.path === path);
+  if (!f) return;
+  if (!f.deleted) {
+    // Put back after it was deleted, or changed.
+    if (!n.gone) return edReload(false);
+    delete n.gone;
+    return openNote(n.vault, path);
+  }
+  if (n.gone) return;
+  // Moved or renamed: the same text is at another place, put there as this one was deleted.
+  const to = got.files.filter((x) => !x.deleted && x.hash === f.hash).sort((a, b) => Math.abs(a.version - f.version) - Math.abs(b.version - f.version))[0];
+  if (to) return noteMoved(n, to);
+  if (ED.key === key && ED.dirty) return;
+  delete S.notes.texts[key];
+  notesKept();
+  n.gone = { version: f.version, by: f.device };
+  n.text = null;
+  if (ED.key === key) ED.key = "";
+  draw();
+}
+
+// The note open is at a new place: it stays open, under its new name and folder.
+async function noteMoved(n, to) {
+  const from = n.path, old = n.vault + "/" + from, kept = S.notes.texts[old];
+  const typing = ED.key === old && ED.dirty;
+  let base = to.version;
+  if (typing) {
+    // What's typed goes to the note at its new place, on the version it was typed on. When that
+    // isn't the text that moved, the server is left to merge the two from nothing in common.
+    const res = await noteFetch("GET", fileUrl(n.vault, to.path));
+    const text = res.ok ? await res.text() : null;
+    if (S.note !== n || n.path !== from) return;
+    base = kept && text === kept.text ? +res.headers.get("x-rivet-version") || 0 : 0;
+  }
+  delete S.notes.texts[old];
+  S.notesWaiting = S.notesWaiting.filter((w) => !(w.vault === n.vault && w.path === from));
+  remember(NOTES_WAITING, S.notesWaiting.length ? S.notesWaiting : null);
+  Object.assign(n, { path: to.path, version: base });
+  if (ED.key === old) Object.assign(ED, { key: n.vault + "/" + to.path, base });
+  if ((recall(LAST_NOTE) || {}).path === from) remember(LAST_NOTE, { vault: n.vault, path: to.path });
+  // The same note, so the page keeps its place when it's next drawn.
+  if (app.dataset.view) app.dataset.view = (S.wide ? "w" : "n") + viewKey();
+  edHead();
+  if (typing) edSave();
+  else await edReload(false);
+}
+
+// Shows the Notes tab's new lists. With a note open only the tree beside it and the note's
+// header change, so the note isn't drawn again under the person reading or typing in it.
+function notesShow() {
+  if (S.tab !== "notes") return;
+  if (!S.note || !S.vault || cfOpen() || !document.getElementById("ed-title")) return draw();
+  edHead();
+  const side = S.wide && app.querySelector(".pane.side");
+  if (!side || FT.drag) return;
+  const list = side.querySelector("#notes");
+  const at = list ? list.scrollTop : 0;
+  // A search being typed, or the vaults' menu, keeps its place: only the rows change.
+  if (list && (S.vaultMenu || side.contains(document.activeElement))) {
+    const query = S.noteQuery.trim();
+    list.innerHTML = (query ? "" : todosEntry()) + (query ? noteRows(S.found || []) : notesTree());
+  } else side.innerHTML = noteList();
+  const now = side.querySelector("#notes");
+  if (now) now.scrollTop = at;
 }
 
 // A computer adds vaults; a phone and a guest only use them.
@@ -2158,6 +2301,8 @@ matchMedia("(min-width: 900px)").addEventListener("change", (m) => {
 });
 window.addEventListener("online", () => S.me && refresh());
 document.addEventListener("visibilitychange", looking);
+// Back in front after a while behind: the stream may have gone quiet without ending.
+document.addEventListener("visibilitychange", () => !document.hidden && S.me && NL.es && notesChanged());
 setInterval(() => document.visibilityState === "visible" && S.conv && looking(), 60000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => e.data && e.data.open && S.me && openConv(e.data.open));
 window.addEventListener("offline", () => setOnline(false));

@@ -56,6 +56,7 @@ pub const MEMORIES: &str = "Rivet memories";
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/v1/notes", get(vaults).post(make_vault))
+        .route("/api/v1/notes/events", get(events))
         .route("/api/v1/notes/{vault}/changes", get(changes))
         .route("/api/v1/notes/{vault}/notes", get(list))
         .route("/api/v1/notes/{vault}/file", get(read).put(write).delete(remove))
@@ -133,6 +134,7 @@ fn take_in_memories(cloud: &crate::auth::Cloud, instance: &str) -> Result<(), Er
             )?;
             db.execute("INSERT OR REPLACE INTO note_past (instance, vault, path, version, body) VALUES (?1, ?2, ?3, ?4, ?5)", params![instance, MEMORIES, path, next, bytes])?;
             db.execute("DELETE FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3 AND version NOT IN (SELECT version FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3 ORDER BY version DESC LIMIT ?4)", params![instance, MEMORIES, path, PAST_KEPT])?;
+            changed(cloud, instance, MEMORIES, next);
         }
     }
     let mut stmt = db.prepare("SELECT path FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0")?;
@@ -140,6 +142,7 @@ fn take_in_memories(cloud: &crate::auth::Cloud, instance: &str) -> Result<(), Er
     for path in gone {
         let next = version(db, instance, MEMORIES)? + 1;
         db.execute("UPDATE note_files SET version = ?4, deleted = 1, modified = ?5, device = 'Riveting' WHERE instance = ?1 AND vault = ?2 AND path = ?3", params![instance, MEMORIES, path, next, now()])?;
+        changed(cloud, instance, MEMORIES, next);
     }
     Ok(())
 }
@@ -200,6 +203,64 @@ fn version(db: &Connection, instance: &str, vault: &str) -> Result<i64, Error> {
 /// A file's row: version, hash and whether it's deleted.
 pub(crate) fn row(db: &Connection, instance: &str, vault: &str, path: &str) -> Result<Option<(i64, String, bool)>, Error> {
     Ok(db.query_row("SELECT version, hash, deleted FROM note_files WHERE instance = ?1 AND vault = ?2 AND path = ?3", params![instance, vault, path], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0))).optional()?)
+}
+
+/// Tells the devices following notes that a vault changed. Nobody following is no error.
+fn changed(cloud: &crate::auth::Cloud, instance: &str, vault: &str, version: i64) {
+    let _ = cloud.notes_changed.send((instance.to_string(), vault.to_string(), version));
+}
+
+/// The notes' event stream (Server-Sent Events): `{"type":"notes","vault":…,"version":…}` each
+/// time a file changes in a vault this person can see, their own by its name and one shared with
+/// them by "/" and the share's id, as the web app knows them. It says only that a vault changed;
+/// the device then asks for the changes since the version it has, so events carry no ids and a
+/// device that was away asks once when it's back. A share to read gets them like any other. The
+/// stream ends when the device is forgotten.
+async fn events(State(app): State<App>, headers: HeaderMap) -> Result<Response, Error> {
+    let who = session(&app.cloud, &headers)?;
+    let token = crate::http::token_of(&headers).ok_or(Error::Unauthorized)?;
+    let rx = lock_cloud(&app.cloud).notes_changed.subscribe();
+    let mut beat = tokio::time::interval(crate::riveting::HEARTBEAT);
+    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let state = (rx, beat, app.cloud.clone(), token, who, app.rivetings.stopping());
+    let stream = futures_util::stream::unfold(state, |(mut rx, mut beat, cloud, token, who, mut stopping)| async move {
+        loop {
+            if *stopping.borrow_and_update() {
+                return None;
+            }
+            let chunk = tokio::select! {
+                _ = stopping.changed() => return None,
+                got = rx.recv() => match got {
+                    Ok((instance, vault, version)) => {
+                        let key = if who.instance.as_deref() == Some(instance.as_str()) {
+                            Some(vault)
+                        } else {
+                            let cloud = lock_cloud(&cloud);
+                            cloud.db().query_row("SELECT id FROM shares WHERE person = ?1 AND kind = 'vault' AND instance = ?2 AND thing = ?3", params![who.person, instance, vault], |r| r.get::<_, String>(0)).optional().ok().flatten().map(|id| format!("/{id}"))
+                        };
+                        let Some(key) = key else { continue };
+                        Bytes::from(format!("data: {}\n\n", json!({ "type": "notes", "vault": key, "version": version })))
+                    }
+                    // Too far behind to say which: every vault may have changed.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => Bytes::from(format!("data: {}\n\n", json!({ "type": "notes" }))),
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                },
+                _ = beat.tick() => {
+                    if lock_cloud(&cloud).session(&token, now()).is_err() {
+                        return None;
+                    }
+                    Bytes::from_static(b": still here\n\n")
+                }
+            };
+            return Some((Ok::<_, std::convert::Infallible>(chunk), (rx, beat, cloud, token, who, stopping)));
+        }
+    });
+    let mut res = Response::new(axum::body::Body::from_stream(stream));
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("text/event-stream"));
+    h.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-cache"));
+    h.insert("x-accel-buffering", header::HeaderValue::from_static("no"));
+    Ok(res)
 }
 
 fn conflict(current: i64) -> Response {
@@ -591,6 +652,7 @@ pub(crate) fn put_file(cloud: &crate::auth::Cloud, instance: &str, vault: &str, 
         db.execute("INSERT OR REPLACE INTO note_past (instance, vault, path, version, body) VALUES (?1, ?2, ?3, ?4, ?5)", params![instance, vault, path, next, bytes])?;
         db.execute("DELETE FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3 AND version NOT IN (SELECT version FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3 ORDER BY version DESC LIMIT ?4)", params![instance, vault, path, PAST_KEPT])?;
     }
+    changed(cloud, instance, vault, next);
     Ok(Put::Saved { version: next, hash, merged: merge })
 }
 
@@ -642,6 +704,7 @@ pub(crate) fn delete_file(cloud: &crate::auth::Cloud, instance: &str, vault: &st
     }
     let next = version(db, instance, vault)? + 1;
     db.execute("UPDATE note_files SET version = ?4, deleted = 1, modified = ?5, device = ?6 WHERE instance = ?1 AND vault = ?2 AND path = ?3", params![instance, vault, path, next, at, by])?;
+    changed(cloud, instance, vault, next);
     Ok(Ok(next))
 }
 
@@ -661,6 +724,66 @@ pub(crate) mod tests {
         let at = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
         let head = String::from_utf8_lossy(&reply[..at]).to_string();
         (head[9..12].parse().unwrap(), head, reply[at + 4..].to_vec())
+    }
+
+    /// Follows the notes' event stream, from past its headers.
+    fn follow(addr: &str, auth: &str) -> std::io::BufReader<std::net::TcpStream> {
+        use std::io::BufRead;
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
+        write!(s, "GET /api/v1/notes/events HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {auth}\r\n\r\n").unwrap();
+        let mut r = std::io::BufReader::new(s);
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        assert!(line.starts_with("HTTP/1.1 200"), "{line}");
+        while line != "\r\n" {
+            line.clear();
+            r.read_line(&mut line).unwrap();
+        }
+        r
+    }
+
+    /// The stream's next event.
+    fn told(r: &mut std::io::BufReader<std::net::TcpStream>) -> Value {
+        use std::io::BufRead;
+        loop {
+            let mut line = String::new();
+            assert!(r.read_line(&mut line).unwrap() > 0, "the stream ended");
+            if let Some(data) = line.strip_prefix("data: ") {
+                return serde_json::from_str(data.trim()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_change_in_a_vault_is_told_to_those_who_can_see_it_and_nobody_else() {
+        let (addr, code, _) = start_in("notes-events");
+        let auth = owner(&addr, &code);
+        for vault in ["Work", "Private"] {
+            call(&addr, "POST", "/api/v1/notes", &[("Authorization", &auth)], Some(json!({ "name": vault })));
+        }
+        // Sam is a guest, with Work shared to read.
+        let (s, _, inv) = call(&addr, "POST", "/api/v1/shares", &[("Authorization", &auth)], Some(json!({ "kind": "vault", "thing": "Work", "access": "read", "name": "Sam" })));
+        assert_eq!(s, 201, "{inv}");
+        let (_, _, joined) = call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": "Sam", "device": "Phone" })));
+        let sam = bearer(&joined["token"]);
+        let share = call(&addr, "GET", "/api/v1/shares", &[("Authorization", &sam)], None).2["with_me"][0]["id"].as_str().unwrap().to_string();
+        assert_eq!(raw(&addr, "GET", "/api/v1/notes/events", "Bearer nobody", b"").0, 401);
+
+        let (mut mine, mut sams) = (follow(&addr, &auth), follow(&addr, &sam));
+        assert_eq!(raw(&addr, "PUT", &file("Plan.md", 0), &auth, b"# Plan\n").0, 200);
+        assert_eq!(told(&mut mine), json!({ "type": "notes", "vault": "Work", "version": 1 }));
+        assert_eq!(told(&mut sams), json!({ "type": "notes", "vault": format!("/{share}"), "version": 1 }), "a share is known by its id, as the web app knows it");
+
+        // A vault that isn't shared is told to its owner only, and a delete is told like a change.
+        assert_eq!(raw(&addr, "PUT", "/api/v1/notes/Private/file?path=Diary.md&base=0", &auth, b"Dear diary\n").0, 200);
+        assert_eq!(raw(&addr, "DELETE", &file("Plan.md", 1), &auth, b"").0, 200);
+        assert_eq!(told(&mut mine), json!({ "type": "notes", "vault": "Private", "version": 1 }));
+        assert_eq!(told(&mut mine), json!({ "type": "notes", "vault": "Work", "version": 2 }));
+        assert_eq!(told(&mut sams), json!({ "type": "notes", "vault": format!("/{share}"), "version": 2 }), "nothing of Private reached Sam");
+
+        // Hearing about changes doesn't let a share to read make them.
+        assert_eq!(raw(&addr, "PUT", &format!("/api/v1/shared-notes/{share}/file?path=Plan.md&base=2"), &sam, b"# Mine\n").0, 403);
     }
 
     fn json_of(b: &[u8]) -> Value {

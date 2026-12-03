@@ -1,0 +1,5 @@
+- A note open in the web app now follows it as it changes on another device: the new text shows in place, with your cursor and your place on the page kept, and a note that's renamed or moved elsewhere stays open under its new name.
+- What you're typing is never replaced by a change from another device. It's merged with it when you both changed different lines, and kept beside the note as a conflict copy when you changed the same ones.
+- A note deleted on another device while it's open says so, in place of the text it had.
+- The Notes tree, Todos and Home follow changes made elsewhere without opening them again, and a phone that was offline or behind another app catches up when it's back.
+- Someone reading a vault you shared sees your changes as you make them.

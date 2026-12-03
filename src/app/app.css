@@ -1295,9 +1295,9 @@ body.ed-dragging, body.ed-dragging * { cursor: grabbing; user-select: none; }
 /* The formatting bar sits on the keyboard on a touch screen, and heads the note with a mouse. */
 .edbar { position: fixed; left: 0; right: 0; bottom: var(--kb, 0px); z-index: 50; display: flex; justify-content: space-around; gap: 2px; padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); background: var(--chrome); border-top: var(--line-w) solid var(--line); }
 .edbar[hidden] { display: none; }
-.edbar:not(.inline) { justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+.edbar:not(.inline) { justify-content: flex-start; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 .edbar:not(.inline) button { flex: none; width: 42px; }
-.edbar.inline { position: static; flex: none; justify-content: flex-start; padding: 4px 12px; border-top: 0; border-bottom: var(--line-w) solid var(--line); }
+.edbar.inline { position: static; flex: none; flex-wrap: wrap; justify-content: flex-start; padding: 4px 12px; border-top: 0; border-bottom: var(--line-w) solid var(--line); }
 .wide .edbar.inline { padding: 4px 24px; }
 .edbar.inline button { flex: none; width: 40px; height: 34px; }
 .edbar.inline button:hover { background: var(--btn); }
