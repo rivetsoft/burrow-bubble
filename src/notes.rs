@@ -45,7 +45,7 @@ const TRASH_DAYS: i64 = 30;
 /// The most notes the phone's list reads for titles and search.
 pub(crate) const MAX_LISTED: usize = 5000;
 /// The largest note the server merges, and keeps past versions of to merge from.
-const MAX_MERGED: usize = 1024 * 1024;
+pub(crate) const MAX_MERGED: usize = 1024 * 1024;
 /// How many past versions of each note are kept to merge from.
 const PAST_KEPT: i64 = 20;
 /// A code fence, which isn't a note's first line of text.
@@ -68,6 +68,10 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/shared-notes/{share}/move", post(crate::folders::move_files))
         .route("/api/v1/shared-notes/{share}/remove", post(crate::folders::remove))
         .route("/api/v1/shared-notes/{share}/restore", post(crate::folders::restore))
+        .route("/api/v1/notes/{vault}/conflicts", get(crate::conflicts::list))
+        .route("/api/v1/notes/{vault}/resolve", post(crate::conflicts::resolve))
+        .route("/api/v1/shared-notes/{share}/conflicts", get(crate::conflicts::list))
+        .route("/api/v1/shared-notes/{share}/resolve", post(crate::conflicts::resolve))
         .route("/api/v1/notes/{vault}/todos", get(crate::todos::list).post(crate::todos::add).put(crate::todos::edit).delete(crate::todos::remove))
         .route("/api/v1/shared-notes/{share}/todos", get(crate::todos::list).post(crate::todos::add).put(crate::todos::edit).delete(crate::todos::remove))
         .layer(DefaultBodyLimit::max(MAX_FILE))

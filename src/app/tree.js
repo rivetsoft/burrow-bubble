@@ -80,7 +80,7 @@ function ftNote(n, depth) {
   const line = n.snippet || (tags ? "" : "Empty");
   return (
     '<div class="ft-row d' + Math.min(depth, 8) + '"' + (ftMayChange() && S.wide ? ' draggable="true"' : "") + ' data-kind="note" data-path="' + esc(n.path) + '">' +
-    '<button class="nrow" data-act="note" data-path="' + esc(n.path) + '" aria-current="' + Boolean(open) + '">' + I("note", "sm") + '<span class="nbody"><span class="nline"><span class="ttl ell">' + esc(n.title) + "</span>" + (n.open_tasks ? '<span class="ntasks" title="' + (n.open_tasks === 1 ? "1 open todo" : n.open_tasks + " open todos") + '">' + I("check", "sm") + n.open_tasks + "</span>" : "") + '</span><span class="sub ell">' + (tags ? '<span class="ntag">' + esc(tags) + "</span> " : "") + esc(line) + "</span></span></button>" +
+    '<button class="nrow" data-act="note" data-path="' + esc(n.path) + '" aria-current="' + Boolean(open) + '">' + I("note", "sm") + '<span class="nbody"><span class="nline"><span class="ttl ell">' + esc(n.title) + "</span>" + (n.open_tasks ? '<span class="ntasks" title="' + (n.open_tasks === 1 ? "1 open todo" : n.open_tasks + " open todos") + '">' + I("check", "sm") + n.open_tasks + "</span>" : "") + cfMark(n.path) + '</span><span class="sub ell">' + (tags ? '<span class="ntag">' + esc(tags) + "</span> " : "") + esc(cfSub(n.path) || line) + "</span></span></button>" +
     ftMore("note", n.path, n.title) + "</div>"
   );
 }
@@ -90,7 +90,7 @@ function ftFolderRow(f, depth, open) {
   const icon = S.wide ? '<span class="ft-chev' + (open ? " open" : "") + '">' + I("next", "sm") + "</span>" + I("folder", "sm") : I("folder", "sm");
   return (
     '<div class="ft-row ft-folder d' + Math.min(depth, 8) + '"' + (ftMayChange() && S.wide ? ' draggable="true"' : "") + ' data-kind="folder" data-path="' + esc(f.path) + '">' +
-    '<button class="nrow" data-act="ft-folder" data-path="' + esc(f.path) + '"' + (S.wide ? ' aria-expanded="' + open + '"' : "") + ' aria-current="' + (S.wide && here) + '">' + icon + '<span class="nbody"><span class="nline"><span class="ttl ell">' + esc(f.name) + '</span><span class="sub tnum ft-count" title="' + countWords(f.count) + '">' + f.count + "</span></span></span>" + (S.wide ? "" : '<span class="ft-go">' + I("next", "sm") + "</span>") + "</button>" +
+    '<button class="nrow" data-act="ft-folder" data-path="' + esc(f.path) + '"' + (S.wide ? ' aria-expanded="' + open + '"' : "") + ' aria-current="' + (S.wide && here) + '">' + icon + '<span class="nbody"><span class="nline"><span class="ttl ell">' + esc(f.name) + "</span>" + (cfIn(f.path) ? '<span class="cf-dot" title="Has notes changed on two devices">' + I("warn", "sm") + "</span>" : "") + '<span class="sub tnum ft-count" title="' + countWords(f.count) + '">' + f.count + "</span></span></span>" + (S.wide ? "" : '<span class="ft-go">' + I("next", "sm") + "</span>") + "</button>" +
     ftMore("folder", f.path, f.name) + "</div>"
   );
 }
