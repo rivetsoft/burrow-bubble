@@ -395,7 +395,13 @@ async function syncMarks() {
   if (S.waiting.length) {
     const sending = S.waiting.slice();
     try {
-      await api("POST", "/api/v1/bookmarks/changes", { since: (S.marks && S.marks.version) || 0, changes: sending });
+      // A change to a group shared with this person goes through its share.
+      const own = sending.filter((c) => !c.share);
+      if (own.length) await api("POST", "/api/v1/bookmarks/changes", { since: (S.marks && S.marks.version) || 0, changes: own });
+      for (const share of new Set(sending.filter((c) => c.share).map((c) => c.share))) {
+        const changes = sending.filter((c) => c.share === share).map(({ record, field, value, clock }) => ({ record, field, value, clock }));
+        await api("POST", "/api/v1/shared-bookmarks/" + encodeURIComponent(share) + "/changes", { since: 0, changes });
+      }
     } catch (e) {
       if (e.status === 0 || e.status === 401) throw e;
       toast(e.message);
@@ -454,7 +460,7 @@ async function setWeb(key, value) {
 }
 
 const guest = () => S.me && S.me.person.role === "guest";
-const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" || (a.id === "rivets" && S.shared.length > 0) || (a.id === "calendar" && S.lent.includes("calendar")) : S.web[a.id] !== "off"));
+const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" || (a.id === "rivets" && S.shared.length > 0) || (a.id === "calendar" && S.lent.includes("calendar")) || (a.id === "bookmarks" && S.lent.includes("bookmarks")) : S.web[a.id] !== "off"));
 // The board is part of Rivets: a view in a wide window, a screen of its own on a phone.
 const shown = (id) => id === "prefs" || appsShown().some((a) => a.id === (id === "board" ? "rivets" : id));
 // The app the ribbon and the tabs mark, which is Rivets while its board is open.
@@ -828,8 +834,13 @@ function newId() {
   crypto.getRandomValues(b);
   return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 }
+// Every group shown: the person's own, then those shared with them, each with its share.
+function markGroups() {
+  const own = ((S.marks && S.marks.groups) || []).map((g) => ({ g }));
+  return own.concat(((S.marks && S.marks.shared) || []).map((s) => ({ g: s.group, share: s })));
+}
 function findMark(id) {
-  for (const g of (S.marks && S.marks.groups) || []) for (const l of g.links) if (l.id === id) return { g, l };
+  for (const { g, share } of markGroups()) for (const l of g.links) if (l.id === id) return { g, l, share };
   return null;
 }
 
@@ -839,7 +850,8 @@ function findMark(id) {
 function markClock() {
   const device = String((S.me && S.me.device && S.me.device.id) || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 32) || "phone";
   const c = recall(CLOCK) || { ms: 0, n: 0 };
-  const seen = /^(\d{13})\.(\d{4})\./.exec((S.marks && S.marks.clock) || "");
+  const latest = [(S.marks && S.marks.clock) || ""].concat(((S.marks && S.marks.shared) || []).map((s) => s.clock || "")).sort().pop();
+  const seen = /^(\d{13})\.(\d{4})\./.exec(latest);
   if (seen && (+seen[1] > c.ms || (+seen[1] === c.ms && +seen[2] > c.n))) [c.ms, c.n] = [+seen[1], +seen[2]];
   const now = Date.now();
   if (now > c.ms) [c.ms, c.n] = [now, 0];
@@ -850,8 +862,8 @@ function markClock() {
 }
 
 // Fields changed here, waiting to be sent, each as one change the way a computer sends it.
-function change(record, fields) {
-  for (const [field, value] of Object.entries(fields)) S.waiting.push({ record, field, value: String(value).replace(/[\r\n]+/g, " "), clock: markClock() });
+function change(record, fields, share) {
+  for (const [field, value] of Object.entries(fields)) S.waiting.push(Object.assign({ record, field, value: String(value).replace(/[\r\n]+/g, " "), clock: markClock() }, share ? { share } : {}));
   remember(WAITING, S.waiting);
 }
 
@@ -1201,8 +1213,8 @@ async function tickTask(line) {
 }
 
 function bookmarks() {
-  const n = S.marks ? S.marks.groups.reduce((t, g) => t + g.links.length, 0) : 0;
-  const add = '<button class="btn ghost icon tall" data-act="mark-new" aria-label="Add a Bookmark">' + I("plus") + "</button>";
+  const n = markGroups().reduce((t, x) => t + x.g.links.length, 0);
+  const add = !canAddMark() ? "" : '<button class="btn ghost icon tall" data-act="mark-new" aria-label="Add a Bookmark">' + I("plus") + "</button>";
   const waiting = S.waiting.length ? '<div class="banner info" role="status">' + I("info") + '<div class="grow">' + (S.waiting.length === 1 ? "1 change waits" : S.waiting.length + " changes wait") + " for Rivet Cloud, and syncs when it answers.</div></div>" : "";
   return (
     bar("Bookmarks", S.marks ? n + (n === 1 ? " link" : " links") : "", add) +
@@ -1217,20 +1229,23 @@ function markList() {
   if (!S.marks) return '<div class="empty"><div class="spin"></div></div>';
   const q = S.markQuery.trim().toLowerCase();
   let h = "", shown = 0;
-  S.marks.groups.forEach((g, gi) => {
+  markGroups().forEach(({ g, share }, gi) => {
     const links = g.links.filter((l) => !q || [l.title, l.url, l.note, (l.tags || []).join(" ")].join(" ").toLowerCase().includes(q));
     if (!links.length) return;
     shown += links.length;
-    h += '<section class="group"><div class="hd c' + (gi % 4) + '"><span class="t">' + esc((g.icon ? g.icon + " " : "") + (g.name || "Bookmarks")) + '</span><span class="sub">' + links.length + '</span></div><div class="boxed">';
+    const from = share ? "Shared by " + share.by + (share.access === "edit" ? "" : ", read only") : "";
+    h += '<section class="group"><div class="hd c' + (gi % 4) + '"><span class="t">' + esc((g.icon ? g.icon + " " : "") + (g.name || "Bookmarks")) + '</span><span class="sub">' + (from ? esc(from) + " · " : "") + links.length + '</span></div><div class="boxed">';
     for (const l of links) {
       const title = l.title || l.url;
       const inner = markTile(l, title, gi) + '<span class="grow"><span class="ttl ell block">' + esc(title) + '</span><span class="sub ell block">' + esc([l.host, l.note].filter(Boolean).join(" · ")) + "</span></span>";
       const open = /^(https?|ftp):\/\//i.test(l.url) ? '<a class="go" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + inner + "</a>" : '<span class="go">' + inner + "</span>";
-      h += '<div class="item mark">' + open + '<button class="btn ghost icon" data-act="mark-edit" data-id="' + esc(l.id) + '" aria-label="Change ' + esc(title) + '">' + I("edit") + "</button></div>";
+      const editable = !share || share.access === "edit";
+      h += '<div class="item mark">' + open + (editable ? '<button class="btn ghost icon" data-act="mark-edit" data-id="' + esc(l.id) + '" aria-label="Change ' + esc(title) + '">' + I("edit") + "</button>" : "") + "</div>";
     }
     h += "</div></section>";
   });
   if (!shown && q) return '<div class="empty"><div class="ttl">No bookmarks match</div><p class="muted">Try other words, or clear the search.</p></div>';
+  if (!shown && guest()) return '<div class="empty"><div class="big-ic">' + I("mark") + '</div><div class="ttl">No bookmarks yet</div><p class="muted">Groups people share with you show here.</p></div>';
   if (!shown) return '<div class="empty"><div class="big-ic">' + I("mark") + '</div><div class="ttl">No bookmarks yet</div><p class="muted">Turn on Sync bookmarks in Rivet Bookmarks\' Preferences, or add one here.</p><button class="btn accent" data-act="mark-new">' + I("plus") + "Add a Bookmark</button></div>";
   return '<div class="groups">' + h + '</div><p class="muted foot">Your start page with these bookmarks is at ' + esc(location.host) + '/start.</p><div class="gap"></div>';
 }
@@ -1244,16 +1259,25 @@ function markTile(l, title, gi) {
   return '<span class="tile c' + (gi % 4) + (fav ? " has-fav" : "") + '">' + letter + img + "</span>";
 }
 
+// Groups a bookmark can go in here: a guest's are only those shared with them to change.
+function markTargets() {
+  return markGroups().filter((x) => !x.share || x.share.access === "edit");
+}
+const canAddMark = () => !guest() || markTargets().length > 0;
+
 function openMark(id, given) {
+  if (!id && !canAddMark()) return;
   const found = id && findMark(id);
-  const first = S.marks && S.marks.groups[0];
+  const first = (markTargets()[0] || {}).g;
   S.markEdit = found ? { id, name: found.l.name, url: found.l.url, note: found.l.note, group: found.g.id } : Object.assign({ id: "", name: "", url: "", note: "", group: first ? first.id : "" }, given || {});
   draw();
 }
 
 function markForm() {
   const e = S.markEdit;
-  const groups = (S.marks && S.marks.groups) || [];
+  // A bookmark moves only between groups of the same person's: one of a shared group stays in it.
+  const at = e.id && findMark(e.id);
+  const groups = markTargets().filter((x) => !at || (at.share ? x.share && x.share.share === at.share.share : !x.share)).map((x) => Object.assign({}, x.g, { name: x.share ? x.g.name + " (shared by " + x.share.by + ")" : x.g.name }));
   const field = (id, label, value, extra) => '<label class="field"><span>' + label + '</span><input class="input" id="' + id + '" value="' + esc(value) + '"' + (extra || "") + "></label>";
   return (
     bar(e.id ? "Change bookmark" : "New bookmark") +
@@ -1284,8 +1308,11 @@ async function saveMark() {
     $("#m-err").hidden = false;
     return;
   }
-  if (!S.marks) S.marks = { groups: [], version: 0, clock: "" };
-  let g = S.marks.groups.find((x) => x.id === ($("#m-group") ? $("#m-group").value : ""));
+  if (!S.marks) S.marks = { groups: [], version: 0, clock: "", shared: [] };
+  const target = markTargets().find((x) => x.g.id === ($("#m-group") ? $("#m-group").value : ""));
+  let g = target && target.g;
+  const share = target && target.share ? target.share.share : "";
+  if (!g && guest()) return;
   if (!g) {
     g = { id: newId(), name: "Bookmarks", icon: "", links: [] };
     S.marks.groups.push(g);
@@ -1304,7 +1331,7 @@ async function saveMark() {
   if (l.url !== url) fields.url = url;
   if (l.note !== note) fields.note = note;
   Object.assign(l, { name, url, note, host: hostOf(url), title: name || hostOf(url) || url });
-  change("l:" + l.id, fields);
+  change("l:" + l.id, fields, share);
   await afterMarkEdit();
 }
 
@@ -1312,7 +1339,7 @@ async function removeMark() {
   const found = S.markEdit && findMark(S.markEdit.id);
   if (!found || !confirm("Remove " + (found.l.title || found.l.url) + "? It's removed from every device that syncs your bookmarks.")) return;
   found.g.links.splice(found.g.links.indexOf(found.l), 1);
-  change("l:" + found.l.id, { deleted: "yes" });
+  change("l:" + found.l.id, { deleted: "yes" }, found.share && found.share.share);
   await afterMarkEdit();
 }
 

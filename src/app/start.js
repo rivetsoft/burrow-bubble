@@ -136,7 +136,7 @@ async function drawJoin() {
       const v = await api("POST", "/api/v1/join/look", { code: secret });
       if (v.share) {
         const room = v.share.kind === "room";
-        const noun = { room: "room", calendar: "calendar", contacts: "address book" }[v.share.kind] || "vault";
+        const noun = { room: "room", calendar: "calendar", contacts: "address book", bookmarks: "bookmark group" }[v.share.kind] || "vault";
         title = v.by + " shared the " + noun + " " + (v.share.name || v.share.thing) + " with you";
         hint = "You'll be able to " + (v.share.access === "edit" ? (room ? "read it and write in it" : "read and change it") : "read it") + ". Give your name and this device's.";
         what = "You join as a guest: you see only what's shared with you, with no Rivet Cloud of your own.";

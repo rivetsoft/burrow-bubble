@@ -50,8 +50,7 @@ Here now:
 - **Teammates.** See [Teammates](#teammates).
 - **Shares.** See [Shares](#shares).
 
-Not yet, each in its own later version: Rivet computers on the server, and sharing a bookmarks
-group. Calendars and contacts don't have free/busy or invitations
+Not yet, each in its own later version: Rivet computers on the server. Calendars and contacts don't have free/busy or invitations
 between people yet.
 
 ## Calendars and contacts
@@ -94,6 +93,8 @@ event of the kind asked for, and the app picks; phones and DAVx5 handle that.
   paired (the server's address pairs it). `?look=retro` draws it in Retro. For a browser that can't be
   paired, make a start page link in Preferences, Start page, from a computer: anyone with it sees your
   bookmarks and can't change them. It's shown once and revoked there.
+- **Bookmark groups shared with you** show in the web app's Bookmarks and on your start page after
+  your own, each marked with who shared it. See [Shares](#shares).
 
 Each group and bookmark is a record with an id, and each of its fields (name, address, note, tags,
 group, place) is kept with when and on which device it changed. A field changed on two devices
@@ -204,10 +205,10 @@ desktop apps read.
 
 ## Shares
 
-Share a Notes vault, a room of Rivets, a calendar or an address book with one person, to read or
-to read and change (for a room, to write in it), without giving them a Rivet Cloud of their own.
-In Preferences, Shares, choose Share a Vault, Share a Room, Share a Calendar or Share an Address
-Book, then someone already
+Share a Notes vault, a room of Rivets, a calendar, an address book or a bookmark group with one
+person, to read or to read and change (for a room, to write in it), without giving them a Rivet
+Cloud of their own. In Preferences, Shares, choose Share a Vault, Share a Room, Share a Calendar,
+Share an Address Book or Share a Bookmark Group, then someone already
 on the server or Someone new, with an invite. An invite works like a teammate's (a link or an
 eight-letter code, once, for 1 to 7 days), and whoever joins with it is a **guest**: their devices,
 what's shared with them and their own activity, nothing else.
@@ -234,12 +235,19 @@ what's shared with them and their own activity, nothing else.
   the sharer's storage; renaming, recoloring or deleting it stays with the sharer. Both sync from
   the same journal, so sync tokens carry on as usual. The web app's Calendar shows a shared
   calendar's events, with who shared it.
+- **A bookmark group.** It shows in the web app's Bookmarks and on the start page after the
+  person's own groups, marked with who shared it, and comes from `GET /api/v1/bookmarks` under
+  `shared`. Shared to change, its links can be added, changed and removed there; the changes go
+  to `/api/v1/shared-bookmarks/SHARE/changes`, land in the sharer's bookmarks and file, and count
+  toward the sharer's storage. Renaming or removing the group, and moving a link in or out of it,
+  stay with the sharer. Shared to read, every change is refused. Rivet Bookmarks on a computer
+  doesn't list shared groups yet.
 - **What a share never gives.** Anything outside what's shared: the sharer's other rooms, chats
   with Rivets, side conversations, a Rivet's own memory, Rivet settings, other vaults, other
-  calendars and address books, bookmarks or provider sign-ins.
+  calendars and address books, other bookmark groups or provider sign-ins.
 - **Ending it.** The sharer can change read or edit, or stop sharing; the guest can leave a share.
-  A room's live stream through the share closes the moment the share ends, and a shared calendar or
-  address book is gone from `/dav` on the next request.
+  A room's live stream through the share closes the moment the share ends, and a shared calendar,
+  address book or bookmark group is gone on the next request.
   Removing someone ends what they shared and what was shared with them. A guest keeps nothing on
   the server, so removing one, or one leaving, is immediate.
 - **Activity** says who shared with whom, never what.
@@ -503,8 +511,8 @@ that its own script can't read.
 | `DELETE /api/v1/people/ID/instance` | Owner or admin: deletes what someone removed kept, now |
 | `GET /api/v1/me/export` | From a computer: your own things, as a .tar.gz |
 | `POST /api/v1/me/leave` | Leaves the server (not the owner). `{"now": true}` deletes what you kept at once |
-| `GET /api/v1/shares` | `mine` (what you share, with whom), `with_me` (what's shared with you, and by whom), your open `invites` to shares, the `people` you can share with, `can_share`, and the `calendars` and `address_books` you can share (`id`, `name`) |
-| `POST /api/v1/shares` | `{"kind": "vault", "room", "calendar" or "contacts", "thing" (a vault's name, a room's id, or a calendar's or address book's folder), "access": "read" or "edit"}` from a computer, with `"person"` (someone on the server) or `"name"` and `"hours"` for an invite, whose `code` and `path` are shown once |
+| `GET /api/v1/shares` | `mine` (what you share, with whom), `with_me` (what's shared with you, and by whom), your open `invites` to shares, the `people` you can share with, `can_share`, and the `calendars`, `address_books` and `bookmark_groups` you can share (`id`, `name`) |
+| `POST /api/v1/shares` | `{"kind": "vault", "room", "calendar", "contacts" or "bookmarks", "thing" (a vault's name, a room's id, a calendar's or address book's folder, or a bookmark group's id), "access": "read" or "edit"}` from a computer, with `"person"` (someone on the server) or `"name"` and `"hours"` for an invite, whose `code` and `path` are shown once |
 | `PATCH /api/v1/shares/ID` | The sharer: `{"access": "read" or "edit"}` |
 | `DELETE /api/v1/shares/ID` | The sharer stops sharing, or the person it's shared with leaves it |
 | `GET /api/v1/shared-notes/ID/changes`, `/notes`, `/file` | A vault shared with you, through its share: the same calls as `/api/v1/notes/VAULT/…`. Shared to read, `PUT` and `DELETE` answer 403 |
@@ -543,7 +551,8 @@ that its own script can't read.
 | `GET /api/v1/calendar` | `?from=YYYY-MM-DD&days=N` (up to 62): your calendars, then those shared with you (with `shared_by`), and their events in those days. Timed events are UTC instants; all-day ones are dates |
 | `/dav/` | CalDAV and CardDAV: `Authorization: Bearer` with a device's token, or Basic with your name and an app password. The page's cookie isn't taken. What's shared with you is at `/dav/calendars/@SHARE/` and `/dav/contacts/@SHARE/` |
 | `/.well-known/caldav`, `/.well-known/carddav` | Lead to `/dav/` |
-| `GET /api/v1/bookmarks` | Your groups and bookmarks with their ids, the version and the newest clock |
+| `GET /api/v1/bookmarks` | Your groups and bookmarks with their ids, the version and the newest clock, and `shared`: each group shared with you, with its `share`, `by`, `access` and newest `clock`. A guest's own `groups` are empty |
+| `POST /api/v1/shared-bookmarks/SHARE/changes` | As `/api/v1/bookmarks/changes`, for a group shared with you: only its links change, on a share to edit, and the answer holds only that group's fields |
 | `GET /api/v1/bookmarks/icons/ID` | A bookmark's site icon, fetched and kept by the server; 404 when it has none |
 | `POST /api/v1/bookmarks/changes` | `{"since", "changes": [{"record", "field", "value", "clock"}]}`: takes a device's changed fields and answers with every field changed since that version, and the new version |
 | `GET /api/v1/start-links` | Your start page links: name, when made and last used, never the link |
