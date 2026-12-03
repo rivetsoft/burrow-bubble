@@ -58,7 +58,7 @@ async function seed() {
   const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   await call("POST", "/api/v1/notes", token, { name: "Work" });
   const put = (p, text) => call("PUT", "/api/v1/notes/Work/file?path=" + encodeURIComponent(p) + "&base=0", token, text, "text/plain");
-  await put("Plans/Launch.md", "# Launch\n\nThe site goes live with `rivet-cloud serve`.\n\n- [ ] Book the venue #task due:" + day(1) + " priority:high\n- [ ] Send invites #task #people due:" + day(4) + "\n- [x] Pick a date #task\n");
+  await put("Plans/Launch.md", "# Launch\n\nThe site goes live with `rivet-cloud serve`.\n\n- [ ] Book the venue #task due:" + day(0) + " priority:high\n- [ ] Send invites #task #people due:" + day(4) + "\n- [x] Pick a date #task\n");
   await put("Ideas.md", "# Ideas\n\nA calendar view for todos.\n");
   const nova = await call("POST", "/api/v1/riveting/rivets", token, { name: "Nova", title: "Travel", model: "claude" });
   await call("POST", "/api/v1/riveting/rivets", token, { name: "Ada", title: "Invites", model: "claude" });
