@@ -1116,7 +1116,7 @@ body:has(.todos.phone .tqa) #toast { bottom: calc(150px + env(safe-area-inset-bo
 .rv-props { border: var(--line-w) solid var(--line); border-radius: var(--r-md); background: var(--faint); }
 .rv-prop { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 8px 10px; border: 0; background: none; color: var(--fg); font-size: calc(14px * var(--ts)); text-align: left; }
 .rv-props > * + * { border-top: var(--line-w) solid var(--line); }
-.rv-props > .rv-boat { border-top: 0; margin: -4px 0 0; padding: 0 10px 8px; font-size: 12.5px; }
+.rv-props > .rv-boat { border-top: 0; margin: -4px 0 0; padding: 0 10px 8px; font-size: calc(12.5px * var(--ts)); }
 .rv-prop:not([disabled]):hover { background: var(--btn-h); }
 .rv-prop-k { flex: none; color: var(--weak); }
 .rv-prop-v { flex: 1; min-width: 0; text-align: right; color: var(--strong); }
