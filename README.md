@@ -699,6 +699,17 @@ Rivet's first tool call after its computer starts, the server reads the computer
 (`/etc/rivet-computer-version`), and a computer from another version, or with none, is made again
 from the right image, keeping its home folder; what was installed outside it is gone.
 
+**A screen (early).** Each computer from that image also has a screen: a desktop inside it,
+Softcore with Rivet Shell at 1280×800, drawn in software with no graphics card. A Rivet's first
+screen tool starts it, in a few seconds, and it stops after 5 minutes unused or when the computer
+stops, so a Rivet that only uses the apps' own tools never runs it. The tools are `screen`,
+`list_windows`, `focus_window`, `open_app`, `click`, `type`, `key`, `scroll` and `drag`,
+and `run_in_terminal`, which runs a command in a Rivet Terminal window on that screen where a
+person watching sees it. A Rivet is told to use the apps' own tools first. Clicks and keys go in
+through the compositor inside the computer, and nothing in it listens on a port. Watching a
+Rivet's screen live and taking it over from the web app aren't built yet; the server can already
+pause a Rivet's screen tools while a person has taken over.
+
 **What a Rivet's provider can reach.** Not Podman. The provider gets one tool server, which only
 passes its requests to Rivet Cloud with a token kept in that Rivet's own folder, and Rivet Cloud
 decides whose computer that means. The Podman socket is walled off from providers with the rest of
