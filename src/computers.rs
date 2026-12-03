@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use rivet_computer::{Computer, Local, Provider, Runtime, Settings, State, mcp};
+use rivet_computer::{Computer, Image, Local, Provider, Runtime, Settings, State, mcp};
 use serde_json::{Value, json};
 
 /// The rootless Podman socket of the machine the server runs on. Unset, Rivets have no computers.
@@ -32,6 +32,9 @@ pub const RUNNING_ENV: &str = "RIVET_CLOUD_COMPUTERS_RUNNING";
 pub const MEMORY_ENV: &str = "RIVET_CLOUD_COMPUTER_MEMORY_MB";
 /// The most processors one computer gets (by default 2).
 pub const CPUS_ENV: &str = "RIVET_CLOUD_COMPUTER_CPUS";
+/// The image computers are made from (by default the published image with the Rivet apps, at
+/// the version this server was built with).
+pub const IMAGE_ENV: &str = "RIVET_CLOUD_COMPUTER_IMAGE";
 
 const USAGE_FILE: &str = "computers-usage";
 const ID_FILE: &str = "computers-id";
@@ -50,11 +53,13 @@ pub struct Caps {
     /// How long a computer stays awake with no tool call.
     pub idle: Duration,
     pub wait: Duration,
+    /// What computers are made from: the Rivet image, pulled, with the plain image to fall back on.
+    pub image: Image,
 }
 
 impl Default for Caps {
     fn default() -> Self {
-        Caps { running: 2, memory_mb: 2048, cpus: 2, idle: mcp::IDLE, wait: WAIT }
+        Caps { running: 2, memory_mb: 2048, cpus: 2, idle: mcp::IDLE, wait: WAIT, image: Image::pulled(None) }
     }
 }
 
@@ -62,7 +67,7 @@ impl Caps {
     fn from_env() -> Caps {
         let d = Caps::default();
         let num = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| *n > 0);
-        Caps { running: num(RUNNING_ENV).map_or(d.running, |n| n as usize), memory_mb: num(MEMORY_ENV).unwrap_or(d.memory_mb).max(256), cpus: num(CPUS_ENV).unwrap_or(d.cpus), ..d }
+        Caps { running: num(RUNNING_ENV).map_or(d.running, |n| n as usize), memory_mb: num(MEMORY_ENV).unwrap_or(d.memory_mb).max(256), cpus: num(CPUS_ENV).unwrap_or(d.cpus), image: Image::pulled(std::env::var(IMAGE_ENV).ok().as_deref()), ..d }
     }
 }
 
@@ -154,8 +159,16 @@ impl Computers {
             return None;
         }
         let caps = Caps::from_env();
-        let all = Computers::new(Arc::new(Local::new(runtime)), data, caps.clone(), Some(socket.clone()));
+        let local = Local::new(runtime);
+        let all = Computers::new(Arc::new(local.clone()), data, caps.clone(), Some(socket.clone()));
         eprintln!("Rivet Cloud: Rivets can have computers on this server, through the Podman on {}: {} at once, each with up to {} MB and {} processors.", socket.display(), caps.running, caps.memory_mb, caps.cpus);
+        // Fetched now rather than on a Rivet's first tool call. A pull that fails is said in the
+        // log, and computers are made from the plain image until one works.
+        std::thread::spawn(move || {
+            if let Err(e) = local.image(&caps.image) {
+                eprintln!("Rivet Cloud: no image for Rivets' computers yet: {e}");
+            }
+        });
         if !rivet_engine::hides_sockets() {
             eprintln!(
                 "Rivet Cloud: WARNING: this kernel can't keep a provider from connecting to a socket, so a provider that got around its own limits could reach the Podman socket and through it every Rivet's computer. Rivets' providers run with their own tools off. Linux 7.1 or later closes this; until then, give the socket's user nothing else on the machine."
@@ -252,7 +265,7 @@ impl Computers {
     }
 
     fn computer(&self, seat: &Seat) -> Computer {
-        Computer::at(self.provider.clone(), &self.server, &seat.tag(), seat.settings.clone(), None)
+        Computer::at(self.provider.clone(), &self.server, &seat.tag(), seat.settings.clone(), None).with_image(self.caps.image.clone())
     }
 
     /// One tool server's connection: its token, then its messages, each answered on a line.
@@ -618,6 +631,25 @@ mod tests {
     }
 
     #[test]
+    fn a_servers_computers_are_made_from_the_rivet_image_it_names() {
+        let data = folder("image");
+        let fake = Arc::new(Fake::new());
+        let all = Computers::new(fake.clone(), &data, Caps::default(), None);
+        let ada = seat(&all, &data, "i1", "p1", "ada");
+        let init = ask(&all, &ada, &[json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}), run(2, "ls")]);
+        assert!(init[0]["result"]["instructions"].as_str().unwrap().contains("rivet-notes (Rivet Notes)"), "the Rivet is told which apps it has");
+        let made = fake.computers().into_values().next().unwrap();
+        assert_eq!(made.spec.image, Image::Rivet { name: rivet_computer::image::published(), pull: true }, "the published image, pulled");
+        assert!(fake.calls().iter().any(|c| c.starts_with("read_file") && c.ends_with(rivet_computer::image::VERSION_FILE)), "its version is checked before the first tool call: {:?}", fake.calls());
+        let named = Caps { image: Image::pulled(Some("registry.example/computer:9")), ..Caps::default() };
+        let other = Computers::new(fake.clone(), &data, named, None);
+        let token = seat(&other, &data, "i2", "p2", "kai");
+        ask(&other, &token, &[run(1, "ls")]);
+        assert!(fake.computers().into_values().any(|c| c.spec.image == Image::Rivet { name: "registry.example/computer:9".into(), pull: true }));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
     fn a_servers_computer_shares_no_folder_and_stays_within_the_servers_sizes() {
         let data = folder("within");
         let fake = Arc::new(Fake::new());
@@ -718,7 +750,7 @@ mod tests {
         let data = folder("tidy");
         let fake = Arc::new(Fake::new());
         let all = Computers::new(fake.clone(), &data, Caps::default(), None);
-        let spec = |server: &str, rivet: &str| rivet_computer::Spec { server: server.into(), rivet: rivet.into(), settings: on() };
+        let spec = |server: &str, rivet: &str| rivet_computer::Spec { server: server.into(), rivet: rivet.into(), settings: on(), image: Image::Plain };
         // Kept: a Rivet that's there, one whose instance can't be read, and another server's.
         let riveting = data.join("instances/i1/riveting");
         std::fs::create_dir_all(&riveting).unwrap();

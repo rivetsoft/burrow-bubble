@@ -635,6 +635,15 @@ one computer gets (2048 and 2). Computers run beside Rivet Cloud, outside its ow
 processor limits, so count them against the machine. A teammate's limits can include computer hours
 a month; the owner has none.
 
+**What's in one.** Computers are made from `ghcr.io/rivetsoft/rivet-computer` at the version this
+server was built with: Debian with Rivet Notes, Files, Edit, Calendar, Bookmarks and Terminal and
+rivetctl, which a Rivet uses from the command line, and no provider or sign-in. The server fetches it
+when it starts. If it can't, computers are made from a plain Debian image built on the machine,
+without the apps, and the log says why. `RIVET_CLOUD_COMPUTER_IMAGE` names another image. Before a
+Rivet's first tool call after its computer starts, the server reads the computer's version
+(`/etc/rivet-computer-version`), and a computer from another version, or with none, is made again
+from the right image, keeping its home folder; what was installed outside it is gone.
+
 **What a Rivet's provider can reach.** Not Podman. The provider gets one tool server, which only
 passes its requests to Rivet Cloud with a token kept in that Rivet's own folder, and Rivet Cloud
 decides whose computer that means. The Podman socket is walled off from providers with the rest of
