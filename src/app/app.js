@@ -131,6 +131,8 @@ const S = {
   drafts: {},
   attach: {}, // conv key -> files waiting to go with the next message: [{ file, name, url }]
   sharedMax: 0, // the biggest attachment the server takes in a shared room, in bytes
+  extra: {}, // a shared room's conv key -> { board, memory } as the server gave them, when its share shows them
+  pane: {}, // a shared room's conv key -> "board" or "memory" while that shows instead of the chat, on a phone
   online: true,
   events: null,
   installer: null,
@@ -251,6 +253,7 @@ async function refresh() {
     const shared = await api("GET", "/api/v1/shared-rooms");
     S.shared = shared.rooms;
     S.sharedMax = shared.attachment_max || 0;
+    S.extra = {};
     let ov;
     try {
       ov = await api("GET", "/api/v1/riveting");
@@ -333,6 +336,8 @@ function onEvent(ev) {
       }
       setLast(ev.conv, ev.line);
       if (ev.type === "ended") clearAsk(ev.line.speaker);
+      // A Rivet moves its cards as it finishes, so a shared room's board is read again then.
+      if (ev.type === "ended" && S.extra[ev.conv] && S.extra[ev.conv].board) loadExtra(ev.conv, "board").then(draw, () => {});
       break;
     }
     case "count": {
@@ -801,9 +806,11 @@ function sharedRoster() {
 }
 
 // The cards in columns, from one conversation (its key) or from every one.
-function boardList(only) {
-  if (!S.board) return '<div class="empty"><div class="spin"></div></div>';
-  const tasks = (S.board.tasks || []).filter((t) => !only || t.conv === only);
+// The board's cards in columns: the person's own board, or a shared room's with its Rivets
+// found by `who`.
+function boardList(only, board = S.board, who = rivetBy) {
+  if (!board) return '<div class="empty"><div class="spin"></div></div>';
+  const tasks = (board.tasks || []).filter((t) => !only || t.conv === only);
   if (!tasks.length) return '<div class="empty"><div class="big-ic">' + I("board") + '</div><div class="ttl">No cards yet</div><p class="muted">Cards appear here when a Rivet puts one on the board.</p></div>';
   // The columns in the board's own order, as the desktop shows them.
   const rank = ["todo", "working", "needs", "done"];
@@ -815,13 +822,63 @@ function boardList(only) {
     const these = tasks.filter((t) => t.column === col.column);
     h += '<section class="col"><div class="hd c' + (n % 4) + '"><span class="t">' + esc(col.column) + '</span><span class="sub">' + these.length + '</span></div><div class="list">';
     for (const t of these) {
-      const r = rivetBy(t.rivet);
+      const r = who(t.rivet);
       const cls = /need|wait|block/i.test(t.state) ? "needs" : /work|doing|progress/i.test(t.state) ? "working" : /done/i.test(t.state) ? "done" : "";
       h += '<button class="bcard ' + cls + '"' + (t.conv ? ' data-act="open" data-conv="' + esc(t.conv) + '"' : "") + '><span class="ttl">' + esc(t.title) + "</span>" + (r ? '<span class="row small muted">' + face(r, true) + esc(r.name) + "</span>" : "") + "</button>";
     }
     h += "</div></section>";
   });
   return h + "</div>";
+}
+
+// --- A shared room's memory and board, when its share shows them ------------------------------
+
+async function loadExtra(key, what) {
+  const room = sharedRoom(key);
+  if (!room || !room[what]) return;
+  const got = await api("GET", convPath(key) + "/" + what);
+  (S.extra[key] = S.extra[key] || {})[what] = got;
+}
+
+// A shared room's cards, and on a share to write in, a form to add one for one of its Rivets.
+function sharedBoard(room) {
+  const got = (S.extra[room.conv] || {}).board;
+  let h = "";
+  if (room.access === "edit") {
+    const pick = '<option value="">For any of them</option>' + (room.members || []).map((m) => '<option value="' + esc(m.name) + '">For ' + esc(m.name) + "</option>").join("");
+    h += '<form class="card-add" id="card-form"><input class="input" id="card-title" maxlength="80" placeholder="A card for this room" aria-label="Card title"><select class="input" id="card-rivet" aria-label="Which Rivet">' + pick + '</select><button class="btn accent"' + (S.sending ? " disabled" : "") + ">Add Card</button></form>";
+  }
+  return h + boardList(null, got, (name) => (room.members || []).find((m) => m.name === name));
+}
+
+// A shared room's memory, to read: pinned lines first, then the newest.
+function sharedMemory(room) {
+  const m = (S.extra[room.conv] || {}).memory;
+  let h = '<div class="rv-mem"><h2>Room memory</h2><p class="muted">Every Rivet in the room reads this before it answers there. ' + esc(room.by) + " shares it with you to read.</p>";
+  if (!m) return h + '<div class="empty"><div class="spin"></div></div></div>';
+  if (!m.items.length) h += '<p class="muted">Nothing remembered yet.</p>';
+  const order = m.items.map((it, i) => i).filter((i) => m.items[i].pinned).concat(m.items.map((it, i) => i).filter((i) => !m.items[i].pinned).reverse());
+  order.forEach((i, n) => {
+    const it = m.items[i];
+    if (n === 0 || it.pinned !== m.items[order[n - 1]].pinned) h += '<div class="hd rv-mem-hd">' + (it.pinned ? "Pinned" : "Newest first") + "</div>";
+    h += '<div class="rv-mem-line"><span class="grow">' + esc(it.text) + "</span></div>";
+  });
+  return h + "</div>";
+}
+
+async function addCard() {
+  const key = S.conv;
+  const title = ($("#card-title") || {}).value || "";
+  if (!title.trim() || S.sending) return;
+  S.sending = true;
+  try {
+    await api("POST", convPath(key) + "/board", { title, rivet: ($("#card-rivet") || {}).value || "" });
+    await loadExtra(key, "board");
+  } catch (e) {
+    toast(e.message);
+  }
+  S.sending = false;
+  draw();
 }
 
 // Events by this phone's days: all-day ones on each day they cover, timed ones at this phone's
@@ -1268,8 +1325,13 @@ function chatPane() {
   const title = r ? r.name : room ? room.name : shared ? shared.name : (c && c.title) || "Side conversation";
   const sub = r ? r.title : room ? (room.members || []).map(nameOf).join(", ") : shared ? "Shared by " + shared.by : "Between two Rivets";
   const working = busy(key) || (c && Object.values(c.lines).some((l) => l.state === "working"));
-  let h = bar(title, sub) + offlineBanner();
+  // A shared room's board and memory, when its share shows them, open in place of the chat.
+  const pane = shared && shared[S.pane[key]] ? S.pane[key] : "";
+  const panes = shared ? [["board", "board", "Board"], ["memory", "brain", "Memory"]].filter((p) => shared[p[0]]) : [];
+  const tabs = panes.map(([id, icon, label]) => '<button class="btn ghost icon" data-act="pane" data-pane="' + id + '" title="' + label + '" aria-label="' + label + '" aria-pressed="' + (pane === id) + '">' + I(icon) + "</button>").join("");
+  let h = bar(title, sub, tabs) + offlineBanner();
   h = h.replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="back" aria-label="Back">' + I("back") + "</button>" + (r ? face(r, true) : ""));
+  if (pane) return h + '<div class="scroll" id="board">' + (pane === "board" ? sharedBoard(shared) : sharedMemory(shared)) + "</div>";
   h += '<div class="scroll" id="chat"><div class="conv">';
   if (!c) h += '<div class="empty"><div class="spin"></div></div>';
   else {
@@ -1568,6 +1630,13 @@ app.addEventListener("click", async (e) => {
   if (act.startsWith("rt-")) return rtClick(act, el);
   if (act === "open") return openConv(el.dataset.conv);
   if (act === "back") return history.back();
+  if (act === "pane") {
+    const what = el.dataset.pane;
+    S.pane[S.conv] = S.pane[S.conv] === what ? "" : what;
+    draw();
+    if (S.pane[S.conv]) await loadExtra(S.conv, what).then(draw, (err) => toast(err.message));
+    return;
+  }
   if (act === "tab") {
     if (S.tab === el.dataset.tab && S.tab === "prefs" && !S.wide && S.page) S.page = null;
     S.tab = el.dataset.tab;
@@ -1686,6 +1755,7 @@ for (const type of ["load", "error"])
   );
 
 app.addEventListener("submit", (e) => {
+  if (e.target.id === "card-form") return e.preventDefault(), addCard();
   if (e.target.id !== "mark-form" && e.target.id !== "ct-form") return;
   e.preventDefault();
   if (e.target.id === "ct-form") ctSave();

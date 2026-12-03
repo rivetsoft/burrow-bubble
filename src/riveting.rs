@@ -796,6 +796,8 @@ async fn shared_rooms(State(app): State<App>, headers: HeaderMap) -> Result<Json
         v["conv"] = json!(format!("share:{share}"));
         v["by"] = json!(g.by);
         v["access"] = json!(if g.edit { "edit" } else { "read" });
+        v["memory"] = json!(g.memory);
+        v["board"] = json!(g.board);
         v["event"] = json!(i.events.last());
         out.push(v);
     }
@@ -834,6 +836,8 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/shared-rooms/{share}/lines", get(shared_lines))
         .route("/api/v1/shared-rooms/{share}/messages", post(shared_send))
         .route("/api/v1/shared-rooms/{share}/events", get(shared_events))
+        .route("/api/v1/shared-rooms/{share}/memory", get(shared_memory))
+        .route("/api/v1/shared-rooms/{share}/board", get(shared_board).post(shared_card))
         .route("/api/v1/shared-rooms/{share}/files", post(shared_upload).layer(axum::extract::DefaultBodyLimit::disable()))
         .route("/api/v1/shared-rooms/{share}/files/{name}", get(shared_download))
 }
@@ -1264,9 +1268,85 @@ async fn shared_send(State(app): State<App>, headers: HeaderMap, UrlPath(share):
         return Err(Error::Forbidden(format!("{} shared this room with you to read. Ask them if you'd like to write in it.", g.by)));
     }
     let (message, files) = message_of(&body)?;
-    let mut v = i.call(move |p, pick| p.send_as(&g.thing, &s.person_name, &message, files, pick)).await?;
+    lock_cloud(&app.cloud).room_send_allowed(&g, now())?;
+    let room = g.thing.clone();
+    let mut v = i.call(move |p, pick| p.send_as(&room, &s.person_name, &message, files, pick)).await?;
+    lock_cloud(&app.cloud).room_sent(&g, now())?;
     v["conv"] = json!(format!("share:{share}"));
     Ok((StatusCode::ACCEPTED, Json(v)).into_response())
+}
+
+/// A shared room's memory, when the share shows it: its lines, which are pinned, and how much of
+/// the file they use. Only the room's own memory, never a Rivet's or the one the Rivets share,
+/// and to read only, whatever the share's access.
+async fn shared_memory(State(app): State<App>, headers: HeaderMap, UrlPath(share): UrlPath<String>) -> Result<Json<Value>, Error> {
+    let (_, g, i) = shared(&app, &headers, &share)?;
+    if !g.memory {
+        return Err(Error::NotFound);
+    }
+    Ok(Json(
+        i.call(move |p, _| {
+            let whose = Whose::Room(g.thing);
+            let name = p.desk.memory_name(&whose).ok_or(Error::NotFound)?;
+            let memory = Memories::at(p.data.join("memory")).read(&whose);
+            let items: Vec<Value> = memory.items.iter().map(|it| json!({ "text": it.text, "pinned": it.pinned })).collect();
+            Ok(json!({ "items": items, "used": memory.text(&rivet_team::memory::title(&whose, &name)).len(), "max": rivet_team::memory::FILE_MAX }))
+        })
+        .await?,
+    ))
+}
+
+/// A shared room's cards on the board, when the share shows them, in the board's order.
+async fn shared_board(State(app): State<App>, headers: HeaderMap, UrlPath(share): UrlPath<String>) -> Result<Json<Value>, Error> {
+    let (_, g, i) = shared(&app, &headers, &share)?;
+    if !g.board {
+        return Err(Error::NotFound);
+    }
+    let key = Conv::Room(g.thing).key();
+    let mut v = i
+        .call(move |p, _| {
+            let tasks: Vec<Value> = p.desk.tasks.iter().filter(|t| t.conv == key).map(|t| json!({ "title": t.title, "rivet": t.rivet, "state": t.state.name(), "column": t.state.label() })).collect();
+            Ok(json!({ "tasks": tasks }))
+        })
+        .await?;
+    v["conv"] = json!(format!("share:{share}"));
+    v["access"] = json!(if g.edit { "edit" } else { "read" });
+    Ok(Json(v))
+}
+
+/// The longest card title, in characters, as the Rivets are asked to keep theirs.
+const CARD_MAX: usize = 80;
+
+/// A card someone a room is shared with to talk in puts on its board, in To do, for one of the
+/// room's Rivets (`rivet`, by name) or for no one.
+async fn shared_card(State(app): State<App>, headers: HeaderMap, UrlPath(share): UrlPath<String>, Json(body): Json<Value>) -> Result<Response, Error> {
+    let (_, g, i) = shared(&app, &headers, &share)?;
+    if !g.board {
+        return Err(Error::NotFound);
+    }
+    if !g.edit {
+        return Err(Error::Forbidden(format!("{} shared this room with you to read. Ask them if you'd like to add cards to it.", g.by)));
+    }
+    let title = text(&body, "title").split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() {
+        return Err(Error::BadRequest("Give the card a title.".into()));
+    }
+    if title.chars().count() > CARD_MAX {
+        return Err(Error::BadRequest(format!("Keep the title under {CARD_MAX} characters.")));
+    }
+    let rivet = text(&body, "rivet");
+    let room = g.thing;
+    i.call(move |p, _| {
+        p.known(&Conv::Room(room.clone()))?;
+        if !rivet.is_empty() && !p.desk.members(&room).iter().any(|r| r.name == rivet) {
+            return Err(Error::BadRequest(format!("{rivet} isn't in this room. Choose one of its Rivets.")));
+        }
+        p.desk.tasks.push(rivet_team::desk::Task { title, rivet, state: rivet_team::desk::TaskState::ToDo, conv: Conv::Room(room).key() });
+        p.save();
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::CREATED.into_response())
 }
 
 /// The most files one message carries.
@@ -2114,6 +2194,127 @@ pub(crate) mod tests {
         assert_eq!(call(&addr, "DELETE", &format!("/api/v1/shares/{id}"), &a, None).0, 204);
         assert_eq!(raw(&addr, "GET", &at("files/plan.md"), &sam, b"").0, 404);
         assert_eq!(up(&sam, &at("files?name=x.md"), b"x").0, 404);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_share_shows_the_rooms_memory_and_board_only_when_the_owner_chooses() {
+        let (addr, code, data) = start_in("riveting-share-memory");
+        let aaron = owner(&addr, &code);
+        let a = [("Authorization", aaron.as_str())];
+        fake_claude(&data, "On it.\n```tasks\nworking: Book the hotel\n```");
+        let (nova, kai) = (rivet(&addr, &aaron, "Nova"), rivet(&addr, &aaron, "Kai"));
+        let (trip, plans) = (room(&addr, &aaron, "Trip", &[&nova, &kai]), room(&addr, &aaron, "Plans", &[&nova, &kai]));
+        let put = |whose: &str, text: &str| call(&addr, "PUT", &format!("/api/v1/riveting/memory/{whose}"), &a, Some(json!({ "text": text }))).0;
+        assert_eq!(put(&format!("room:{trip}"), "# Pinned\n- The budget is 600 a night.\n# Notes\n- Sam likes window seats.\n"), 204);
+        assert_eq!(put(&format!("rivet:{nova}"), "- Aaron's passport number is private.\n"), 204);
+        assert_eq!(put("shared", "- Every Rivet knows Aaron's home address.\n"), 204);
+        let mut mine = follow(&addr, &aaron, None);
+        // The stand-in answers one turn per Rivet, so Kai answers in Plans and Nova in Trip.
+        for (r, who) in [(&plans, "Kai"), (&trip, "Nova")] {
+            assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/room:{r}/messages"), &a, Some(json!({ "text": format!("@{who} go") }))).0, 202);
+            until(&mut mine, |e| e["type"] == "idle" && e["conv"] == format!("room:{r}").as_str());
+        }
+
+        // An invite that shows the memory but not the board.
+        let (s, _, inv) = call(&addr, "POST", "/api/v1/shares", &a, Some(json!({ "kind": "room", "thing": trip, "access": "read", "memory": true, "name": "Sam" })));
+        assert_eq!(s, 201, "{inv}");
+        assert_eq!((inv["share"]["memory"].as_bool(), inv["share"]["board"].as_bool()), (Some(true), Some(false)));
+        let (_, _, joined) = call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": "Sam", "device": "Phone" })));
+        let sam = bearer(&joined["token"]);
+        let sa = [("Authorization", sam.as_str())];
+        let (_, _, list) = call(&addr, "GET", "/api/v1/shared-rooms", &sa, None);
+        let r0 = &list["rooms"][0];
+        assert_eq!((r0["memory"].as_bool(), r0["board"].as_bool()), (Some(true), Some(false)));
+        let id = r0["share"].as_str().unwrap().to_string();
+        let at = |rest: &str| format!("/api/v1/shared-rooms/{id}/{rest}");
+
+        // The room's memory, to read: nothing of a Rivet's own, the Rivets' shared one or Rivet memories.
+        let (s, _, m) = call(&addr, "GET", &at("memory"), &sa, None);
+        assert_eq!(s, 200, "{m}");
+        assert_eq!(m["items"], json!([{ "text": "The budget is 600 a night.", "pinned": true }, { "text": "Sam likes window seats.", "pinned": false }]));
+        assert!(!m.to_string().contains("passport") && !m.to_string().contains("address"));
+        assert!(matches!(call(&addr, "PUT", &format!("/api/v1/riveting/memory/room:{trip}"), &sa, Some(json!({ "text": "- mine" }))).0, 403 | 404));
+        assert_eq!(call(&addr, "PUT", &at("memory"), &sa, Some(json!({ "text": "- mine" }))).0, 405, "the memory is shown to read only");
+        let (_, _, vaults) = call(&addr, "GET", "/api/v1/notes", &sa, None);
+        assert!(!vaults.to_string().contains("Rivet memories"), "{vaults}");
+        assert!(matches!(call(&addr, "GET", "/api/v1/notes/Rivet%20memories/changes?since=0", &sa, None).0, 403 | 404));
+        assert_eq!(call(&addr, "GET", &at("board"), &sa, None).0, 404, "the board isn't shown");
+
+        // Aaron shows the board and lets Sam talk: Trip's card only, and Sam may add one.
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/shares/{id}"), &a, Some(json!({ "board": true }))).0, 204);
+        let (s, _, b) = call(&addr, "GET", &at("board"), &sa, None);
+        assert_eq!(s, 200, "{b}");
+        assert_eq!(b["tasks"], json!([{ "title": "Book the hotel", "rivet": "Nova", "state": "working", "column": "Working" }]), "only the room's cards, not Kai's in Plans");
+        let card = |body: Value| call(&addr, "POST", &at("board"), &sa, Some(body));
+        let (s, _, err) = card(json!({ "title": "Find a dinner place", "rivet": "Kai" }));
+        assert_eq!(s, 403);
+        assert!(err["error"].as_str().unwrap().contains("Aaron shared this room with you to read"), "{err}");
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/shares/{id}"), &a, Some(json!({ "access": "edit" }))).0, 204);
+        assert_eq!(card(json!({ "title": "  " })).0, 400);
+        assert_eq!(card(json!({ "title": "x".repeat(81) })).0, 400);
+        assert_eq!(card(json!({ "title": "Find a dinner place", "rivet": "Milo" })).0, 400, "only the room's Rivets");
+        assert_eq!(card(json!({ "title": "Find a dinner place", "rivet": "Kai" })).0, 201);
+        let (_, _, theirs) = call(&addr, "GET", "/api/v1/riveting/board", &a, None);
+        assert!(theirs["tasks"].as_array().unwrap().iter().any(|t| t["title"] == "Find a dinner place" && t["rivet"] == "Kai" && t["conv"] == format!("room:{trip}").as_str()), "{theirs}");
+
+        // Only a room's share shows these, and hiding them hides them at once.
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/shares/{id}"), &a, Some(json!({}))).0, 400);
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/shares/{id}"), &a, Some(json!({ "memory": false, "board": false }))).0, 204);
+        assert_eq!(call(&addr, "GET", &at("memory"), &sa, None).0, 404);
+        assert_eq!(card(json!({ "title": "Another" })).0, 404);
+        let (_, _, shares) = call(&addr, "GET", "/api/v1/shares", &a, None);
+        assert_eq!((shares["mine"][0]["memory"].as_bool(), shares["mine"][0]["board"].as_bool(), shares["mine"][0]["access"].as_str()), (Some(false), Some(false), Some("edit")));
+        call(&addr, "POST", "/api/v1/notes", &a, Some(json!({ "name": "Recipes" })));
+        let (_, _, vault) = call(&addr, "POST", "/api/v1/shares", &a, Some(json!({ "kind": "vault", "thing": "Recipes", "access": "read", "memory": true, "person": shares["mine"][0]["person"]["id"] })));
+        assert!(vault.get("memory").is_none(), "{vault}");
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/shares/{}", vault["id"].as_str().unwrap()), &a, Some(json!({ "board": true }))).0, 400);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn the_owner_caps_how_often_people_write_in_a_shared_room() {
+        let (addr, code, data) = start_in("riveting-share-limit");
+        let aaron = owner(&addr, &code);
+        let a = [("Authorization", aaron.as_str())];
+        fake_claude(&data, "On it");
+        let (nova, kai, ada) = (rivet(&addr, &aaron, "Nova"), rivet(&addr, &aaron, "Kai"), rivet(&addr, &aaron, "Ada"));
+        let trip = room(&addr, &aaron, "Trip", &[&nova, &kai, &ada]);
+        let mut mine = follow(&addr, &aaron, None);
+        let limit = |auth: &[(&str, &str)], room: &str, body: Value| call(&addr, "PUT", &format!("/api/v1/room-limits/{room}"), auth, Some(body)).0;
+        assert_eq!(limit(&a, "nope", json!({ "per_day": 2 })), 404);
+        assert_eq!(limit(&a, &trip, json!({ "per_day": 0 })), 400);
+        assert_eq!(limit(&a, &trip, json!({ "per_day": 2 })), 204);
+
+        // Two people share the two messages a day.
+        let mut people = Vec::new();
+        for name in ["Sam", "Lee"] {
+            let (_, _, inv) = call(&addr, "POST", "/api/v1/shares", &a, Some(json!({ "kind": "room", "thing": trip, "access": "edit", "name": name })));
+            let (_, _, joined) = call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": name, "device": "Phone" })));
+            let auth = bearer(&joined["token"]);
+            let (_, _, list) = call(&addr, "GET", "/api/v1/shared-rooms", &[("Authorization", &auth)], None);
+            people.push((auth, list["rooms"][0]["share"].as_str().unwrap().to_string()));
+        }
+        // The stand-in answers one turn per Rivet, so each message here is to a different one.
+        let say = |(auth, share): &(String, String), who: &str| call(&addr, "POST", &format!("/api/v1/shared-rooms/{share}/messages"), &[("Authorization", auth)], Some(json!({ "text": format!("@{who} hi") })));
+        assert_eq!(limit(&[("Authorization", &people[0].0)], &trip, json!({ "per_day": null })), 404, "only the room's owner sets it");
+        for (p, who) in [(&people[0], "Nova"), (&people[1], "Kai")] {
+            assert_eq!(say(p, who).0, 202);
+            until(&mut mine, |e| e["type"] == "idle");
+        }
+        let (s, _, err) = say(&people[0], "Ada");
+        assert_eq!(s, 429);
+        assert!(err["error"].as_str().unwrap().contains("Aaron lets the people this room is shared with write in it 2 times a day"), "{err}");
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/room:{trip}/messages"), &a, Some(json!({ "text": "@Ada still me" }))).0, 202, "the owner isn't limited");
+        until(&mut mine, |e| e["type"] == "idle");
+        let (_, _, shares) = call(&addr, "GET", "/api/v1/shares", &a, None);
+        assert_eq!(shares["mine"][0]["per_day"], 2);
+
+        // Taking the limit off lets them write again.
+        assert_eq!(limit(&a, &trip, json!({ "per_day": null })), 204);
+        assert_eq!(say(&people[1], "Ada").0, 202);
+        let (_, _, shares) = call(&addr, "GET", "/api/v1/shares", &a, None);
+        assert!(shares["mine"][0].get("per_day").is_none());
         let _ = std::fs::remove_dir_all(&data);
     }
 

@@ -331,8 +331,9 @@ impl Cloud {
         let role = if grant.is_some() { "guest" } else { "teammate" };
         tx.execute("INSERT INTO people (id, name, role, instance, created, limits) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![person, person_name, role, instance, now, if grant.is_some() { None } else { Some(limits) }])?;
         crate::auth::insert_device(&tx, &device, &token, &person, &device_name, Kind::Computer, now)?;
-        if let Some((instance, kind, thing, access)) = &grant {
-            tx.execute("INSERT INTO shares (id, by_person, instance, kind, thing, person, access, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![share_id, by_person, instance, kind, thing, person, access, now])?;
+        if let (Some((instance, kind, thing, access)), Some(share)) = (&grant, &share) {
+            let (memory, board) = crate::shares::shows(kind, share);
+            tx.execute("INSERT INTO shares (id, by_person, instance, kind, thing, person, access, created, memory, board) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)", params![share_id, by_person, instance, kind, thing, person, access, now, memory, board])?;
         }
         tx.commit()?;
         self.invite_misses.clear(client);

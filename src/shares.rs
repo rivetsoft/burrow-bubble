@@ -13,7 +13,7 @@ use axum::Router;
 use axum::extract::{Json, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get};
+use axum::routing::{delete, get, put};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
@@ -28,6 +28,27 @@ pub struct Grant {
     pub edit: bool,
     pub by: String,
     pub sharer: String,
+    /// A room's share shows the room's memory, to read.
+    pub memory: bool,
+    /// A room's share shows the room's cards on the board; shared to talk in, the person may add one.
+    pub board: bool,
+}
+
+/// What a share of this kind shows besides the thing, from a share's JSON: for a room, its
+/// memory and its board. Nothing else has either.
+pub(crate) fn shows(kind: &str, share: &Value) -> (bool, bool) {
+    if kind != "room" {
+        return (false, false);
+    }
+    (share["memory"].as_bool().unwrap_or(false), share["board"].as_bool().unwrap_or(false))
+}
+
+/// The most messages a day a room's limit can be set to.
+const PER_DAY_MAX: i64 = 10_000;
+
+/// Today, as the day number the room limits count by: days since 1970, in UTC.
+fn day(now: i64) -> i64 {
+    now.div_euclid(86_400)
 }
 
 /// A Riveting room's name, read from its file in an instance; None when there's no such room.
@@ -48,8 +69,8 @@ impl Cloud {
     /// share included, is not found.
     pub fn granted(&self, by: &Session, id: &str, kind: &str) -> Result<Grant, Error> {
         self.db()
-            .query_row("SELECT s.instance, s.thing, s.access, p.name, p.id FROM shares s JOIN people p ON p.id = s.by_person WHERE s.id = ?1 AND s.person = ?2 AND s.kind = ?3", params![id, by.person, kind], |r| {
-                Ok(Grant { instance: r.get(0)?, thing: r.get(1)?, edit: r.get::<_, String>(2)? == "edit", by: r.get(3)?, sharer: r.get(4)? })
+            .query_row("SELECT s.instance, s.thing, s.access, p.name, p.id, s.memory, s.board FROM shares s JOIN people p ON p.id = s.by_person WHERE s.id = ?1 AND s.person = ?2 AND s.kind = ?3", params![id, by.person, kind], |r| {
+                Ok(Grant { instance: r.get(0)?, thing: r.get(1)?, edit: r.get::<_, String>(2)? == "edit", by: r.get(3)?, sharer: r.get(4)?, memory: r.get(5)?, board: r.get(6)? })
             })
             .optional()?
             .ok_or(Error::NotFound)
@@ -57,8 +78,8 @@ impl Cloud {
 
     /// The things of one kind shared with this person, each with its share's id.
     pub fn shared_with(&self, person: &str, kind: &str) -> Result<Vec<(String, Grant)>, Error> {
-        let mut stmt = self.db().prepare("SELECT s.id, s.instance, s.thing, s.access, p.name, p.id FROM shares s JOIN people p ON p.id = s.by_person WHERE s.person = ?1 AND s.kind = ?2 ORDER BY p.name COLLATE NOCASE, s.created")?;
-        let rows = stmt.query_map(params![person, kind], |r| Ok((r.get(0)?, Grant { instance: r.get(1)?, thing: r.get(2)?, edit: r.get::<_, String>(3)? == "edit", by: r.get(4)?, sharer: r.get(5)? })))?.collect::<Result<_, _>>()?;
+        let mut stmt = self.db().prepare("SELECT s.id, s.instance, s.thing, s.access, p.name, p.id, s.memory, s.board FROM shares s JOIN people p ON p.id = s.by_person WHERE s.person = ?1 AND s.kind = ?2 ORDER BY p.name COLLATE NOCASE, s.created")?;
+        let rows = stmt.query_map(params![person, kind], |r| Ok((r.get(0)?, Grant { instance: r.get(1)?, thing: r.get(2)?, edit: r.get::<_, String>(3)? == "edit", by: r.get(4)?, sharer: r.get(5)?, memory: r.get(6)?, board: r.get(7)? })))?.collect::<Result<_, _>>()?;
         Ok(rows)
     }
 
@@ -86,18 +107,33 @@ impl Cloud {
     pub fn shares(&self, by: &Session, now: i64) -> Result<Value, Error> {
         let db = self.db();
         let name = |instance: &str, kind: &str, thing: &str| self.share_name(instance, kind, thing);
-        let mut stmt = db.prepare("SELECT s.id, s.kind, s.thing, s.access, s.created, p.id, p.name, s.instance FROM shares s JOIN people p ON p.id = s.person WHERE s.by_person = ?1 ORDER BY s.thing COLLATE NOCASE, p.name COLLATE NOCASE")?;
+        // A room's share also says whether it shows the room's memory and board, and what the
+        // room's limit is, if it has one.
+        let room = |v: &mut Value, memory: bool, board: bool, limit: Option<i64>| {
+            if v["kind"] == "room" {
+                v["memory"] = json!(memory);
+                v["board"] = json!(board);
+                if limit.is_some() {
+                    v["per_day"] = json!(limit);
+                }
+            }
+        };
+        let mut stmt = db.prepare("SELECT s.id, s.kind, s.thing, s.access, s.created, p.id, p.name, s.instance, s.memory, s.board, l.per_day FROM shares s JOIN people p ON p.id = s.person LEFT JOIN room_limits l ON s.kind = 'room' AND l.instance = s.instance AND l.room = s.thing WHERE s.by_person = ?1 ORDER BY s.thing COLLATE NOCASE, p.name COLLATE NOCASE")?;
         let mine: Vec<Value> = stmt
             .query_map([&by.person], |r| {
                 let (kind, thing) = (r.get::<_, String>(1)?, r.get::<_, String>(2)?);
-                Ok(json!({ "id": r.get::<_, String>(0)?, "name": name(&r.get::<_, String>(7)?, &kind, &thing), "kind": kind, "thing": thing, "access": r.get::<_, String>(3)?, "created": r.get::<_, i64>(4)?, "person": { "id": r.get::<_, String>(5)?, "name": r.get::<_, String>(6)? } }))
+                let mut v = json!({ "id": r.get::<_, String>(0)?, "name": name(&r.get::<_, String>(7)?, &kind, &thing), "kind": kind, "thing": thing, "access": r.get::<_, String>(3)?, "created": r.get::<_, i64>(4)?, "person": { "id": r.get::<_, String>(5)?, "name": r.get::<_, String>(6)? } });
+                room(&mut v, r.get(8)?, r.get(9)?, r.get(10)?);
+                Ok(v)
             })?
             .collect::<Result<_, _>>()?;
-        let mut stmt = db.prepare("SELECT s.id, s.kind, s.thing, s.access, s.created, p.name, s.instance FROM shares s JOIN people p ON p.id = s.by_person WHERE s.person = ?1 ORDER BY s.thing COLLATE NOCASE, p.name COLLATE NOCASE")?;
+        let mut stmt = db.prepare("SELECT s.id, s.kind, s.thing, s.access, s.created, p.name, s.instance, s.memory, s.board FROM shares s JOIN people p ON p.id = s.by_person WHERE s.person = ?1 ORDER BY s.thing COLLATE NOCASE, p.name COLLATE NOCASE")?;
         let with_me: Vec<Value> = stmt
             .query_map([&by.person], |r| {
                 let (kind, thing) = (r.get::<_, String>(1)?, r.get::<_, String>(2)?);
-                Ok(json!({ "id": r.get::<_, String>(0)?, "name": name(&r.get::<_, String>(6)?, &kind, &thing), "kind": kind, "thing": thing, "access": r.get::<_, String>(3)?, "created": r.get::<_, i64>(4)?, "by": r.get::<_, String>(5)? }))
+                let mut v = json!({ "id": r.get::<_, String>(0)?, "name": name(&r.get::<_, String>(6)?, &kind, &thing), "kind": kind, "thing": thing, "access": r.get::<_, String>(3)?, "created": r.get::<_, i64>(4)?, "by": r.get::<_, String>(5)? });
+                room(&mut v, r.get(7)?, r.get(8)?, None);
+                Ok(v)
             })?
             .collect::<Result<_, _>>()?;
         let mut stmt = db.prepare("SELECT id, name, share, created, expires FROM invites WHERE by_person = ?1 AND share IS NOT NULL AND expires > ?2 ORDER BY created DESC, id")?;
@@ -134,15 +170,21 @@ impl Cloud {
         let name: Option<String> = self.db().query_row("SELECT name FROM people WHERE id = ?1 AND left_at IS NULL", [person], |r| r.get(0)).optional()?;
         let name = name.ok_or(Error::NotFound)?;
         let id = self.id();
+        let (memory, board) = shows(&kind, share);
         self.db().execute(
-            "INSERT INTO shares (id, by_person, instance, kind, thing, person, access, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT (instance, kind, thing, person) DO UPDATE SET access = excluded.access",
-            params![id, by.person, instance, kind, thing, person, access, now],
+            "INSERT INTO shares (id, by_person, instance, kind, thing, person, access, created, memory, board) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT (instance, kind, thing, person) DO UPDATE SET access = excluded.access, memory = excluded.memory, board = excluded.board",
+            params![id, by.person, instance, kind, thing, person, access, now, memory, board],
         )?;
         let id: String = self.db().query_row("SELECT id FROM shares WHERE instance = ?1 AND kind = ?2 AND thing = ?3 AND person = ?4", params![instance, kind, thing, person], |r| r.get(0))?;
         self.audit(now, Some(&by.person), Some(&by.device), &format!("shared a {kind} to {access}"), person);
         let shown = self.share_name(&instance, &kind, &thing);
-        Ok(json!({ "id": id, "kind": kind, "thing": thing, "name": shown, "access": access, "person": { "id": person, "name": name } }))
+        let mut made = json!({ "id": id, "kind": kind, "thing": thing, "name": shown, "access": access, "person": { "id": person, "name": name } });
+        if kind == "room" {
+            made["memory"] = json!(memory);
+            made["board"] = json!(board);
+        }
+        Ok(made)
     }
 
     /// An invite to a share, for someone not on the server yet. Joining with it makes them a
@@ -152,9 +194,13 @@ impl Cloud {
             return Err(Error::Forbidden("Share things from a computer.".into()));
         }
         let (instance, kind, thing, access) = self.shareable(&by.person, share)?;
+        let shown = shows(&kind, share);
         let mut share = json!({ "kind": kind, "thing": thing, "access": access });
         if kind != "vault" {
             share["name"] = json!(self.share_name(&instance, &kind, &thing));
+        }
+        if kind == "room" {
+            (share["memory"], share["board"]) = (json!(shown.0), json!(shown.1));
         }
         let (mut made, code, secret) = self.make_invite(by, name, hours, "{}", Some(&share.to_string()), now)?;
         made["share"] = share;
@@ -173,13 +219,68 @@ impl Cloud {
         .unwrap_or_else(|| thing.to_string())
     }
 
-    /// Changes what someone may do with a thing this person shared with them.
-    pub fn change_share(&mut self, by: &Session, id: &str, access: &str, now: i64) -> Result<(), Error> {
-        access_ok(access)?;
-        let person: Option<String> = self.db().query_row("SELECT person FROM shares WHERE id = ?1 AND by_person = ?2", params![id, by.person], |r| r.get(0)).optional()?;
-        let person = person.ok_or(Error::NotFound)?;
-        self.db().execute("UPDATE shares SET access = ?1 WHERE id = ?2", params![access, id])?;
-        self.audit(now, Some(&by.person), Some(&by.device), &format!("changed a share to {access}"), &person);
+    /// Changes what someone may do with a thing this person shared with them: `access`, and for
+    /// a room whether they see its `memory` and its `board`. What the change leaves out stays.
+    pub fn change_share(&mut self, by: &Session, id: &str, change: &Value, now: i64) -> Result<(), Error> {
+        let row: Option<(String, String)> = self.db().query_row("SELECT person, kind FROM shares WHERE id = ?1 AND by_person = ?2", params![id, by.person], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let (person, kind) = row.ok_or(Error::NotFound)?;
+        let access = change.get("access").and_then(Value::as_str);
+        let shown = [("memory", change.get("memory").and_then(Value::as_bool)), ("board", change.get("board").and_then(Value::as_bool))];
+        if access.is_none() && shown.iter().all(|(_, on)| on.is_none()) {
+            return Err(Error::BadRequest("Choose read or edit.".into()));
+        }
+        if kind != "room" && shown.iter().any(|(_, on)| on.is_some()) {
+            return Err(Error::BadRequest("Only a room's share can show its memory or its board.".into()));
+        }
+        if let Some(access) = access {
+            access_ok(access)?;
+            self.db().execute("UPDATE shares SET access = ?1 WHERE id = ?2", params![access, id])?;
+            self.audit(now, Some(&by.person), Some(&by.device), &format!("changed a share to {access}"), &person);
+        }
+        for (column, on) in shown {
+            if let Some(on) = on {
+                self.db().execute(&format!("UPDATE shares SET {column} = ?1 WHERE id = ?2"), params![on, id])?;
+                self.audit(now, Some(&by.person), Some(&by.device), &format!("{} a room's {column} in a share", if on { "showed" } else { "hid" }), &person);
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets the most messages a day the people one of this person's rooms is shared with may
+    /// write in it, all of them together, or takes the limit off (None).
+    pub fn set_room_limit(&mut self, by: &Session, room: &str, per_day: Option<i64>, now: i64) -> Result<(), Error> {
+        if by.scope != Scope::Full {
+            return Err(Error::Forbidden("Change a room's limit from a computer.".into()));
+        }
+        let instance = by.instance.clone().ok_or(Error::NotFound)?;
+        room_name(&self.data, &instance, room).ok_or(Error::NotFound)?;
+        match per_day {
+            Some(n) if !(1..=PER_DAY_MAX).contains(&n) => return Err(Error::BadRequest(format!("Choose from 1 to {PER_DAY_MAX} messages a day."))),
+            Some(n) => self.db().execute("INSERT INTO room_limits (instance, room, per_day) VALUES (?1, ?2, ?3) ON CONFLICT (instance, room) DO UPDATE SET per_day = excluded.per_day", params![instance, room, n])?,
+            None => self.db().execute("DELETE FROM room_limits WHERE instance = ?1 AND room = ?2", params![instance, room])?,
+        };
+        self.audit(now, Some(&by.person), Some(&by.device), "changed a shared room's limit", &per_day.map_or("none".into(), |n| format!("{n} a day")));
+        Ok(())
+    }
+
+    /// Whether someone a room is shared with may write in it now, under the room's limit.
+    pub(crate) fn room_send_allowed(&self, g: &Grant, now: i64) -> Result<(), Error> {
+        let db = self.db();
+        let limit: Option<i64> = db.query_row("SELECT per_day FROM room_limits WHERE instance = ?1 AND room = ?2", params![g.instance, g.thing], |r| r.get(0)).optional()?;
+        let Some(limit) = limit else { return Ok(()) };
+        let sent: i64 = db.query_row("SELECT count FROM room_sends WHERE instance = ?1 AND room = ?2 AND day = ?3", params![g.instance, g.thing, day(now)], |r| r.get(0)).optional()?.unwrap_or(0);
+        if sent >= limit {
+            let times = if limit == 1 { "once".to_string() } else { format!("{limit} times") };
+            return Err(Error::TooMany(format!("{} lets the people this room is shared with write in it {times} a day, and today's are used. Write again tomorrow.", g.by)));
+        }
+        Ok(())
+    }
+
+    /// Counts a message someone a room is shared with wrote in it, toward today's limit.
+    pub(crate) fn room_sent(&self, g: &Grant, now: i64) -> Result<(), Error> {
+        let db = self.db();
+        db.execute("INSERT INTO room_sends (instance, room, day, count) VALUES (?1, ?2, ?3, 1) ON CONFLICT (instance, room, day) DO UPDATE SET count = count + 1", params![g.instance, g.thing, day(now)])?;
+        db.execute("DELETE FROM room_sends WHERE day < ?1", [day(now) - 1])?;
         Ok(())
     }
 
@@ -200,7 +301,7 @@ impl Cloud {
 }
 
 pub fn routes() -> Router<crate::http::App> {
-    Router::new().route("/api/v1/shares", get(list).post(make)).route("/api/v1/shares/{id}", delete(end).patch(change))
+    Router::new().route("/api/v1/shares", get(list).post(make)).route("/api/v1/shares/{id}", delete(end).patch(change)).route("/api/v1/room-limits/{room}", put(room_limit))
 }
 
 async fn list(State(cloud): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, Error> {
@@ -225,7 +326,18 @@ async fn make(State(cloud): State<Shared>, headers: HeaderMap, Json(body): Json<
 
 async fn change(State(cloud): State<Shared>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
     let by = session(&cloud, &headers)?;
-    lock_cloud(&cloud).change_share(&by, &id, body.get("access").and_then(Value::as_str).unwrap_or_default(), now())?;
+    lock_cloud(&cloud).change_share(&by, &id, &body, now())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Sets a shared room's limit: `{"per_day": N}`, or `{"per_day": null}` for none.
+async fn room_limit(State(cloud): State<Shared>, headers: HeaderMap, Path(room): Path<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let by = session(&cloud, &headers)?;
+    let per_day = match body.get("per_day") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_i64().ok_or_else(|| Error::BadRequest(format!("Choose from 1 to {PER_DAY_MAX} messages a day.")))?),
+    };
+    lock_cloud(&cloud).set_room_limit(&by, &room, per_day, now())?;
     Ok(StatusCode::NO_CONTENT)
 }
 

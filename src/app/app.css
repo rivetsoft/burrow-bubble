@@ -758,6 +758,13 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .rv-mem-line .input { min-height: 38px; font-size: 14px; flex: 1; }
 .rv-mem-line .btn { min-height: 34px; padding: 0 10px; font-size: 14px; }
 .rv-mem-add { margin-top: 12px; }
+/* What a room's share shows besides the room: a short column of boxes in the Share a room form. */
+.also { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+/* Adding a card to a room shared with this person, above its cards. */
+.card-add { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 12px 4px; }
+.card-add #card-title { flex: 1 1 220px; min-height: 38px; }
+.card-add select { flex: 0 1 180px; min-height: 38px; }
+.wide .card-add { padding: 12px 10px 4px; }
 .rv-mem-tabs { margin-bottom: 16px; }
 .rv-readers { margin: 12px 0 14px; }
 .rv-readers .check { display: flex; margin: 6px 0; }

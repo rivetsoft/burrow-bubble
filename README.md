@@ -245,7 +245,11 @@ what's shared with them and their own activity, nothing else.
   anything is shared, and a room shared to read costs nothing. Its attachments show to both, and
   shared to write, the guest can attach files too: they're kept in the room's folder, count toward
   the sharer's storage and take the server's attachment limit. A guest downloads only files a line
-  of the room names. The room's memory and board aren't shared yet.
+  of the room names. The sharer chooses, per share, whether the guest also sees the room's memory
+  (to read, whatever the access) and the room's cards on the board (shared to write, the guest can
+  add a card for one of the room's Rivets). It's never a Rivet's own memory, the memory the Rivets
+  share, or Rivet memories. The sharer can also cap the room at a number of messages a day from
+  everyone it's shared with together; past it, a guest's message is refused until the next day (UTC).
 - **A calendar or an address book.** It's in the other person's calendar or contacts apps beside
   their own, at `/dav/calendars/@SHARE/` or `/dav/contacts/@SHARE/` (SHARE is the share's id),
   named with who shared it ("Work (Aaron)"). A guest signs in to `/dav` like anyone else: Rivet
@@ -590,13 +594,17 @@ that its own script can't read.
 | `GET /api/v1/me/export` | From a computer: your own things, as a .tar.gz |
 | `POST /api/v1/me/leave` | Leaves the server (not the owner). `{"now": true}` deletes what you kept at once |
 | `GET /api/v1/shares` | `mine` (what you share, with whom), `with_me` (what's shared with you, and by whom), your open `invites` to shares, the `people` you can share with, `can_share`, and the `calendars`, `address_books` and `bookmark_groups` you can share (`id`, `name`) |
-| `POST /api/v1/shares` | `{"kind": "vault", "room", "calendar", "contacts" or "bookmarks", "thing" (a vault's name, a room's id, a calendar's or address book's folder, or a bookmark group's id), "access": "read" or "edit"}` from a computer, with `"person"` (someone on the server) or `"name"` and `"hours"` for an invite, whose `code` and `path` are shown once |
-| `PATCH /api/v1/shares/ID` | The sharer: `{"access": "read" or "edit"}` |
+| `POST /api/v1/shares` | `{"kind": "vault", "room", "calendar", "contacts" or "bookmarks", "thing" (a vault's name, a room's id, a calendar's or address book's folder, or a bookmark group's id), "access": "read" or "edit"}` from a computer, for a room with `"memory"` and `"board"` (true to show them), with `"person"` (someone on the server) or `"name"` and `"hours"` for an invite, whose `code` and `path` are shown once |
+| `PATCH /api/v1/shares/ID` | The sharer: `{"access": "read" or "edit"}`, and for a room `"memory"` and `"board"` (true or false) to show or hide them; what's left out stays |
 | `DELETE /api/v1/shares/ID` | The sharer stops sharing, or the person it's shared with leaves it |
 | `GET /api/v1/shared-notes/ID/changes`, `/notes`, `/file` | A vault shared with you, through its share: the same calls as `/api/v1/notes/VAULT/…`. Shared to read, `PUT` and `DELETE` answer 403 |
 | `GET /api/v1/shared-rooms` | `attachment_max`, the biggest attachment the server takes, and the rooms shared with you: each one's `share`, `conv` (`share:ID`), name, `by`, `access`, its Rivets' names and faces, last line, whether it's `busy`, and the `event` to follow from |
 | `GET /api/v1/shared-rooms/ID/lines` | A shared room's lines, as `/api/v1/riveting/chats/CONV/lines` gives them, with the sharer's lines under the sharer's name |
 | `POST /api/v1/shared-rooms/ID/messages` | `{"text", "files"}` under your name, shared to write only (403 otherwise); the room's Rivets answer on the sharer's sign-ins. `files` names attachments already sent |
+| `GET /api/v1/shared-rooms/ID/memory` | The room's memory (`items` with `text` and `pinned`, `used`, `max`), when the share shows it (404 otherwise) |
+| `GET /api/v1/shared-rooms/ID/board` | The room's cards (`title`, `rivet`, `state`, `column`), when the share shows the board (404 otherwise) |
+| `POST /api/v1/shared-rooms/ID/board` | `{"title", "rivet"}`: a card in To do for one of the room's Rivets or none, shared to write and showing the board only |
+| `PUT /api/v1/room-limits/ROOM` | `{"per_day": N}` or `{"per_day": null}`: the most messages a day everyone one of your rooms is shared with may write in it, from a computer. Past it, their messages get 429 |
 | `POST /api/v1/shared-rooms/ID/files` | The file's bytes as the body, `?name=NAME`: keeps an attachment in the shared room, shared to write only (403 otherwise), up to `attachment_max` from `GET /api/v1/shared-rooms`, and answers the name it's kept under |
 | `GET /api/v1/shared-rooms/ID/files/NAME` | An attachment a line of the shared room names, as `/api/v1/riveting/chats/CONV/files/NAME` gives it |
 | `GET /api/v1/shared-rooms/ID/events` | The sharer's event stream with only that room's `line`, `ended`, `count`, `busy` and `idle` events, under `share:ID`. It ends when the share does |
