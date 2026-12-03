@@ -92,6 +92,24 @@ a { color: var(--link); }
 .field > span { display: block; font-size: 13px; color: var(--weak); margin-bottom: 6px; }
 .input { width: 100%; min-height: 44px; padding: 10px 12px; border-radius: var(--r-sm); border: var(--line-w) solid var(--line); background: var(--field); color: var(--fg); outline: none; font-size: 16px; }
 .input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* Every search box: a magnifier and a field in one box that stands off the pane behind it. In the
+   dark a step lighter than any pane, in the light the raised surface; an edge that reads, a
+   placeholder at AA contrast, and the accent's ring when focused. Modern adds a soft shadow;
+   Retro stays calm, with fill and line only. */
+:root {
+  --search-fill: color-mix(in srgb, #fff 7%, transparent);
+  --search-line: color-mix(in srgb, var(--fg) 24%, transparent);
+  --search-ph: color-mix(in srgb, var(--fg) 86%, var(--view));
+  --search-lift: none;
+}
+[data-theme="light"] { --search-fill: var(--surface); --search-line: color-mix(in srgb, var(--fg) 26%, transparent); --search-ph: color-mix(in srgb, var(--fg) 74%, var(--surface)); }
+[data-look="modern"][data-theme="light"] { --search-lift: 0 1px 2px rgba(0, 0, 0, .06), 0 2px 6px rgba(0, 0, 0, .06); }
+[data-look="modern"][data-theme="dark"] { --search-lift: 0 1px 2px rgba(0, 0, 0, .35); }
+[data-look="retro"] { --search-line: color-mix(in srgb, var(--fg) 30%, transparent); }
+.searchbox { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--search-line); background: var(--search-fill); color: var(--search-ph); box-shadow: var(--search-lift); cursor: text; }
+.searchbox input { flex: 1; min-width: 0; border: 0; background: none; outline: none; padding: 8px 0; font-size: 16px; color: var(--strong); }
+.searchbox input::placeholder { color: var(--search-ph); opacity: 1; }
+.searchbox:focus-within { border-color: var(--accent); box-shadow: var(--search-lift), 0 0 0 3px color-mix(in srgb, var(--accent) 32%, transparent); }
 [data-look="retro"] .input { border-color: var(--outline); }
 .input.code { font: 600 28px/1 var(--mono); letter-spacing: .18em; text-align: center; }
 .err { color: var(--bad); font-size: 14px; display: flex; gap: 6px; align-items: flex-start; margin-top: 12px; }
@@ -777,7 +795,6 @@ body:has(.todos.phone .tqa) #toast { bottom: calc(150px + env(safe-area-inset-bo
 .pnav-hd { padding: 6px 12px 2px; font-size: 12px; font-weight: 600; color: var(--weak); }
 [data-look="retro"] .pnav-hd { font: 700 11px/1.4 var(--mono); text-transform: lowercase; }
 .pnav-find { padding: 0 8px 8px; }
-.pnav-find .input { min-height: 40px; }
 .pnav-none { padding: 6px 12px; margin: 0; }
 .wide .cols { flex-direction: row; align-items: flex-start; gap: 6px; padding: 4px 10px 20px; min-width: min-content; }
 .wide .col { width: 300px; flex: none; }
@@ -999,9 +1016,8 @@ body:has(.todos.phone .tqa) #toast { bottom: calc(150px + env(safe-area-inset-bo
 .rv-who { display: flex; align-items: center; gap: 10px; min-width: 0; border: 0; background: none; color: inherit; text-align: left; padding: 4px 8px 4px 4px; margin-left: -4px; border-radius: var(--r-md); }
 .rv-who:hover, .rv-who:focus-visible { background: var(--faint); }
 .rv-who > .i { color: var(--weak); flex: none; }
-.rv-search { display: flex; align-items: center; gap: 6px; width: 240px; padding: 0 10px; border-radius: var(--r-sm); border: var(--line-w) solid var(--line); background: var(--field); color: var(--weak); }
-.rv-search .input { border: 0; background: none; min-height: 34px; padding: 4px 0; font-size: 14px; box-shadow: none; }
-.rv-search:focus-within { border-color: var(--accent); }
+.rv-search { width: 240px; min-height: 34px; padding: 0 10px; }
+.rv-search input { padding: 6px 0; font-size: 14px; }
 .rv-conv { max-width: 860px; margin: 0 auto; width: 100%; }
 .rv-them.follows { margin-top: -8px; }
 .face.ghost { visibility: hidden; }
@@ -1180,8 +1196,9 @@ body:has(.todos.phone .tqa) #toast { bottom: calc(150px + env(safe-area-inset-bo
 .mp-list { width: 300px; padding: 6px; }
 .mp-side { display: flex; align-items: flex-start; gap: 6px; }
 .mp-olders { width: 240px; padding: 6px; }
-.mp-head { display: flex; align-items: center; gap: 6px; padding: 2px 4px 6px 8px; border-bottom: var(--line-w) solid var(--line); margin-bottom: 4px; color: var(--weak); }
-.mp-head input { flex: 1; min-width: 0; border: 0; background: none; outline: none; padding: 6px 0; font-size: 14px; color: var(--fg); }
+.mp-head { display: flex; align-items: center; gap: 6px; padding: 2px 4px 6px; border-bottom: var(--line-w) solid var(--line); margin-bottom: 4px; }
+.mp-head .searchbox { flex: 1; min-width: 0; min-height: 34px; padding: 0 10px; }
+.mp-head .searchbox input { padding: 6px 0; font-size: 14px; }
 .mp-by { flex: none; border: var(--line-w) solid var(--line); background: none; color: var(--weak); border-radius: var(--r-sm); padding: 3px 8px; font-size: 12px; }
 .mp-by[aria-pressed="true"] { background: var(--tint); color: var(--fg); border-color: transparent; }
 .mp-items { max-height: min(60vh, 420px); overflow-y: auto; }
