@@ -53,7 +53,16 @@ const TRASH_DAYS: i64 = 30;
 const LENT: char = '@';
 
 pub fn routes() -> Router<App> {
-    Router::new().route("/.well-known/caldav", any(well_known)).route("/.well-known/carddav", any(well_known)).route("/dav", any(dav)).route("/dav/", any(dav)).route("/dav/{*path}", any(dav)).route("/api/v1/calendar", get(agenda)).layer(DefaultBodyLimit::max(MAX_BODY))
+    Router::new()
+        .route("/.well-known/caldav", any(well_known))
+        .route("/.well-known/carddav", any(well_known))
+        .route("/dav", any(dav))
+        .route("/dav/", any(dav))
+        .route("/dav/{*path}", any(dav))
+        .route("/api/v1/calendar", get(agenda))
+        .route("/api/v1/contacts", get(contacts))
+        .route("/api/v1/contacts/{book}/{item}", axum::routing::put(put_contact))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -907,6 +916,56 @@ async fn agenda(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Result<
     Ok(Json(json!({ "from": from.to_string(), "days": days, "calendars": calendars, "events": events })))
 }
 
+/// The page's view of a person's address books, as /dav gives it to a contacts app: their own
+/// and those shared with them, each checked through its share on every request.
+fn web_dav<'a>(cloud: &'a Cloud, who: &crate::auth::Session) -> Result<Dav<'a>, Error> {
+    let lent = cloud.shared_with(&who.person, Kind::Contacts.share_kind())?.into_iter().map(|(id, g)| (id, Kind::Contacts, g)).collect();
+    let own = who.instance.as_ref().map(|i| (i.clone(), store::instance_dir(&cloud.data, i)));
+    Ok(Dav { db: cloud.db(), data: cloud.data.clone(), own, name: who.person_name.clone(), lent })
+}
+
+/// Every contact in the person's address books for the Contacts tab, as the vCard text kept on
+/// the server, so the page shows and changes it without losing what it doesn't show. Each
+/// address book says who shared it, whether it's to read only, and, for the person's own,
+/// whether AI may read it.
+async fn contacts(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    let who = session(&app.cloud, &headers)?;
+    let cloud = lock_cloud(&app.cloud);
+    let d = web_dav(&cloud, &who)?;
+    let (mut books, mut cards) = (Vec::new(), Vec::new());
+    for c in d.collections(Kind::Contacts)? {
+        let place = d.place(Kind::Contacts, &c)?;
+        let name = std::fs::read_to_string(place.dir.join("displayname")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| c.clone());
+        let ai = match place.lent {
+            Some(_) => None,
+            None => Some(crate::ai::allowed(cloud.db(), &cloud.data, place.instance, "contacts", &c)),
+        };
+        books.push(json!({ "id": c, "name": name, "shared_by": place.lent.map(|g| g.by.clone()), "read_only": place.lent.is_some_and(|g| !g.edit), "ai": ai }));
+        for (item, etag) in d.items(Kind::Contacts, &c)? {
+            let Ok(text) = std::fs::read_to_string(place.dir.join(&item)) else { continue };
+            cards.push(json!({ "book": c, "item": item, "etag": etag, "text": text }));
+        }
+    }
+    Ok(Json(json!({ "books": books, "cards": cards })))
+}
+
+/// Saves a contact from the Contacts tab: its whole vCard, on the version it was read at
+/// (If-Match), or new (If-None-Match: *). The same rules as /dav: a read-only share refuses it,
+/// and what goes into a shared address book counts toward the sharer's storage.
+async fn put_contact(State(app): State<App>, axum::extract::Path((book, item)): axum::extract::Path<(String, String)>, headers: HeaderMap, body: Bytes) -> Result<Response, Error> {
+    let who = session(&app.cloud, &headers)?;
+    let cloud = lock_cloud(&app.cloud);
+    let d = web_dav(&cloud, &who)?;
+    if !plain(&book) || !plain(&item) {
+        return Err(Error::NotFound);
+    }
+    match book.strip_prefix(LENT).and_then(|id| d.lent.iter().find(|(i, _, _)| i == id)) {
+        Some((_, _, g)) => cloud.has_room(&g.instance).map_err(|_| Error::Forbidden(format!("{}'s Rivet Cloud is full, so nothing more fits in what they share. Ask them to make room.", g.by)))?,
+        None => cloud.has_room(who.instance.as_deref().ok_or(Error::NotFound)?)?,
+    }
+    d.put(&Res::Item(Kind::Contacts, book, item), &headers, &body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1129,6 +1188,51 @@ mod tests {
         let trip = events.iter().find(|e| e["summary"] == "Trip").unwrap();
         assert_eq!((trip["start"].as_str(), trip["all_day"].as_bool()), (Some("2026-12-04"), Some(true)));
         assert_eq!(call(&addr, "GET", "/api/v1/calendar", &[], None).0, 401);
+    }
+
+    #[test]
+    fn the_contacts_tab_reads_and_saves_address_books_as_dav_does() {
+        let (addr, code, _) = start_in("dav-contacts-tab");
+        let aaron = owner(&addr, &code);
+        raw(&addr, "PROPFIND", "/dav/contacts/", &[("Authorization", &aaron), ("Depth", "1")], "");
+        assert_eq!(raw(&addr, "PUT", "/dav/contacts/contacts/sam-1.vcf", &[("Authorization", &aaron)], CARD).0, 201);
+
+        // The list: the address book, hidden from AI until it's let in, and the card as written.
+        let (s, _, got) = call(&addr, "GET", "/api/v1/contacts", &[("Authorization", &aaron)], None);
+        assert_eq!(s, 200, "{got}");
+        assert_eq!(got["books"], json!([{ "id": "contacts", "name": "Contacts", "shared_by": null, "read_only": false, "ai": false }]));
+        assert_eq!((got["cards"][0]["item"].as_str(), got["cards"][0]["text"].as_str()), (Some("sam-1.vcf"), Some(CARD)));
+        let etag = got["cards"][0]["etag"].as_str().unwrap().to_string();
+        assert_eq!(call(&addr, "PUT", "/api/v1/ai/contacts/contacts", &[("Authorization", &aaron)], Some(json!({ "on": true }))).0, 200);
+        assert_eq!(call(&addr, "GET", "/api/v1/contacts", &[("Authorization", &aaron)], None).2["books"][0]["ai"], true);
+
+        // A change on the version it was read at is kept and is what /dav gives; a stale one isn't.
+        let changed = CARD.replace("Sam Rivera", "Sam Rivera-Lee");
+        let (s, head, _) = raw(&addr, "PUT", "/api/v1/contacts/contacts/sam-1.vcf", &[("Authorization", &aaron), ("If-Match", &etag)], &changed);
+        assert_eq!(s, 204, "{head}");
+        assert_eq!(raw(&addr, "GET", "/dav/contacts/contacts/sam-1.vcf", &[("Authorization", &aaron)], "").2, changed);
+        assert_eq!(raw(&addr, "PUT", "/api/v1/contacts/contacts/sam-1.vcf", &[("Authorization", &aaron), ("If-Match", &etag)], CARD).0, 412);
+        // A new one only where nothing has that name, and only a vCard.
+        let jo = CARD.replace("sam-1", "jo-1").replace("Sam Rivera", "Jo Park");
+        assert_eq!(raw(&addr, "PUT", "/api/v1/contacts/contacts/jo-1.vcf", &[("Authorization", &aaron), ("If-None-Match", "*")], &jo).0, 201);
+        assert_eq!(raw(&addr, "PUT", "/api/v1/contacts/contacts/jo-1.vcf", &[("Authorization", &aaron), ("If-None-Match", "*")], &jo).0, 412);
+        assert_eq!(raw(&addr, "PUT", "/api/v1/contacts/contacts/x.vcf", &[("Authorization", &aaron)], "hello").0, 415);
+        assert_eq!(raw(&addr, "PUT", "/api/v1/contacts/..%2Fcalendars/x.vcf", &[("Authorization", &aaron)], CARD).0, 404);
+        assert_eq!(call(&addr, "GET", "/api/v1/contacts", &[], None).0, 401);
+
+        // Shared to read: listed with who shared it, and a change is refused.
+        let (sam, share) = join_share(&addr, &aaron, json!({ "kind": "contacts", "thing": "contacts", "access": "read", "name": "Sam" }), "Sam");
+        let id = share["id"].as_str().unwrap().to_string();
+        let (_, _, got) = call(&addr, "GET", "/api/v1/contacts", &[("Authorization", &sam)], None);
+        assert_eq!(got["books"], json!([{ "id": format!("@{id}"), "name": "Contacts", "shared_by": "Aaron", "read_only": true, "ai": null }]));
+        assert_eq!(got["cards"].as_array().unwrap().len(), 2);
+        let theirs = format!("/api/v1/contacts/@{id}/new.vcf");
+        let (s, _, body) = raw(&addr, "PUT", &theirs, &[("Authorization", &sam), ("If-None-Match", "*")], CARD);
+        assert!(s == 403 && body.contains("to read only"), "{s} {body}");
+        // To edit: Sam's new contact is in Aaron's address book.
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/shares/{id}"), &[("Authorization", &aaron)], Some(json!({ "access": "edit" }))).0, 204);
+        assert_eq!(raw(&addr, "PUT", &theirs, &[("Authorization", &sam), ("If-None-Match", "*")], CARD).0, 201);
+        assert_eq!(raw(&addr, "GET", "/dav/contacts/contacts/new.vcf", &[("Authorization", &aaron)], "").2, CARD);
     }
 
     /// A share's invite, used by someone new: they join as a guest. Gives their token and the share.
