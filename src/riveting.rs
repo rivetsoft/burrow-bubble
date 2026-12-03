@@ -132,9 +132,26 @@ pub fn attachment_max(setting: Option<&str>) -> u64 {
     setting.and_then(|s| s.trim().parse::<u64>().ok()).filter(|mb| *mb > 0).unwrap_or(ATTACHMENT_MB).saturating_mul(1_000_000)
 }
 
+/// Set to 1 to stop Rivets' providers starting when the server can't wall them off from the
+/// rest of its data, rather than letting them start with a warning.
+const REQUIRE_CONFINEMENT_ENV: &str = "RIVET_CLOUD_REQUIRE_CONFINEMENT";
+
+fn confinement_required() -> bool {
+    std::env::var(REQUIRE_CONFINEMENT_ENV).is_ok_and(|v| v.trim() == "1")
+}
+
 impl Rivetings {
     pub fn new(data: PathBuf, push: Arc<crate::push::Push>) -> Rivetings {
         let attachment_max = attachment_max(std::env::var(ATTACHMENT_ENV).ok().as_deref());
+        match (rivet_engine::confinable(), confinement_required()) {
+            (Some(_), _) => {}
+            (None, false) => eprintln!(
+                "Rivet Cloud: WARNING: this server can't wall Rivets' providers off from the rest of its data, so a provider can read every file here, other people's included. It needs Linux 5.13 or later with Landlock turned on, and in a container a seccomp profile that allows Landlock. Set {REQUIRE_CONFINEMENT_ENV}=1 to stop providers starting until it can."
+            ),
+            (None, true) => {
+                eprintln!("Rivet Cloud: this server can't wall Rivets' providers off from the rest of its data and {REQUIRE_CONFINEMENT_ENV} is set, so no provider will start. It needs Linux 5.13 or later with Landlock turned on, and in a container a seccomp profile that allows Landlock.")
+            }
+        }
         if let Some(why) = crate::integrations::Sealer::off_reason() {
             eprintln!("Rivet Cloud: {why}");
         }
@@ -176,15 +193,17 @@ impl Rivetings {
         }
         let (push, person) = (self.push.clone(), person.to_string());
         let alert: Alert = Box::new(move |title, body, conv, tag, urgent| push.notify(crate::push::Note { person: person.clone(), title, body, conv, tag, urgent }));
-        let i = Arc::new(Instance::open(&crate::store::instance_dir(&self.data, id), name, self.engines.clone(), alert, self.sealer.clone())?);
+        let i = Arc::new(Instance::open(&self.data, &crate::store::instance_dir(&self.data, id), name, self.engines.clone(), alert, self.sealer.clone())?);
         open.insert(id.to_string(), i.clone());
         Ok(i)
     }
 }
 
 /// How a Rivet's turn runs on the server: as on the desktop, with the engine the server
-/// installed and the person's sign-in from `signins`. Rivets have no computer here yet; when they
-/// do, nothing of the instance that `crate::ai::allowed` hides may be put in one.
+/// installed and the person's sign-in from `signins`, and confined so it reads nothing of the
+/// server's data but its own folders and the memories (`handoffs/ai-access/design.md`). Rivets
+/// have no computer here yet; when they do, nothing of the instance that `crate::ai::allowed`
+/// hides may be put in one.
 struct Jobs {
     providers: Providers,
     data: PathBuf,
@@ -192,11 +211,14 @@ struct Jobs {
     engines: Arc<Engines>,
     /// Where the integrations are, and the socket their tool server asks over.
     integrations: crate::integrations::Paths,
+    /// What every engine is kept from: all of the server's data but what it needs.
+    confine: rivet_engine::Confine,
 }
 
 impl Jobs {
     fn job(&self, r: &Rivet) -> Result<Job, String> {
         let mut job = team::job_for(r, &self.providers, true, None, &self.data)?;
+        job.confine = Some(self.confine.clone());
         job.tools.clear();
         let (tools, line) = crate::integrations::for_rivet(&self.integrations, &r.id);
         job.tools.extend(tools);
@@ -236,7 +258,8 @@ pub struct Place {
 }
 
 impl Instance {
-    fn open(dir: &Path, person: &str, engines: Arc<Engines>, alert: Alert, sealer: Option<crate::integrations::Sealer>) -> Result<Instance, Error> {
+    /// The instance in `dir`, inside the server's data folder `root`.
+    fn open(root: &Path, dir: &Path, person: &str, engines: Arc<Engines>, alert: Alert, sealer: Option<crate::integrations::Sealer>) -> Result<Instance, Error> {
         let data = dir.join("riveting");
         let signins = dir.join("signins");
         for d in [&data, &signins] {
@@ -258,7 +281,11 @@ impl Instance {
         let integrations = crate::integrations::Held::open(dir, &data, sealer, move || {
             let _ = asking.send(Cmd::Wake);
         });
-        let jobs = Jobs { providers: Providers::default(), data: data.clone(), signins: signins.clone(), engines, integrations: integrations.paths() };
+        let paths = integrations.paths();
+        let mut read = vec![engines.folder().to_path_buf(), data.join("memory")];
+        read.extend(paths.read_by_tools());
+        let confine = rivet_engine::Confine { hide: vec![root.to_path_buf()], open: Vec::new(), read, required: confinement_required() };
+        let jobs = Jobs { providers: Providers::default(), data: data.clone(), signins: signins.clone(), engines, integrations: paths, confine };
         let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations };
         place.shown = place.convs().into_iter().map(|c| (c.key(), place.desk.lines(&c).to_vec())).collect();
         std::thread::Builder::new().name("riveting".into()).spawn(move || place.run(rx, jobs)).map_err(|e| Error::Internal(format!("starting Riveting: {e}")))?;
@@ -1279,7 +1306,7 @@ fn allowed(status: Value, limits: &crate::people::Limits) -> Value {
 async fn engine_list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
     let (s, i) = instance(&app, &headers).await?;
     let limits = lock_cloud(&app.cloud).limits_of(&s.person)?;
-    Ok(Json(json!({ "engines": allowed(app.rivetings.engines.status(&i.signins), &limits) })))
+    Ok(Json(json!({ "engines": allowed(app.rivetings.engines.status(&i.signins), &limits), "walled_off": rivet_engine::confinable().is_some() })))
 }
 
 async fn install(State(app): State<App>, headers: HeaderMap, UrlPath(engine): UrlPath<String>) -> Result<StatusCode, Error> {
@@ -1729,7 +1756,8 @@ pub(crate) mod tests {
         let (addr, code, data) = start_with("riveting-files", Some(1000));
         let auth = owner(&addr, &code);
         let a = [("Authorization", auth.as_str())];
-        let log = data.join("claude.log");
+        let log = data.with_extension("claude.log");
+        std::fs::write(&log, "").unwrap();
         let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
         program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='A red square.' RIVET_ENGINE_FAKE_LOG='{}'\nexec python3 '{}' claude ok \"$@\"\n", log.display(), py.display()));
         let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Travel", "model": "claude" }))).2;
