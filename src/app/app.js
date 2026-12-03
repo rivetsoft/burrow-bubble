@@ -95,6 +95,10 @@ const WEB = "rivet-cloud-web";
 // The look the person's computers sync (light or dark, the accent and the style), which Look's
 // From Your Computer follows; look.js reads it before the page draws.
 const SYNCED_LOOK = "rivet-cloud-synced-look";
+// The desktop colors the person's computers sent (look.js reads it), and whether this device
+// keeps a look of its own.
+const DESKTOPS = "rivet-cloud-desktops";
+const LOOK_OWN = "rivet-cloud-look-own";
 // The vault last open in Notes, to open again.
 const VAULT = "rivet-cloud-vault";
 
@@ -220,7 +224,9 @@ async function boot() {
   if (S.me.device.scope === "phone" && !path.startsWith("/app/")) return location.replace("/app/");
   if (path === "/pair") history.replaceState(null, "", "/");
   await loadWeb();
+  takeLook();
   loadLook();
+  loadDesktops();
   if (!shown(S.tab)) S.tab = (appsShown()[0] || { id: "prefs" }).id;
   await refresh();
   if (S.tab === "prefs" && S.wide) openPage(S.page || firstPage());
@@ -330,6 +336,25 @@ function follow(last) {
 }
 
 function onEvent(ev) {
+  // A computer's desktop changed its colors: kept, and worn at once when this device follows it.
+  if (ev.type === "desktop-look") {
+    const all = recall(DESKTOPS) || {};
+    all[ev.device] = { name: ev.name, colors: ev.colors, at: ev.at };
+    remember(DESKTOPS, all);
+    RivetLook.apply();
+    if (S.tab === "prefs" && S.page === "look") showPage();
+    return;
+  }
+  // The web app's settings changed on another of this person's devices: the look among them.
+  // Its own changes are already here.
+  if (ev.type === "web-settings") {
+    if (!S.me || ev.device === S.me.device.id) return;
+    for (const c of ev.changes || []) S.web[c.key] = c.value;
+    remember(WEB, S.web);
+    if ((ev.changes || []).some((c) => c.key === "look")) takeLook();
+    else draw();
+    return;
+  }
   const ov = S.ov;
   if (!ov) return;
   switch (ev.type) {
@@ -486,6 +511,69 @@ async function loadLook() {
   remember(SYNCED_LOOK, got);
   RivetLook.apply();
   if (S.tab === "prefs" && S.page === "look") showPage();
+}
+
+// The computers of this person's that have sent their desktop's colors, for Look's "Follow
+// NAME's Desktop". Kept here so the colors are there before the page draws next time.
+async function loadDesktops() {
+  const got = await api("GET", "/api/v1/look/desktops").catch(() => null);
+  if (!got) return;
+  const all = {};
+  for (const d of got.desktops || []) all[d.device] = { name: d.name, colors: d.colors, at: d.at };
+  if (JSON.stringify(all) === JSON.stringify(recall(DESKTOPS) || {})) return;
+  remember(DESKTOPS, all);
+  RivetLook.apply();
+  if (S.tab === "prefs" && S.page === "look") showPage();
+}
+
+// The person's look is kept on the server with the web app's other settings, and every device
+// of theirs wears it, unless a device keeps a look of its own (Look's switch, kept on the device).
+const lookOwn = () => recall(LOOK_OWN) === true;
+const lookText = () => {
+  const c = recall("rivet-cloud-colors") || {};
+  const text = (k) => {
+    try {
+      return localStorage.getItem(k) || "";
+    } catch (e) {
+      return "";
+    }
+  };
+  // A palette goes by its name: every device has the colors.
+  return JSON.stringify({ source: c.source || "", palette: (c.palette && c.palette.name) || "", accent: c.accent || "", secondary: c.secondary || "", tertiary: c.tertiary || "", surface_dark: c.surface_dark || "", surface_light: c.surface_light || "", tint: Boolean(c.tint), desktop: c.desktop || "", theme: text("rivet-cloud-theme"), style: text("rivet-cloud-look") });
+};
+// Sends this device's look to the person's others, after a change in Look.
+function sendLook() {
+  if (!S.me || guest() || lookOwn()) return;
+  const text = lookText();
+  if (text !== S.web.look) setWeb("look", text).catch((e) => toast(e.message));
+}
+// Wears the person's look here. A device that had a look before the person did gives them its own.
+function takeLook() {
+  if (!S.me || guest() || lookOwn()) return;
+  if (!S.web.look) {
+    if (recall("rivet-cloud-colors") || recall("rivet-cloud-synced-look")) sendLook();
+    return;
+  }
+  if (S.web.look === lookText()) return;
+  let l;
+  try {
+    l = JSON.parse(S.web.look);
+  } catch (e) {
+    return;
+  }
+  const scheme = RIVET_SCHEMES.find((p) => p.name === l.palette);
+  remember("rivet-cloud-colors", { source: l.source, palette: scheme ? { name: scheme.name, dark: scheme.dark, colors: scheme.colors } : null, accent: l.accent, secondary: l.secondary, tertiary: l.tertiary, surface_dark: l.surface_dark, surface_light: l.surface_light, tint: Boolean(l.tint), desktop: l.desktop });
+  try {
+    for (const [k, v] of [["rivet-cloud-theme", l.theme], ["rivet-cloud-look", l.style]]) v ? localStorage.setItem(k, v) : localStorage.removeItem(k);
+  } catch (e) {}
+  RivetLook.apply();
+  draw();
+  if (S.tab === "prefs" && S.page === "look") showPage();
+}
+// Turning the switch off takes the person's look, when they have one, or gives them this one.
+async function setLookOwn(own) {
+  remember(LOOK_OWN, own ? true : null);
+  if (!own) takeLook();
 }
 
 async function setWeb(key, value) {

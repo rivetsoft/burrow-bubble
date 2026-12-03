@@ -16,6 +16,7 @@ mod favicons;
 mod folders;
 mod http;
 mod integrations;
+mod look;
 mod mcp;
 mod merge;
 mod notes;

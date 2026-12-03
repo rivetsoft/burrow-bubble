@@ -919,17 +919,28 @@ PAGES.activity = async (box) => {
   if (!P.auditAll && audit.length > 12) put(box, h("div", { class: "ends pad-x" }, btn("Show All", "ghost", () => ((P.auditAll = true), showPage()))));
 };
 
+// Look: where the colors come from (the apps on your computer, a computer's desktop, a palette,
+// or an accent and a surface), light or dark, and Modern or Retro, with a preview of the colors
+// as they're used. Every change shows at once, here and on the person's other devices unless
+// this one keeps a look of its own.
 PAGES.look = async (box) => {
   const ch = RivetLook.choice();
-  const keep = (k, v) => {
+  const html = document.documentElement;
+  const store = (k, v) => {
     try {
       if (v == null || v === "") localStorage.removeItem(k);
       else localStorage.setItem(k, typeof v === "string" ? v : JSON.stringify(v));
     } catch (e) {}
     RivetLook.apply();
-    showPage();
   };
-  const colors = (change) => keep("rivet-cloud-colors", Object.assign({ source: ch.source, palette: ch.palette, accent: ch.accent }, change));
+  // Keeps a change, draws the page again, and sends the look to the person's other devices.
+  const keep = (k, v) => {
+    store(k, v);
+    showPage();
+    sendLook();
+  };
+  const now = () => ({ source: ch.source, palette: ch.palette, accent: ch.accent, secondary: ch.secondary, tertiary: ch.tertiary, surface_dark: ch.surface_dark, surface_light: ch.surface_light, tint: ch.tint, desktop: ch.desktop });
+  const colors = (change) => keep("rivet-cloud-colors", Object.assign(now(), change));
   const read = (k) => {
     try {
       return localStorage.getItem(k) || "";
@@ -940,36 +951,76 @@ PAGES.look = async (box) => {
   const seg = (label, opts, on, go) => h("div", { class: "seg", role: "group", "aria-label": label }, opts.map(([value, text]) => h("button", { type: "button", "aria-pressed": String(on === value), text, onclick: () => go(value) })));
   const setrow = (title, control, cls) => h("div", { class: "setrow " + (cls || "") }, [h("div", { class: "grow ttl", text: title }), control]);
   const accentName = (c) => (RIVET_ACCENTS.find((a) => a.color === (c || "").toLowerCase()) || { name: "" }).name;
+  const dark = html.dataset.theme === "dark";
+  const retro = html.dataset.look === "retro";
+
+  // Swatches to choose one color from: each { name, color, value, auto }, then any color. A
+  // swatch marked auto shows the color that's made when none is chosen.
+  const swatches = (label, list, on, key) => {
+    const known = list.some((s) => s.value === on);
+    const pick = h("input", { type: "color", "aria-label": label + ": any color", title: "Any color", value: on || list[0].color });
+    // While the picker is open the page isn't drawn again, which would close it.
+    pick.oninput = () => store("rivet-cloud-colors", Object.assign(now(), { [key]: pick.value }));
+    pick.onchange = () => colors({ [key]: pick.value });
+    const any = h("label", { class: "swatch any" + (known ? "" : " on") }, pick);
+    if (!known) any.style.setProperty("--c", on);
+    return h("div", { class: "swatches", role: "radiogroup", "aria-label": label }, list.map((s) => {
+      const b = h("button", { type: "button", class: "swatch" + (s.auto ? " auto" : "") + (s.rim ? " rim" : ""), role: "radio", "aria-checked": String(s.value === on), "aria-label": s.name, title: s.name, onclick: () => colors({ [key]: s.value }) });
+      b.style.setProperty("--c", s.color);
+      return b;
+    }).concat(any));
+  };
+  const accents = RIVET_ACCENTS.map((a) => ({ name: a.name, color: a.color, value: a.color }));
+
+  // The colors as they're used: each surface a step above the last with text on it, and on the
+  // top one a button in each of the three colors.
+  const level = (name, cls, inner) => h("div", { class: "lp " + cls }, [h("div", { class: "lp-words" }, [h("span", { class: "lp-n", text: name }), h("span", { class: "lp-t", text: "Text" }), h("span", { class: "lp-m", text: "Muted" })]), inner]);
+  const pill = (cls, text) => h("span", { class: "lp-btn " + cls, text });
+  const top = h("div", { class: "lp lp-pop" }, [
+    h("div", { class: "lp-words" }, [h("span", { class: "lp-n", text: "Pop-up" })]),
+    h("div", { class: "lp-row" }, [pill("a", "Primary"), pill("b", "Secondary"), pill("c", "Tertiary")]),
+    h("div", { class: "lp-row" }, [pill("o", "Button"), h("span", { class: "switch", "aria-checked": "true" }, h("span")), h("span", { class: "lp-link", text: "A link" }), h("span", { class: "chip accent", text: "Tag" })]),
+  ]);
+  put(box, intro("", guest() || lookOwn() ? "How Rivet Cloud looks on this device." : "How Rivet Cloud looks on your devices."));
+  put(box, h("div", { class: "lookprev", role: "img", "aria-label": "The colors as they're used" }, level("Base", "lp-base", level("Card", "lp-card", level("Panel", "lp-panel", top)))));
 
   // Where the colors come from, and a line on what that gives.
   const APP = { "rivet-notes": "Rivet Notes", "rivet-edit": "Rivet Edit", "rivet-terminal": "Rivet Terminal" };
   const s = ch.synced;
   const parts = [s.theme === "light" ? "light" : s.theme === "dark" ? "dark" : "", s.style === "retro" ? "Retro" : s.style === "modern" ? "Modern" : "", s.accent ? (accentName(s.accent) ? "a " + accentName(s.accent).toLowerCase() + " accent" : "its own accent") : ""].filter(Boolean);
+  const desktops = Object.entries(ch.desktops).filter(([, d]) => d && d.colors).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
+  const on = ch.source === "desktop" ? "desktop:" + ch.desktop : ch.source;
   const note = {
     computer: ch.has ? "As " + (APP[s.app] || "Rivet") + " on your computer: " + parts.join(", ") + "." : "Turn on Sync settings with Rivet Cloud in Rivet Notes, Rivet Edit or Rivet Terminal to use their look here.",
+    desktop: "The colors of that computer's desktop. They change here when its wallpaper does.",
     palette: "The color schemes every Rivet app offers. Each sets light or dark too.",
-    accent: "Light or dark, and an accent.",
+    accent: "Light or dark, an accent and a surface color.",
   }[ch.source];
-  put(box, intro("", "How Rivet Cloud looks on this device."));
-  const rows = [
-    h("div", { class: "setrow stack-row" }, [h("div", { class: "ttl", text: "Colors" }), seg("Colors", [["computer", "From Your Computer"], ["palette", "A Palette"], ["accent", "An Accent"]], ch.source, (v) => colors({ source: v, palette: v === "palette" ? ch.palette || { name: RIVET_SCHEMES[0].name, dark: RIVET_SCHEMES[0].dark, colors: RIVET_SCHEMES[0].colors } : ch.palette })), h("p", { class: "pnote", text: note })]),
-  ];
+  const sources = [["computer", "From Your Computer"]].concat(desktops.map(([id, d]) => ["desktop:" + id, "Follow " + d.name + "’s Desktop"]), [["palette", "A Palette"], ["accent", "An Accent"]]);
+  const choose = (v) => {
+    if (v.startsWith("desktop:")) return colors({ source: "desktop", desktop: v.slice(8) });
+    colors({ source: v, palette: v === "palette" ? ch.palette || { name: RIVET_SCHEMES[0].name, dark: RIVET_SCHEMES[0].dark, colors: RIVET_SCHEMES[0].colors } : ch.palette });
+  };
+  const rows = [h("div", { class: "setrow stack-row" + (sources.length > 3 ? " tall" : "") }, [h("div", { class: "ttl", text: "Colors" }), seg("Colors", sources, on, choose), h("p", { class: "pnote", text: note })])];
   if (ch.source === "accent" || (ch.source === "computer" && !s.theme)) rows.push(setrow("Light or dark", seg("Light or dark", [["", "Auto"], ["light", "Light"], ["dark", "Dark"]], read("rivet-cloud-theme"), (v) => keep("rivet-cloud-theme", v))));
   if (ch.source === "accent") {
-    const on = ch.accent || "#d53f8c";
-    rows.push(
-      setrow(
-        "Accent",
-        h("div", { class: "swatches", role: "radiogroup", "aria-label": "Accent" }, RIVET_ACCENTS.map((a) => {
-          const b = h("button", { type: "button", class: "swatch", role: "radio", "aria-checked": String(a.color === on), "aria-label": a.name, title: a.name, onclick: () => colors({ accent: a.color }) });
-          b.style.setProperty("--c", a.color);
-          return b;
-        })),
-        "wrap",
-      ),
-    );
+    const accent = ch.accent || "#d53f8c";
+    const made = RivetLook.madeRoles(accent);
+    rows.push(setrow("Accent", swatches("Accent", accents, accent, "accent"), "wrap"));
+    for (const [i, key, label] of [[0, "secondary", "Secondary"], [1, "tertiary", "Tertiary"]]) rows.push(setrow(label, swatches(label, [{ name: "From the accent", color: made[i], value: "", auto: true }].concat(accents), ch[key], key), "wrap"));
+    const usual = RivetLook.USUAL[dark ? 0 : 1];
+    const key = dark ? "surface_dark" : "surface_light";
+    rows.push(setrow("Surface", swatches("Surface", RIVET_SURFACES[dark ? "dark" : "light"].map((x) => ({ name: x.name, color: x.color || usual, value: x.color || "", rim: true })), ch[key], key), "wrap"));
+    rows.push(setrow("Tint the surface with the accent", switchBtn(ch.tint, "Tint the surface with the accent", (v) => colors({ tint: v }))));
   }
-  if (!(ch.source === "computer" && s.style)) rows.push(setrow("Style", seg("Style", [["modern", "Modern"], ["retro", "Retro"]], document.documentElement.dataset.look, (v) => keep("rivet-cloud-look", v))));
+  if (!(ch.source === "computer" && s.style)) rows.push(setrow("Style", seg("Style", [["modern", "Modern"], ["retro", "Retro"]], retro ? "retro" : "modern", (v) => keep("rivet-cloud-look", v))));
+  // A guest has no Rivet Cloud of their own to keep a look in, so theirs is this device's.
+  if (!guest()) {
+    rows.push(h("div", { class: "setrow" }, [
+      h("div", { class: "grow" }, [h("div", { class: "ttl", text: "Keep this device’s look to itself" }), h("div", { class: "sub", text: lookOwn() ? "Your other devices keep the look you set on them." : "Off, a change here shows on your other devices too." })]),
+      switchBtn(lookOwn(), "Keep this device’s look to itself", (v) => setLookOwn(v).then(showPage)),
+    ]));
+  }
   put(box, h("div", { class: "boxed" }, rows));
 
   // The palettes, as tiles in their own colors, under a filter.
