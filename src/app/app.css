@@ -1253,9 +1253,13 @@ body:has(.todos.phone .tqa) #toast { bottom: calc(150px + env(safe-area-inset-bo
 .edpop button { display: flex; align-items: baseline; gap: 8px; text-align: left; border: 0; background: none; color: var(--fg); font-size: 14px; padding: 7px 10px; border-radius: var(--r-sm); }
 .edpop button .sub { color: var(--weak); font-size: 12px; margin-left: auto; }
 .edpop button[aria-selected="true"] { background: var(--tint); color: var(--link); }
-/* The formatting bar sits on the keyboard on a phone, and below the note on a computer with touch. */
+/* The formatting bar sits on the keyboard on a touch screen, and heads the note with a mouse. */
 .edbar { position: fixed; left: 0; right: 0; bottom: var(--kb, 0px); z-index: 50; display: flex; justify-content: space-around; gap: 2px; padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); background: var(--chrome); border-top: var(--line-w) solid var(--line); }
 .edbar[hidden] { display: none; }
+.edbar.inline { position: static; flex: none; justify-content: flex-start; padding: 4px 12px; border-top: 0; border-bottom: var(--line-w) solid var(--line); }
+.wide .edbar.inline { padding: 4px 24px; }
+.edbar.inline button { flex: none; width: 40px; height: 34px; }
+.edbar.inline button:hover { background: var(--btn); }
 .edbar button { flex: 1; max-width: 64px; height: 42px; border: 0; background: none; color: var(--fg); border-radius: var(--r-sm); display: flex; align-items: center; justify-content: center; }
 .edbar button:active { background: var(--btn); }
 body.editing .tabs { display: none; }

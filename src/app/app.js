@@ -1742,7 +1742,9 @@ app.addEventListener("click", async (e) => {
   }
   if (act === "note") {
     S.noteFrom = null;
-    return openNote(S.vault, el.dataset.path);
+    // With a mouse the note opens ready to type in. With touch that would raise the keyboard over a
+    // note someone may only want to read, so the pencil or a tap in the text starts it.
+    return openNote(S.vault, el.dataset.path).then(() => !edTouch() && !ED.focused && S.note && S.note.path === el.dataset.path && edWrite());
   }
   if (act === "vault-new") return newVault();
   if (act === "push-on" || act === "push-off") return setPush(act === "push-on");

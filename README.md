@@ -151,7 +151,10 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
   Changes save 0.9 seconds after typing stops, on the version they were made on, and the header
   says how syncing is going in the words every Rivet app uses. When both devices changed the same
   lines, this device's text is kept beside the note as a conflict copy, and a banner opens it. On a
-  phone a formatting bar sits above the keyboard. It's plain JavaScript with no editor library.
+  phone a formatting bar sits above the keyboard. With a mouse, a note chosen from the list opens with
+  the cursor at its end and the formatting bar over it, so typing works at once; with touch it opens
+  to read, and Edit Note (the pencil in its header) or a tap in the text starts writing. A note
+  shared to read says To read in its header. It's plain JavaScript with no editor library.
 - **Todos**: an app of its own in the web app, beside Notes, and the Todos row at the top of a
   vault's notes opens it on that vault. It gathers the todos in one vault, or in all of them, as
   Rivet Notes' Todos page does: tasks tagged `#task` (or the todo tags Rivet Notes syncs), with
