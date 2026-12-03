@@ -19,7 +19,7 @@ function pages() {
     ["integrations", "Integrations", "link", !g],
     ["dav", "Calendars and contacts", "cal", !g || S.lent.includes("calendar") || S.lent.includes("contacts")],
     ["start", "Start page", "globe", !g],
-    ["agents", "AI agents", "key", !g],
+    ["agents", "AI access", "key", !g],
     ["activity", "Activity", "clock", true],
     ["look", "Look", "palette", true],
     ["about", "About", "info", true],
@@ -654,10 +654,38 @@ function rightsBoxes(rights) {
 const ticked = (box) => [...box.querySelectorAll("input:checked")].map((i) => i.value);
 
 // AI agents: the switch, the agents let in, and tokens made by hand.
+// AI access: what AI may read, for each app and each vault, calendar, address book and bookmark
+// group, then the AI agents let in through /mcp. The server keeps the switches with the items
+// and checks them on every read, so this page only shows and changes them.
+const AI_APPS = [
+  ["notes", "Notes", "note", "folder"],
+  ["calendar", "Calendars", "cal", "cal"],
+  ["contacts", "Contacts", "people", "people"],
+  ["bookmarks", "Bookmarks", "globe", "globe"],
+];
+
+function aiRows(state, app, icon) {
+  const sw = state.apps[app] || { on: false };
+  const off = full() ? null : "Change this on a computer.";
+  const rows = [row("spark", "Allow AI providers to access my data", null, off, switchBtn(sw.on, "Allow AI providers to access my data", (on) => act(() => api("PUT", "/api/v1/ai/" + app, { on })), !full()))];
+  for (const it of state.items[app] || []) {
+    if (it.memories) {
+      rows.push(row(icon, it.name, null, "Your Rivets always read their memories here. AI agents never do.", switchBtn(true, "AI can read " + it.name, () => {}, true)));
+      continue;
+    }
+    rows.push(row(icon, it.name || "Bookmarks", it.ai ? null : chip("Hidden from AI"), null, switchBtn(it.ai, "AI can read " + (it.name || "Bookmarks"), (on) => act(() => api("PUT", "/api/v1/ai/" + app + "/" + encodeURIComponent(it.id), { on })), !full())));
+  }
+  return rows;
+}
+
 PAGES.agents = async (box) => {
-  const got = await api("GET", "/api/v1/agents");
-  put(box, intro("", "Agents such as Claude or ChatGPT can read and change your notes through " + location.origin + "/mcp. Each one asks you here first, and gets only what you tick.", full() && got.on ? btn("", "", () => ((P.form = "ag"), (P.made = null), showPage()), { html: I("plus") + "Make an Agent Token" }) : null));
-  put(box, list([row("key", "Let AI agents use my data", null, full() ? null : "Change this on a computer.", switchBtn(got.on, "Let AI agents use my data", (on) => act(() => api("PUT", "/api/v1/agents/access", { on })), !full()))]));
+  const [state, got] = await Promise.all([api("GET", "/api/v1/ai"), api("GET", "/api/v1/agents")]);
+  put(box, intro("", "Your Rivets and the AI agents you let in read only what's turned on here."));
+  AI_APPS.forEach(([app, label, , icon], n) => {
+    if (!(state.items[app] || []).length) return;
+    put(box, heading(label, n), list(aiRows(state, app, icon)));
+  });
+  put(box, intro("AI agents", "Agents such as Claude or ChatGPT reach what's turned on above through " + location.origin + "/mcp, each with only what you tick.", full() ? btn("", "", () => ((P.form = "ag"), (P.made = null), showPage()), { html: I("plus") + "Make an Agent Token" }) : null, 1));
   if (P.form === "ag") {
     const name = input({ placeholder: "Claude Code", required: true });
     const rights = rightsBoxes(got.rights);

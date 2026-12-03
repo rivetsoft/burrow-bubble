@@ -1035,11 +1035,11 @@ function vaultPicker() {
   const v = vaultOf(S.vault);
   const list = S.notes.lists[S.vault];
   const count = list ? (list.length === 1 ? "1 note" : list.length + " notes") : "";
-  const from = v && v.share ? "from " + v.by + (v.read_only ? ", to read" : "") : "";
+  const from = v && v.share ? "from " + v.by + (v.read_only ? ", to read" : "") : v && v.ai === false ? "Hidden from AI" : "";
   let h = '<div class="vpick"><button class="vpick-btn" data-act="vault-menu" aria-haspopup="menu" aria-expanded="' + Boolean(S.vaultMenu) + '" title="Switch vaults"><span class="titles"><span class="vname"><span class="ell">' + esc(v ? v.name : "Notes") + "</span>" + I("down", "sm") + '</span><span class="muted ell">' + esc([count, from].filter(Boolean).join(" · ")) + "</span></span></button>";
   if (!S.vaultMenu) return h + "</div>";
   const vaults = S.notes.vaults || [];
-  const row = (x) => '<button class="vrow" role="menuitemradio" aria-checked="' + (keyOf(x) === S.vault) + '" data-act="vault" data-vault="' + esc(keyOf(x)) + '">' + I(x.share ? "share" : "folder", "sm") + '<span class="ell grow">' + esc(x.name) + (x.share ? '<span class="sub"> from ' + esc(x.by) + "</span>" : "") + '</span><span class="sub tnum">' + x.notes + "</span></button>";
+  const row = (x) => '<button class="vrow" role="menuitemradio" aria-checked="' + (keyOf(x) === S.vault) + '" data-act="vault" data-vault="' + esc(keyOf(x)) + '">' + I(x.share ? "share" : "folder", "sm") + '<span class="ell grow">' + esc(x.name) + (x.share ? '<span class="sub"> from ' + esc(x.by) + "</span>" : x.ai === false ? '<span class="sub"> · Hidden from AI</span>' : "") + '</span><span class="sub tnum">' + x.notes + "</span></button>";
   const mine = vaults.filter((x) => !x.share), theirs = vaults.filter((x) => x.share);
   h += '<div class="vmenu" role="menu" aria-label="Vaults">' + mine.map(row).join("");
   if (theirs.length) h += '<div class="vmenu-hd">Shared with me</div>' + theirs.map(row).join("");
@@ -1119,7 +1119,7 @@ function markList() {
     const links = g.links.filter((l) => !q || [l.title, l.url, l.note, (l.tags || []).join(" ")].join(" ").toLowerCase().includes(q));
     if (!links.length) return;
     shown += links.length;
-    const from = share ? "Shared by " + share.by + (share.access === "edit" ? "" : ", read only") : "";
+    const from = share ? "Shared by " + share.by + (share.access === "edit" ? "" : ", read only") : g.ai === false ? "Hidden from AI" : "";
     h += '<section class="group"><div class="hd c' + (gi % 4) + '"><span class="t">' + esc((g.icon ? g.icon + " " : "") + (g.name || "Bookmarks")) + '</span><span class="sub">' + (from ? esc(from) + " · " : "") + links.length + '</span></div><div class="boxed">';
     for (const l of links) {
       const title = l.title || l.url;

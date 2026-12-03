@@ -220,9 +220,12 @@ async fn vaults(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value
     )?;
     let mut list: Vec<Value> = stmt.query_map([&instance], |r| Ok(json!({ "name": r.get::<_, String>(0)?, "notes": r.get::<_, i64>(1)?, "version": r.get::<_, i64>(2)? })))?.collect::<Result<_, _>>()?;
     drop(stmt);
+    for v in &mut list {
+        v["ai"] = json!(crate::ai::allowed(db, &cloud.data, &instance, "notes", v["name"].as_str().unwrap_or_default()));
+    }
     if !instance.is_empty() && take_in_memories(&cloud, &instance).is_ok() {
         let notes: i64 = db.query_row("SELECT COUNT(*) FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0", params![instance, MEMORIES], |r| r.get(0))?;
-        list.push(json!({ "name": MEMORIES, "notes": notes, "version": version(db, &instance, MEMORIES)?, "memories": true, "read_only": who.scope != Scope::Full }));
+        list.push(json!({ "name": MEMORIES, "notes": notes, "version": version(db, &instance, MEMORIES)?, "memories": true, "read_only": who.scope != Scope::Full, "ai": true }));
     }
     let mut stmt = db.prepare(
         "SELECT s.id, s.thing, s.access, p.name, (SELECT COUNT(*) FROM note_files f WHERE f.instance = s.instance AND f.vault = s.thing AND f.deleted = 0 AND f.path LIKE '%.md'),

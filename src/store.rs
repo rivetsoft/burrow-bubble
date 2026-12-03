@@ -231,6 +231,17 @@ pub const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX shares_person ON shares (person);
     ALTER TABLE invites ADD COLUMN share TEXT;",
+    // 12: AI access (ai.rs). A vault's own switch, NULL until the person sets it, and each app's
+    // switch, which items without their own follow. agent_access (9) is no longer read: what AI
+    // agents reach is these switches.
+    "ALTER TABLE note_vaults ADD COLUMN ai INTEGER;
+    CREATE TABLE ai_apps (
+        instance TEXT NOT NULL,
+        app TEXT NOT NULL,
+        allowed INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (instance, app)
+    );",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {
