@@ -650,8 +650,17 @@ PAGES.shares = async (box) => {
 // pasted back.
 const SIGNING = {};
 let PROVIDERS = [];
+// The providers whose models are listed open, by id.
+const MODELS_OPEN = {};
 
 function providerEvent(ev) {
+  if (ev.type === "engine" && ev.models) {
+    for (const list of [PROVIDERS, (S.ov && S.ov.engines) || []]) {
+      const e = list.find((p) => p.id === ev.engine);
+      if (e) e.models = ev.models;
+    }
+    if (S.tab !== "prefs") draw();
+  }
   const name = (PROVIDERS.find((p) => p.id === ev.engine) || { name: PROVIDER_NAMES[ev.engine] || ev.engine }).name;
   if (ev.type === "engine" && ev.error) P.error = name + " couldn't be installed on the server. Its log has the details.";
   if (ev.type === "sign-in" && (ev.state === "starting" || ev.state === "waiting")) SIGNING[ev.engine] = Object.assign({}, SIGNING[ev.engine], ev);
@@ -703,9 +712,28 @@ PAGES.providers = async (box) => {
         };
       } else more.onsubmit = (e) => e.preventDefault();
     }
-    return row("spark", p.name, p.installed && p.signed_in && !busy ? chip("Signed in", "ok") : null, sub, acts, more);
+    const r = row("spark", p.name, p.installed && p.signed_in && !busy ? chip("Signed in", "ok") : null, sub, acts, more);
+    if (p.installed && (p.models || []).length) modelSwitches(r, p);
+    return r;
   })));
 };
+
+// Under an installed provider: "Models · 4 of 5 on", opening a switch for each model. A model
+// that's off is offered in no picker; the server says which one can't be turned off, and why.
+function modelSwitches(r, p) {
+  const open = !!MODELS_OPEN[p.id];
+  const on = p.models.filter((m) => m.on !== false).length;
+  const fold = h("button", { type: "button", class: "rv-fold small", "aria-expanded": String(open), html: I(open ? "down" : "next", "sm") + "Models · " + on + " of " + p.models.length + " on", onclick: () => ((MODELS_OPEN[p.id] = !open), showPage()) });
+  put(r.querySelector(".grow"), h("span", { class: "block" }, fold));
+  if (!open) return;
+  const set = (m, want) => act(() => api("PUT", "/api/v1/riveting/engines/" + p.id + "/models/" + encodeURIComponent(m.id), { on: want }));
+  put(r, h("div", { class: "pmodels", role: "group", "aria-label": p.name + " models" }, p.models.map((m) => {
+    const lit = m.on !== false;
+    const sw = switchBtn(lit, m.name, (want) => set(m, want), !full() || (lit && !!m.locked));
+    if (lit && m.locked) sw.title = m.locked;
+    return h("div", { class: "pmodel" }, [h("span", { class: "grow" }, [m.name, m.older ? h("span", { class: "muted small", text: " · older" }) : null]), sw]);
+  })));
+}
 
 // A list of things made for another app or browser, each revoked from a computer after a
 // second click.

@@ -622,6 +622,10 @@ button.ft-crumb:hover { background: var(--faint); }
 .prow.sure { background: rgba(224, 27, 36, .08); }
 .prow.sure .ttl { color: var(--bad); }
 .pedit { flex-basis: 100%; padding: 4px 0 4px 48px; }
+.prow .rv-fold.small { margin: 4px 0 0 -6px; }
+.pmodels { flex-basis: 100%; padding: 0 0 4px 48px; }
+.pmodel { display: flex; align-items: center; gap: 12px; padding: 7px 0; border-top: var(--line-w) solid var(--line); }
+.pmodel .switch { transform: scale(.85); transform-origin: right center; }
 .pedit .row { flex-wrap: wrap; }
 .pedit .input { flex: 1; min-width: 180px; }
 .stack-s > * + * { margin-top: 6px; }

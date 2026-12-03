@@ -5,8 +5,8 @@
 // rooms and memories needs a computer's pairing, as it does on the server.
 
 const DETAILS = "rivet-cloud-details";
-// The providers and their models, as the server lists them.
-const MODELS = () => ((S.ov && S.ov.engines) || []).map((e) => [e.id, e.name, e.models || []]);
+// The providers and their models that are on, as the server lists them.
+const MODELS = () => ((S.ov && S.ov.engines) || []).map((e) => [e.id, e.name, (e.models || []).filter((m) => m.on !== false)]);
 const REPLIES = [["", "Like the other Rivets"], ["stream", "As they're written"], ["wait", "When finished"]];
 const FACE_COLORS = ["#e9dee5", "#e07aab", "#fff270", "#3ecf9a", "#40a3ca"];
 const REACTIONS = [["👍", "Thumbs up"], ["❤", "Heart"], ["😂", "Laugh"], ["🎉", "Party"], ["👀", "Eyes"], ["🙏", "Thanks"], ["✅", "Done"], ["🤔", "Thinking"]];
@@ -673,7 +673,7 @@ function rvModelName(setting) {
   }
   const e = MODELS().find(([id]) => id === f.p);
   if (!e) return setting;
-  const m = f.model && e[2].find((x) => x.id === f.model);
+  const m = f.model && mpFind(f.p, f.model);
   return m ? m.name : f.model || e[1];
 }
 
