@@ -72,9 +72,26 @@ const rtOutcome = (run) => {
   return '<span class="chip ' + cls + '">' + esc(label) + "</span>";
 };
 
-function rtCount(rivet) {
-  const n = RT.list ? RT.list.routines.filter((r) => r.rivet === rivet).length : 0;
-  return n ? n + (n === 1 ? " routine" : " routines") : '<span class="muted">None</span>';
+// A Rivet's routines in its details: each with its schedule and next run, a switch that pauses
+// it, a click that opens its runs in the Routines view, and Edit on a computer; then Add a
+// Routine and See All Routines.
+function rtSide(r) {
+  const list = RT.list ? RT.list.routines.filter((x) => x.rivet === r.id) : [];
+  const can = computer();
+  const rows = list.map((x) => {
+    const next = x.paused ? "Paused" : x.next ? "Next: " + rtWhen(x.next) : "It ran once";
+    return (
+      '<div class="rt-srow' + (x.paused ? " paused" : "") + '"><button class="rt-sopen" data-act="rt-side" data-id="' + esc(x.id) + '" data-rivet="' + esc(r.id) + '" title="Show its runs">' +
+      '<span class="ttl ell">' + esc(x.name) + '</span><span class="sub ell">' + esc(x.words) + '</span><span class="sub ell tnum">' + esc(next) + "</span></button>" +
+      (can ? '<button class="btn ghost icon rt-sedit" data-act="rt-edit" data-id="' + esc(x.id) + '" title="Edit" aria-label="Edit ' + esc(x.name) + '">' + I("edit", "sm") + "</button>" : "") +
+      '<button type="button" class="switch" role="switch" data-act="rt-pause" data-id="' + esc(x.id) + '" aria-checked="' + !x.paused + '" aria-label="Run ' + esc(x.name) + ' on its schedule" title="' + (x.paused ? "Paused: turn on to run it on its schedule again" : "On: turn off to pause it") + '"><span></span></button></div>'
+    );
+  });
+  const none = '<p class="rt-snone">None yet. A routine is an instruction this Rivet runs on a schedule, such as every weekday at 9:00.' + (can ? "" : " Add one from a paired computer.") + "</p>";
+  return (
+    '<section class="rt-side" aria-label="Routines"><div class="rv-sec-hd">Routines</div><div class="rt-sbox">' + (list.length ? rows.join("") : none) +
+    '<div class="rt-sfoot">' + (can ? '<button class="btn small" data-act="rt-new">' + I("plus", "sm") + "Add a Routine</button>" : "") + '<span class="grow"></span><button class="btn ghost small rt-all" data-act="rt-all">See All Routines</button></div></div></section>'
+  );
 }
 
 // --- The view ----------------------------------------------------------------------------------
@@ -179,6 +196,9 @@ function rtRunLine(i, l) {
 }
 
 function rtShow() {
+  // From the details sheet, its history entry becomes the chat's, so Back doesn't reopen it.
+  if (RV.sheet && history.state && history.state.details) history.replaceState({ conv: S.conv }, "");
+  RV.sheet = false;
   if (S.wide) (S.tab = "rivets"), (RV.view = "routines");
   else (S.tab = "routines"), (S.conv = null);
   draw();
@@ -207,6 +227,10 @@ async function rtClick(act, el) {
   if (act === "rt-new") return routineWindow(null, null);
   if (act === "rt-hook-new") return hookWindow(null);
   if (act === "rt-for") return (RT.rivet = el.dataset.rivet), rtShow();
+  if (act === "rt-all") return (RT.rivet = ""), rtShow();
+  if (act === "rt-side") return (RT.rivet = el.dataset.rivet), (RT.open[id] = true), rtShow();
+  if (act === "rt-edit" && r) return routineWindow(r, null);
+  if (act === "rt-pause" && r) return api("PATCH", "/api/v1/riveting/routines/" + encodeURIComponent(id), { paused: !r.paused }).then(rtChanged, fail);
   if (act === "rt-show") return (RT.rivet = ""), (RT.open[el.dataset.run.split(":")[1]] = true), rtShow();
   if (act === "rt-chat") return rtOpenRun(el.dataset.rivet, +el.dataset.line);
   if (act === "rt-review" && p) return routineWindow(null, p);

@@ -1106,6 +1106,24 @@ body:has(.todos.phone .tqa) #toast { bottom: calc(150px + env(safe-area-inset-bo
 .rv-prop-v { flex: 1; min-width: 0; text-align: right; color: var(--strong); }
 .rv-prop .i { flex: none; color: var(--weak); }
 .rv-soul-at { position: relative; }
+/* A Rivet's routines in its details: a row each with its schedule, next run, Edit and a switch. */
+.rv-sec-hd { font-size: 13px; font-weight: 650; color: var(--strong); margin: 0 0 6px 2px; }
+.rt-sbox { border: var(--line-w) solid var(--line); border-radius: var(--r-md); background: var(--faint); }
+.rt-sbox > * + * { border-top: var(--line-w) solid var(--line); }
+.rt-srow { display: flex; align-items: center; gap: 4px; padding-right: 10px; }
+.rt-sopen { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 8px 10px; border: 0; background: none; color: var(--fg); text-align: left; border-radius: var(--r-md) 0 0 var(--r-md); }
+.rt-sopen:hover { background: var(--btn-h); }
+.rt-sopen .ttl { font-size: 14px; font-weight: 600; color: var(--strong); max-width: 100%; }
+.rt-sopen .sub { font-size: 12.5px; max-width: 100%; }
+.rt-srow.paused .ttl { color: var(--weak); }
+.rt-sedit { flex: none; width: 32px; min-height: 32px; padding: 0; color: var(--weak); }
+.rt-srow .switch { transform: scale(.85); transform-origin: right center; }
+.rt-snone { margin: 0; padding: 10px; font-size: 13px; color: var(--weak); }
+.rt-sfoot { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+.rt-sfoot .btn { min-height: 32px; padding: 0 10px; font-size: 13.5px; }
+.rt-all.btn { color: var(--link); }
+[data-look="retro"] .rt-sbox { border: var(--line-w) solid var(--outline); border-radius: var(--r-xs); }
+[data-look="retro"] .rv-sec-hd { font-family: var(--mono); }
 .rv-pop-back { position: fixed; inset: 0; z-index: 20; }
 .rv-pop { position: absolute; z-index: 21; left: -6px; right: -6px; top: calc(100% + 6px); padding: 12px; background: var(--pop); border: var(--line-w) solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow); }
 .rv-pop-hd { font-weight: 600; color: var(--strong); margin-bottom: 8px; }
