@@ -28,6 +28,8 @@ serde_json = "1"
 # Riveting on the server: the same Rivets, rooms, board and memory as the window, and the engines.
 rivet-team = { path = "../../crates/rivet-team" }
 rivet-engine = { path = "../../crates/rivet-engine" }
+# The Rivets' computers: the providers that run them and the tools their engines get.
+rivet-computer = { path = "../../crates/rivet-computer" }
 # Calendars and contacts: the XML /dav reads, and the phone's agenda from the same .ics folders
 # Rivet Calendar keeps.
 rivet-cal = { path = "../../crates/rivet-cal" }
