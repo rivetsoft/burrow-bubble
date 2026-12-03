@@ -50,6 +50,7 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .merge(crate::riveting::routes())
         .merge(crate::routines::routes())
         .merge(crate::integrations::routes())
+        .merge(crate::computers::routes())
         .merge(crate::app::routes())
         .merge(crate::push::routes())
         .merge(crate::people::routes())

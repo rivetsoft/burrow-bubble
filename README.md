@@ -613,7 +613,13 @@ curl -H "$A" "$S/api/v1/riveting/chats/chat:nova/lines?from=0"
 
 Off unless you set it up. A server without it runs exactly as before, and no Rivet has a computer.
 
-Set up, each Rivet whose Computer you turn on gets a Linux computer of its own beside the
+A Rivet's computer runs in one of two places, which the owner chooses in Preferences, under
+Computers: **This server**, in a rootless Podman beside Rivet Cloud, or **Boat**, a virtual
+machine in your own Boat account. Boat is the one we recommend, because a computer there takes
+none of the server's memory or processors; This server is the default when its Podman is set up.
+Computers made in one place stay there when you switch, and new ones are made in the other.
+
+Set up on this server, each Rivet whose Computer you turn on gets a Linux computer of its own beside the
 server: a container with its own home folder, capped memory, processors and processes, and the
 internet unless you turn that off. It holds none of your files, shares no folder with the server,
 and can't reach programs on the server's own address. It stops after 10 minutes with nothing to do
@@ -677,6 +683,48 @@ there, it removes nothing.
 
 Check a setup end to end with `apps/rivet-cloud/tests/computers-live.sh`, which makes a scratch
 server, a Rivet and its computer, runs its tools, and confirms nothing is left behind.
+
+### At Boat
+
+Rivetsoft doesn't host computers. [Boat](https://boat.dev) runs them in your own account and bills
+you for them directly, by the second while one runs. Each is a virtual machine with Rivet's apps
+installed on first start, as `rivet-computer`'s `image/bootstrap.sh` says, with no provider or
+sign-in in it.
+
+1. Set `RIVET_CLOUD_SECRET_KEY` (Coolify makes one). The Boat key is encrypted with it on the
+   server and never shown again, so without it the form can't keep a key.
+2. Make a key with Boat's command. The `network.write` action lets the server close each computer
+   to incoming connections as it makes it; without it, Boat leaves them open and the server
+   removes each one again:
+
+   ```sh
+   boat api-key create rivet-cloud --ttl never --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.delete-own,exec,network.write
+   ```
+3. On a paired computer, open Preferences, then Computers, choose Add Key and paste it. The server
+   checks it with Boat before keeping it. Then choose Use Boat.
+
+Only the owner sees the page, and only from a browser paired as a computer. The key never goes to
+a Rivet, its provider or a computer, and isn't in any log or answer.
+
+**Limits.** `RIVET_CLOUD_BOAT_RUNNING` is how many run at Boat at once (4), and
+`RIVET_CLOUD_BOAT_SIZE` their size, `small`, `default` or `large` as Boat names them (`small`). A
+computer at Boat stops after an hour unused, and Boat's own timer stops it two hours after the
+server last heard from it, so one is never left running if the server goes away.
+
+**Boat's 14 days.** Boat may remove a computer unused for 14 days, with its files. With Keep unused
+computers on (the default), the server wakes each one for about a minute every 10 days, which Boat
+bills for; a Rivet's details say when it was last kept alive. It never wakes a computer whose Rivet
+is gone, is archived or has its Computer off. If Boat removed one anyway, the Rivet's next tool call
+says so and makes it again from scratch.
+
+**Removing the key.** Remove asks first: Remove Key Only stops your Rivets' computers and leaves them
+in your Boat account, where Boat removes them after 14 days unused; Remove Key and Computers removes
+them at Boat too.
+
+Check a key end to end with `apps/rivet-cloud/tests/boat-live.sh KEYFILE` (or `BOAT_API_KEY` set),
+which makes a computer at Boat, runs commands and writes a file in it, stops and starts it,
+confirms it's closed to incoming connections, and removes it. It spends a little of the account's
+time.
 
 ## What it keeps
 

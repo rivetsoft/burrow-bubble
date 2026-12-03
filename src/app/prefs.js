@@ -14,7 +14,7 @@ let P = { form: "", made: null, sure: "", edit: "", error: "", pairing: null, fr
 const SECTIONS = [["you", "You"], ["data", "Your data"], ["ai", "AI"], ["server", "Server"]];
 
 function pages() {
-  const g = guest(), full = S.me.device.scope === "full";
+  const g = guest(), full = S.me.device.scope === "full", owner = full && S.me.person.role === "owner";
   return [
     ["look", "Look", "palette", true, "you", "theme dark light colors palette accent wallpaper retro modern style"],
     ["devices", "Devices", "computer", true, "you", "pair phone computer browser code sign out forget"],
@@ -27,6 +27,7 @@ function pages() {
     ["integrations", "Integrations", "link", !g, "ai", "tools mcp 1password composio activepieces keys"],
     ["agents", "AI access", "key", !g, "ai", "agents mcp token chatgpt claude rivets read notes calendar bookmarks"],
     ["people", "People", "people", true, "server", "teammates invite guests owner admin storage limits"],
+    ["computers", "Computers", "computer", owner, "server", "rivets boat podman key service recommended keep alive where run"],
     ["activity", "Activity", "clock", true, "server", "audit log history"],
     ["about", "About", "info", true, "server", "version server"],
   ].filter((p) => p[3]);
@@ -992,6 +993,63 @@ PAGES.look = async (box) => {
     t.style.setProperty("--edge", RivetLook.mix(bg, fg, 0.16));
     return t;
   })));
+};
+
+// Where Rivets' computers run, for the owner: this server, or Boat, a computer service the owner
+// pays directly. The Boat key goes up once and is kept sealed on the server; no route sends it
+// back, so the page only knows whether one is saved.
+const BOAT_KEY_COMMAND = "boat api-key create rivet-cloud --ttl never --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.delete-own,exec,network.write";
+
+const banner = (text, alert) => h("div", { class: "banner" + (alert ? "" : " info"), role: alert ? "alert" : "status" }, [h("span", { html: I("info") }), h("div", { class: "grow", text })]);
+
+function boatKeyForm(replacing) {
+  const key = input({ type: "password", placeholder: "boat_", required: true, spellcheck: "false" });
+  const says = (text, cls) => h("p", { class: cls || "muted small", text });
+  return form(replacing ? "Replace the Boat key" : "Add a Boat key", null, [
+    says("Rivetsoft doesn't host computers. Boat runs them in your own account and bills you directly: plans start at $20 a month, and a running computer is billed by the second."),
+    says("Your Rivets' computers run in Boat's data centers in Germany, Finland or France."),
+    says("With the key, this server can make, start, stop and remove computers in your Boat account and run programs in them. Make one with Boat's command:"),
+    says(BOAT_KEY_COMMAND, "link"),
+    field("Boat key", key, "Checked with Boat, then kept encrypted on this server. It's never shown again and never given to a Rivet."),
+  ], "Save Key", () => api("PUT", "/api/v1/computers/boat-key", { key: key.value }));
+}
+
+PAGES.computers = async (box) => {
+  const c = await api("GET", "/api/v1/computers");
+  const b = c.boat || {}, server = c.server || {};
+  const gb = (mb) => +(mb / 1024).toFixed(1);
+  const use = (where, label) => btn(label, "", () => act(() => api("PUT", "/api/v1/computers", { where })));
+  put(box, intro("", "Each Rivet with its computer on gets a Linux computer of its own. Choose where they run."));
+  put(box, heading("Where they run", 0), list([
+    row("computer", "This server", c.where === "server" ? chip("In use") : null, server.available ? "Shares this server's memory and processors: " + server.most + " at a time, up to " + gb(server.memory_mb) + " GB each." : "Needs a rootless Podman socket on this server, as Rivet Cloud's README says.", server.available && c.where !== "server" ? use("server", "Use This Server") : null),
+    row("globe", "Boat", [chip("Recommended", "accent"), c.where === "boat" ? chip("In use") : null], "A machine of its own for each Rivet, with " + gb(b.memory_mb || 4096) + " GB and " + (b.cpus || 2) + " processors, in your own Boat account.", b.opens && c.where !== "boat" ? use("boat", "Use Boat") : null),
+  ]));
+  if (!c.where) put(box, intro("", "No Rivet has a computer until one of these is set up."));
+  put(box, heading("Boat", 1));
+  if (!b.sealing) return put(box, banner("This server can't keep a key yet: it seals keys with RIVET_CLOUD_SECRET_KEY, which isn't set. Set it to a long random string where the server runs, then add the key here.", true));
+  if (b.problem) put(box, banner(b.problem, true));
+  if (P.form === "boat-key") put(box, boatKeyForm(b.key));
+  const rows = [];
+  if (P.sure === "boat-remove") {
+    const sure = row("key", "Remove the Boat key?", null, "Your Rivets' computers at Boat stop first. Kept, they wait in your Boat account with their files until Boat removes them after 14 days unused.", [
+      btn("Keep It", "ghost", () => ((P.sure = ""), showPage())),
+      btn("Remove Key Only", "", () => act(async () => ((P.sure = ""), await api("DELETE", "/api/v1/computers/boat-key")))),
+      btn("Remove Key and Computers", "danger", () => act(async () => ((P.sure = ""), await api("DELETE", "/api/v1/computers/boat-key?computers=remove")))),
+    ]);
+    sure.classList.add("sure");
+    rows.push(sure);
+  } else if (!b.key) {
+    rows.push(row("key", "Boat key", null, "Not added yet.", P.form === "boat-key" ? null : btn("Add Key", "accent", () => ((P.form = "boat-key"), (P.made = null), showPage()))));
+  } else {
+    const tested = P.made && P.made.kind === "boat-test";
+    rows.push(row("key", "Boat key", tested ? chip("Boat accepted it") : null, "Saved and encrypted on this server. It's never shown again.", P.form === "boat-key" ? null : [
+      btn("Test", "", () => act(async () => ((P.made = null), await api("POST", "/api/v1/computers/boat-key/test"), (P.made = { kind: "boat-test" })))),
+      btn("Replace", "", () => ((P.form = "boat-key"), (P.made = null), showPage())),
+      btn("Remove", "", () => ((P.sure = "boat-remove"), (P.form = ""), (P.made = null), showPage())),
+    ]));
+  }
+  if (b.key && b.opens) rows.push(row("clock", "Keep unused computers", null, "Wakes each one for about a minute every 10 days, so Boat keeps its files. Boat bills for that minute.", switchBtn(b.keep_alive, "Keep unused computers", (keep_alive) => act(() => api("PUT", "/api/v1/computers", { keep_alive })))));
+  put(box, list(rows), intro("", "Boat may remove a computer that goes unused for 14 days, with its files."));
 };
 
 PAGES.about = async (box) => {

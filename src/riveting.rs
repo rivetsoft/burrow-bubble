@@ -359,7 +359,7 @@ impl Instance {
         book.interrupted("The server stopped before it finished.");
         hooks.interrupted("The server stopped before it finished.");
         // A Rivet whose computer was on where it came from has none here until the owner sets them up.
-        desk.no_computers = seats.is_none();
+        desk.no_computers = !seats.as_ref().is_some_and(|s| s.all.active());
         let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations, book, hooks, proposals: Vec::new(), providers: providers.clone(), seats };
         place.shown = place.convs().into_iter().map(|c| (c.key(), place.desk.lines(&c).to_vec())).collect();
         std::thread::Builder::new().name("riveting".into()).spawn(move || place.run(rx, jobs)).map_err(|e| Error::Internal(format!("starting Riveting: {e}")))?;
@@ -409,6 +409,8 @@ impl Place {
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             };
+            // The owner may set computers up, or take them away, while this runs.
+            self.desk.no_computers = !self.seats.as_ref().is_some_and(|s| s.all.active());
             self.run_due(&pick);
             let Some(cmd) = cmd else {
                 self.publish();
@@ -658,11 +660,9 @@ impl Place {
     }
 
     /// A Rivet's computer as the web app shows it: null on a server with no computers set up.
-    /// Whether it runs is asked of the server's own count, never of the provider, so the
-    /// overview doesn't wait on one.
     fn computer_json(&self, r: &Rivet) -> Value {
         let Some(s) = &self.seats else { return Value::Null };
-        json!({ "on": r.computer.on, "memory_mb": r.computer.memory_mb.min(s.all.caps.memory_mb), "cpus": r.computer.cpus.min(s.all.caps.cpus), "network": r.computer.network, "running": r.computer.on && s.all.running(&s.instance, &r.id) })
+        s.all.rivet_json(&s.instance, &r.id, &r.computer)
     }
 
     fn overview(&self) -> Value {
@@ -1111,7 +1111,7 @@ async fn edit_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): Url
             r.may = rivet_team::changes::Allow { own: may["own"].as_bool().unwrap_or(r.may.own), others: may["others"].as_bool().unwrap_or(r.may.others) };
         }
         if let Some(c) = body.get("computer") {
-            let Some(s) = p.seats.clone() else {
+            let Some(s) = p.seats.clone().filter(|s| s.all.active()) else {
                 return Err(Error::Conflict("This server has no computers for Rivets. Its owner can set them up.".into()));
             };
             let num = |k: &str, old: u32, most: u32| c[k].as_u64().map_or(old, |n| (n as u32).clamp(1, most));

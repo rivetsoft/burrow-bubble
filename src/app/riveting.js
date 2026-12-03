@@ -656,6 +656,7 @@ function rvDetails(r, sheet) {
     prop("rv-provider", "Provider", esc(rvModelName(r.model)), "menu") +
     prop("rv-replies", "Replies", esc((REPLIES.find(([v]) => v === (r.replies || "")) || REPLIES[0])[1]), "menu") +
     (r.computer ? prop("rv-computer", "Computer", r.computer.on ? (r.computer.running ? "Running" : "On") : "Off", "menu") : "") +
+    (r.computer && r.computer.on && r.computer.where === "boat" ? '<p class="hint rv-boat">' + esc(boatLine(r.computer)) + "</p>" : "") +
     '<div class="rv-soul-at">' + prop("rv-soul", "Soul", soul ? esc(soul) : '<span class="muted">Not set</span>', "dialog") + (RV.soul && can ? rvSoulPop() : "") + "</div>" +
     "</div>" +
     rtSide(r) +
@@ -725,15 +726,23 @@ function providerMenu(el, r) {
   rvMenu(b.right - 240, b.bottom + 4, items);
 }
 
+// Where a computer at Boat stands with Boat's 14 days: when Rivet Cloud last woke it so Boat
+// keeps its files, which Boat bills for, or that Boat may remove it.
+function boatLine(c) {
+  if (!c.keep_alive) return "At Boat, which may remove it after 14 days unused.";
+  if (!c.kept) return "At Boat. Woken for a minute every 10 days unused, which Boat bills for.";
+  return "At Boat. Last kept alive " + new Date(c.kept * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + "; Boat bills for that minute.";
+}
+
 // A Rivet's own computer, on a server whose owner set computers up: on or off, and whether it
-// reaches the internet. It runs beside the server and holds none of the person's files.
+// reaches the internet. It runs beside the server or at Boat, and holds none of the person's files.
 function computerMenu(el, r) {
   const b = el.getBoundingClientRect();
   const c = r.computer;
   const gb = +(c.memory_mb / 1024).toFixed(1);
   const set = (change) => saveRivet(r.id, { computer: change });
   rvMenu(b.right - 260, b.bottom + 4, [
-    { label: "Its own Linux computer on this server, with " + gb + " GB of memory" },
+    { label: "Its own Linux computer " + (c.where === "boat" ? "at Boat" : "on this server") + ", with " + gb + " GB of memory" },
     { text: "On", checked: c.on, go: () => set({ on: true }) },
     { text: "Off", checked: !c.on, go: () => set({ on: false }) },
     "-",
