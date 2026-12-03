@@ -187,7 +187,7 @@ async function drawApprove() {
   } catch (e) {
     return page("This sign-in can't be used", e.message);
   }
-  page(ask.name + " wants to use Rivet Cloud", "Tick what it may do. It goes back to " + ask.returns_to + " after you choose, and you can forget it in Preferences, on the AI agents page, any time.", '<div id="ap-rights"></div>' + (ask.on ? "" : '<p class="hint">AI agents are off for you. Approving turns on Let AI agents use my data.</p>') + '<div class="err" id="ap-err" role="alert"></div><div class="ends"><button type="button" class="btn ghost" id="ap-no">Decline</button><button class="btn accent" id="ap-yes">Approve</button></div>');
+  page(ask.name + " wants to use Rivet Cloud", "Tick what it may do. It goes back to " + ask.returns_to + " after you choose, and you can forget it in Preferences, on the AI agents page, any time.", '<div id="ap-rights"></div>' + (ask.readable ? "" : '<p class="hint">AI can\'t read any of your vaults yet. Choose which it can in Preferences, on the AI access page.</p>') + '<div class="err" id="ap-err" role="alert"></div><div class="ends"><button type="button" class="btn ghost" id="ap-no">Decline</button><button class="btn accent" id="ap-yes">Approve</button></div>');
   const rights = rightsBoxes(["notes:read", "notes:change"]);
   $("#ap-rights").replaceWith(rights);
   const answer = async (yes) => {

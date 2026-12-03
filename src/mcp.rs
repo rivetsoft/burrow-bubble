@@ -3,8 +3,12 @@
 //! An agent signs in as agents.rs has it, and each tool needs a right the person ticked. Notes
 //! are first: an agent's change is written through the same code a device's sync uses, so Rivet
 //! Notes takes it like another device's edit, merged or kept as a conflict copy, never lost.
+//! An agent reaches only the vaults the person lets AI read (ai.rs): every tool that names a
+//! vault, and every list across vaults, asks first, and a vault hidden from AI is answered with a
+//! sentence the agent can pass on, saying where to turn it on.
 
 use crate::agents::{Agent, agent_of, origin, preflight, with_cors};
+use crate::ai;
 use crate::auth::Cloud;
 use crate::http::{App, lock_cloud};
 use crate::notes::{Put, delete_file, has_vault, path_ok, put_file, row, summary, vault_dir};
@@ -56,11 +60,7 @@ fn too_many(agent: &str) -> bool {
 
 async fn rpc(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
     let Some(token) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).map(str::trim) else { return unauthorized(&headers) };
-    let agent = match agent_of(&lock_cloud(&app.cloud), token) {
-        Ok(a) => a,
-        Err(None) => return unauthorized(&headers),
-        Err(Some(why)) => return with_cors((StatusCode::FORBIDDEN, Json(json!({ "error": why }))).into_response()),
-    };
+    let Some(agent) = agent_of(&lock_cloud(&app.cloud), token) else { return unauthorized(&headers) };
     if too_many(&agent.id) {
         return with_cors((StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": format!("At most {PER_MINUTE} calls a minute. Try again in a minute.") }))).into_response());
     }
@@ -179,7 +179,28 @@ fn arg(args: &Value, k: &str) -> Result<String, String> {
 fn vault_of(cloud: &Cloud, agent: &Agent, args: &Value) -> Result<String, String> {
     let v = arg(args, "vault")?;
     has_vault(cloud.db(), &agent.instance, &v).map_err(|_| format!("There's no vault called {v}. notes_list_vaults lists them."))?;
+    if !ai::allowed(cloud.db(), &cloud.data, &agent.instance, "notes", &v) {
+        return Err(ai::refused(cloud, &agent.instance, &format!("the AI agent {}", agent.name), "notes", &v));
+    }
     Ok(v)
+}
+
+/// The person's vaults AI may read, and how many it may not.
+fn vaults(cloud: &Cloud, agent: &Agent) -> Result<(Vec<String>, usize), String> {
+    let mut stmt = cloud.db().prepare("SELECT name FROM note_vaults WHERE instance = ?1 ORDER BY name COLLATE NOCASE").map_err(|e| e.to_string())?;
+    let all: Vec<String> = stmt.query_map([&agent.instance], |r| r.get(0)).map_err(|e| e.to_string())?.filter_map(Result::ok).collect();
+    let open: Vec<String> = all.iter().filter(|v| ai::allowed(cloud.db(), &cloud.data, &agent.instance, "notes", v)).cloned().collect();
+    let hidden = all.len() - open.len();
+    Ok((open, hidden))
+}
+
+/// An answer across every vault, with a line saying how many vaults AI can't see.
+fn with_hidden(text: String, cloud: &Cloud, agent: &Agent, across: bool) -> Result<String, String> {
+    let hidden = if across { vaults(cloud, agent)?.1 } else { 0 };
+    Ok(match ai::hidden("notes", hidden) {
+        Some(line) => format!("{text}\n\n{line}"),
+        None => text,
+    })
 }
 
 fn note_path(args: &Value, k: &str) -> Result<String, String> {
@@ -208,7 +229,8 @@ fn save(cloud: &Cloud, agent: &Agent, vault: &str, path: &str, base: i64, text: 
 /// The notes of the vaults asked for, with their text.
 fn notes(cloud: &Cloud, agent: &Agent, vault: Option<&str>) -> Result<Vec<(String, String, String)>, String> {
     let mut stmt = cloud.db().prepare("SELECT vault, path FROM note_files WHERE instance = ?1 AND (?2 IS NULL OR vault = ?2) AND deleted = 0 AND path LIKE '%.md' ORDER BY modified DESC, path LIMIT 5000").map_err(|e| e.to_string())?;
-    let rows: Vec<(String, String)> = stmt.query_map(params![agent.instance, vault], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?.filter_map(Result::ok).collect();
+    let open = vaults(cloud, agent)?.0;
+    let rows: Vec<(String, String)> = stmt.query_map(params![agent.instance, vault], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?.filter_map(Result::ok).filter(|(v, _)| open.contains(v)).collect();
     Ok(rows.into_iter().map(|(v, p)| (std::fs::read_to_string(vault_dir(&cloud.data, &agent.instance, &v).join(&p)).unwrap_or_default(), v, p)).map(|(t, v, p)| (v, p, t)).collect())
 }
 
@@ -240,8 +262,9 @@ fn call(cloud: &Cloud, agent: &Agent, name: &str, args: &Value) -> Result<String
     match name {
         "notes_list_vaults" => {
             let mut stmt = cloud.db().prepare("SELECT v.name, (SELECT COUNT(*) FROM note_files f WHERE f.instance = v.instance AND f.vault = v.name AND f.deleted = 0 AND f.path LIKE '%.md') FROM note_vaults v WHERE v.instance = ?1 ORDER BY v.name COLLATE NOCASE").map_err(|e| e.to_string())?;
-            let vaults: Vec<Value> = stmt.query_map([&agent.instance], |r| Ok(json!({ "vault": r.get::<_, String>(0)?, "notes": r.get::<_, i64>(1)? }))).map_err(|e| e.to_string())?.filter_map(Result::ok).collect();
-            Ok(pretty(json!(vaults)))
+            let open = vaults(cloud, agent)?.0;
+            let list: Vec<Value> = stmt.query_map([&agent.instance], |r| Ok(json!({ "vault": r.get::<_, String>(0)?, "notes": r.get::<_, i64>(1)? }))).map_err(|e| e.to_string())?.filter_map(Result::ok).filter(|v| open.iter().any(|o| v["vault"] == o.as_str())).collect();
+            with_hidden(if list.is_empty() { "No vaults AI can read.".into() } else { pretty(json!(list)) }, cloud, agent, true)
         }
         "notes_list" => {
             let vault = vault_of(cloud, agent, args)?;
@@ -274,7 +297,7 @@ fn call(cloud: &Cloud, agent: &Agent, name: &str, args: &Value) -> Result<String
                 })
                 .take(MAX_RESULTS)
                 .collect();
-            Ok(if found.is_empty() { "No notes match.".into() } else { pretty(json!(found)) })
+            with_hidden(if found.is_empty() { "No notes match.".into() } else { pretty(json!(found)) }, cloud, agent, vault.is_none())
         }
         "notes_open_tasks" => {
             let vault = if args["vault"].is_string() { Some(vault_of(cloud, agent, args)?) } else { None };
@@ -283,7 +306,7 @@ fn call(cloud: &Cloud, agent: &Agent, name: &str, args: &Value) -> Result<String
                 .flat_map(|(v, p, t)| t.lines().enumerate().filter_map(|(i, l)| l.trim_start().strip_prefix("- [ ]").map(|task| json!({ "vault": v, "path": p, "line": i + 1, "task": task.trim() }))).collect::<Vec<_>>())
                 .take(MAX_RESULTS * 2)
                 .collect();
-            Ok(if tasks.is_empty() { "No open tasks.".into() } else { pretty(json!(tasks)) })
+            with_hidden(if tasks.is_empty() { "No open tasks.".into() } else { pretty(json!(tasks)) }, cloud, agent, vault.is_none())
         }
         "notes_backlinks" => {
             let vault = vault_of(cloud, agent, args)?;
@@ -403,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_needs_the_switch_on_and_only_gets_the_tools_it_was_given() {
+    fn an_agent_only_gets_the_tools_it_was_given() {
         let (addr, code, data) = start_in("mcp-notes");
         let (_, _, owner) = call(&addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Latitude" })));
         let me = bearer(&owner["token"]);
@@ -414,9 +437,6 @@ mod tests {
         assert_eq!(s, 401);
         assert!(head.to_ascii_lowercase().contains("www-authenticate: bearer resource_metadata=\"http://"), "{head}");
 
-        // The switch starts off: no agent can be made.
-        assert_eq!(post(&me, "/api/v1/agents", json!({ "name": "Script", "rights": ["notes:read"] })).0, 403);
-        call(&addr, "PUT", "/api/v1/agents/access", &[("Authorization", &me)], Some(json!({ "on": true })));
         let (s, _, reader) = post(&me, "/api/v1/agents", json!({ "name": "Reader", "rights": ["notes:read"] }));
         assert_eq!(s, 201);
         let reader = format!("Bearer {}", reader["token"].as_str().unwrap());
@@ -431,6 +451,7 @@ mod tests {
 
         // A vault synced from a computer, with a note.
         post(&me, "/api/v1/notes", json!({ "name": "Work" }));
+        call(&addr, "PUT", "/api/v1/ai/notes/Work", &[("Authorization", &me)], Some(json!({ "on": true })));
         let note = "# Trip\n\n## Flights\n- [ ] Book seats\n\n## Packing\n- [ ] Charger\n";
         let names = |a: &str| rpc(&addr, a, "tools/list", json!({})).1["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         assert!(names(&reader).contains(&"notes_read".to_string()) && !names(&reader).contains(&"notes_edit".to_string()));
@@ -460,10 +481,7 @@ mod tests {
         assert!(tool(&addr, &reader, "notes_read", json!({ "vault": "Work", "path": "Plans/Trip.md" })).0);
         assert!(data.join("trash").exists(), "the old place goes to the trash");
 
-        // Turning the switch off turns every agent away; forgetting one ends its token.
-        call(&addr, "PUT", "/api/v1/agents/access", &[("Authorization", &me)], Some(json!({ "on": false })));
-        assert_eq!(rpc(&addr, &writer, "ping", json!({})).0, 403);
-        call(&addr, "PUT", "/api/v1/agents/access", &[("Authorization", &me)], Some(json!({ "on": true })));
+        // Forgetting an agent ends its token.
         let (_, _, list) = call(&addr, "GET", "/api/v1/agents", &[("Authorization", &me)], None);
         let id = list["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Claude").unwrap()["id"].as_str().unwrap().to_string();
         assert_eq!(call(&addr, "DELETE", &format!("/api/v1/agents/{id}"), &[("Authorization", &me)], None).0, 204);
@@ -488,11 +506,9 @@ mod tests {
         assert_eq!(s, 302);
         assert!(head.contains(&format!("/approve?{query}")), "{head}");
         let (_, _, asked) = call(&addr, "POST", "/api/v1/agents/request", &[("Authorization", &me)], Some(json!({ "query": query })));
-        assert_eq!((asked["name"].as_str(), asked["returns_to"].as_str(), asked["on"].as_bool()), (Some("Claude"), Some("claude.ai"), Some(false)));
-        assert_eq!(call(&addr, "POST", "/api/v1/agents/approve", &[("Authorization", &me)], Some(json!({ "query": query, "rights": ["notes:read"], "approve": true }))).0, 403, "the switch is off");
+        assert_eq!((asked["name"].as_str(), asked["returns_to"].as_str(), asked["readable"].as_u64()), (Some("Claude"), Some("claude.ai"), Some(0)));
         let (_, _, no) = call(&addr, "POST", "/api/v1/agents/approve", &[("Authorization", &me)], Some(json!({ "query": query, "rights": [], "approve": false })));
         assert_eq!(no["go"], "https://claude.ai/api/mcp/auth_callback?error=access_denied&state=xyz");
-        call(&addr, "PUT", "/api/v1/agents/access", &[("Authorization", &me)], Some(json!({ "on": true })));
         let (_, _, yes) = call(&addr, "POST", "/api/v1/agents/approve", &[("Authorization", &me)], Some(json!({ "query": query, "rights": ["notes:read"], "approve": true })));
         let go = yes["go"].as_str().unwrap();
         let code = go.split("code=").nth(1).unwrap().split('&').next().unwrap().to_string();

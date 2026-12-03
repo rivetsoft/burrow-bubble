@@ -23,8 +23,10 @@ const RV = {
   archived: false, // the archived Rivets' list is open
   query: "", // the search in the conversation's header
   edit: null, // the open Rivet's details as typed: { id, name, title, soul }
+  inline: "", // the name or the title, while it's edited in place
+  soul: false, // the Soul editor is open
+  advanced: false, // Advanced is unfolded
   error: "",
-  timer: 0,
   mem: {}, // whose -> { items, used, max, readers, add, error }
   shared: false, // the Memory view shows the shared memory rather than the conversation's own
   open: {}, // folded lines that are open, by conv key + index and kind
@@ -568,39 +570,100 @@ async function putMemory(whose, items, readers) {
 // --- The details sidebar ----------------------------------------------------------------------
 
 function rvDetails(r) {
-  if (!RV.edit || RV.edit.id !== r.id) RV.edit = { id: r.id, name: r.name, title: r.title || "", soul: r.soul || "" }, (RV.error = "");
-  const ro = computer() ? "" : " disabled";
+  if (!RV.edit || RV.edit.id !== r.id) (RV.edit = { id: r.id, name: r.name, title: r.title || "", soul: r.soul || "" }), (RV.error = ""), (RV.inline = ""), (RV.soul = false);
+  const can = computer();
+  const ro = can ? "" : " disabled";
   const color = (r.face && r.face.color) || FACE_COLORS[0];
-  let models = '<option value="">' + "Default provider</option>";
-  const engines = (S.ov && S.ov.engines) || [];
-  const known = [""];
-  for (const [id, label, list] of MODELS()) {
-    const e = engines.find((x) => x.id === id);
-    const note = e && !e.installed ? " (not installed)" : e && !e.signed_in ? " (not signed in)" : "";
-    models += '<optgroup label="' + label + note + '"><option value="' + id + '">' + label + ", its default model</option>" + list.map((m) => '<option value="' + id + ":" + m.id + '">' + esc(m.name) + "</option>").join("") + "</optgroup>";
-    known.push(id, ...list.map((m) => id + ":" + m.id));
-  }
-  // The model picker under the message field sets the reasoning level; this list leaves it out.
-  const f = mpParse(r.model);
-  const base = f.effort ? mpSetting(f.p, f.model, "") : r.model || "";
-  if (!known.includes(base)) models += '<option value="' + esc(base) + '">' + esc(base) + "</option>";
-  models = models.replace('value="' + esc(base) + '"', 'value="' + esc(base) + '" selected');
-  const replies = REPLIES.map(([v, label]) => '<option value="' + v + '"' + ((r.replies || "") === v ? " selected" : "") + ">" + label + "</option>").join("");
   const swatches = FACE_COLORS.map((c) => '<button class="rv-swatch" data-act="rv-color" data-color="' + c + '" aria-label="Color ' + c + '" aria-pressed="' + (c === color.toLowerCase()) + '"' + ro + "></button>").join("");
+  // The name and the title are edited where they show: a click turns either into a field.
+  const inline = (key, cls, text, empty, label, max) => {
+    if (RV.inline === key) return '<input class="rv-inline-input ' + cls + '" id="rv-' + key + '" maxlength="' + max + '" aria-label="' + label + '" placeholder="' + empty + '" value="' + esc(RV.edit[key]) + '">';
+    if (!can) return text ? '<div class="' + cls + '">' + esc(text) + "</div>" : "";
+    return '<button class="rv-inline ' + cls + (text ? "" : " empty") + '" data-act="rv-inline" data-key="' + key + '" title="' + label + '">' + '<span class="ell">' + esc(text || empty) + "</span>" + I("edit", "sm rv-pen") + "</button>";
+  };
+  const soul = (r.soul || "").split("\n").find((l) => l.trim()) || "";
+  const prop = (act, label, value, open) => '<button class="rv-prop" data-act="' + act + '"' + (open != null ? ' aria-haspopup="' + open + '"' : "") + ro + '><span class="rv-prop-k">' + label + '</span><span class="rv-prop-v ell">' + value + "</span>" + (can ? I("down", "sm") : "") + "</button>";
   return (
     '<aside class="pane side rv-details" aria-label="' + esc(r.name) + '\'s details"><div class="scroll" id="rv-details"><div class="rv-dbody">' +
-    '<div class="rv-me">' + face(r) + '<div class="ttl">' + esc(r.name) + "</div>" + (r.title ? '<div class="muted">' + esc(r.title) + "</div>" : "") + '<div class="rv-swatches" role="group" aria-label="Color">' + swatches + "</div></div>" +
-    '<label class="field"><span>Name</span><input class="input" id="rv-name" placeholder="What you call this Rivet" value="' + esc(RV.edit.name) + '"' + ro + "></label>" +
-    '<label class="field"><span>Title</span><input class="input" id="rv-title" placeholder="What this Rivet does" value="' + esc(RV.edit.title) + '"' + ro + "></label>" +
-    '<label class="field"><span>Provider</span><select class="input" id="rv-model"' + ro + ">" + models + "</select></label>" +
-    '<label class="field"><span>Replies</span><select class="input" id="rv-replies"' + ro + ">" + replies + "</select></label>" +
+    '<div class="rv-me">' + face(r) + inline("name", "ttl", r.name, "Name", "Rename", 40) + inline("title", "muted", r.title || "", "Add a title", "Change the title", 60) + '<div class="rv-swatches" role="group" aria-label="Color">' + swatches + "</div></div>" +
     (RV.error ? '<p class="err" role="alert">' + esc(RV.error) + "</p>" : "") +
-    '<label class="field"><span>Soul</span><textarea class="input" id="rv-soul" rows="6" placeholder="How this Rivet thinks and talks"' + ro + ">" + esc(RV.edit.soul) + '</textarea><span class="hint">This Rivet reads it, with its title, before every answer.</span></label>' +
-    (computer()
-      ? '<div class="field"><span>Archive</span><p class="hint">' + esc(r.name) + ' leaves the sidebar. Its chat and memory are kept, and you can restore it.</p><button class="btn dangertext" data-act="rv-archive">Archive Rivet…</button></div>'
-      : '<p class="hint">Change this Rivet from a paired computer.</p>') +
+    '<div class="rv-props">' +
+    prop("rv-provider", "Provider", esc(rvModelName(r.model)), "menu") +
+    prop("rv-replies", "Replies", esc((REPLIES.find(([v]) => v === (r.replies || "")) || REPLIES[0])[1]), "menu") +
+    '<div class="rv-soul-at">' + prop("rv-soul", "Soul", soul ? esc(soul) : '<span class="muted">Not set</span>', "dialog") + (RV.soul && can ? rvSoulPop() : "") + "</div>" +
+    "</div>" +
+    (can ? rvAdvanced(r) : '<p class="hint">Change this Rivet from a paired computer.</p>') +
     "</div></div></aside>"
   );
+}
+
+// The Rivet's provider and model as its row says it: the default, a provider, or a model.
+function rvModelName(setting) {
+  const f = mpParse(setting);
+  if (!f.p) return "Default provider";
+  const e = MODELS().find(([id]) => id === f.p);
+  if (!e) return setting;
+  const m = f.model && e[2].find((x) => x.id === f.model);
+  return m ? m.name : f.model || e[1];
+}
+
+// The Soul row's editor, over the details in a wide window and as a sheet on a narrow one.
+function rvSoulPop() {
+  return (
+    '<div class="rv-pop-back" data-act="rv-soul-back"></div><div class="rv-pop" role="dialog" aria-label="Soul">' +
+    '<div class="rv-pop-hd">Soul</div><textarea class="input" id="rv-soul" rows="8" placeholder="How this Rivet thinks and talks">' + esc(RV.edit.soul) + "</textarea>" +
+    '<p class="hint">This Rivet reads it, with its title, before every answer.</p>' +
+    '<div class="row rv-pop-acts"><button class="btn ghost" data-act="rv-soul-cancel">Cancel</button><button class="btn accent" data-act="rv-soul-save">Save</button></div></div>'
+  );
+}
+
+// Advanced, folded at the bottom: the danger zone, one box of actions that can't be taken back
+// lightly, each with what it does and its button. More go in it as items of their own.
+function rvAdvanced(r) {
+  const items = [["Archive this Rivet", esc(r.name) + " leaves the sidebar. Its chat and memory are kept, and you can restore it.", "rv-archive", "Archive Rivet…"]];
+  return (
+    '<div class="rv-adv"><button class="rv-fold" data-act="rv-advanced" aria-expanded="' + !!RV.advanced + '">' + I(RV.advanced ? "down" : "next", "sm") + "Advanced</button>" +
+    (RV.advanced ? '<div class="rv-danger" role="group" aria-label="Danger zone">' + items.map(([t, what, act, b]) => '<div class="rv-danger-item"><div class="rv-danger-t">' + t + '</div><p class="hint">' + what + '</p><button class="btn danger-line" data-act="' + act + '">' + b + "</button></div>").join("") + "</div>" : "") +
+    "</div>"
+  );
+}
+
+// The Provider row's menu: the default, then each provider with its own default and its models.
+function providerMenu(el, r) {
+  const f = mpParse(r.model);
+  const base = f.effort ? mpSetting(f.p, f.model, "") : r.model || "";
+  const engines = (S.ov && S.ov.engines) || [];
+  const pick = (model) => ({ go: () => saveRivet(r.id, { model }) });
+  const items = [{ text: "Default provider", checked: base === "", ...pick("") }];
+  for (const [id, label, list] of MODELS()) {
+    const e = engines.find((x) => x.id === id);
+    const note = e && !e.installed ? ", not installed" : e && !e.signed_in ? ", not signed in" : "";
+    items.push("-", { label: label + note }, { text: label + "'s default model", checked: base === id, ...pick(id) });
+    for (const m of list) items.push({ text: m.name, checked: base === id + ":" + m.id, ...pick(id + ":" + m.id) });
+  }
+  const b = el.getBoundingClientRect();
+  rvMenu(b.right - 240, b.bottom + 4, items);
+}
+
+function repliesMenu(el, r) {
+  const b = el.getBoundingClientRect();
+  rvMenu(b.right - 200, b.bottom + 4, REPLIES.map(([v, label]) => ({ text: label, checked: (r.replies || "") === v, go: () => saveRivet(r.id, { replies: v }) })));
+}
+
+// Ends the name or title being edited in place: kept when saved, else put back.
+function endInline(save) {
+  const key = RV.inline;
+  const r = detailsRivet();
+  if (!key || !r) return;
+  RV.inline = "";
+  const text = RV.edit[key].trim();
+  const was = key === "name" ? r.name : r.title || "";
+  RV.edit[key] = was;
+  if (save && text !== was && (text || key === "title")) {
+    RV.edit[key] = text;
+    saveRivet(r.id, { [key]: text });
+  }
+  draw();
 }
 
 async function saveRivet(id, change) {
@@ -732,6 +795,7 @@ function deleteRivet(r) {
 // Colors the swatches, which the page's policy can't do with a style attribute.
 function rvPaint(root) {
   for (const s of (root || app).querySelectorAll(".rv-swatch[data-color]")) s.style.background = s.dataset.color;
+  paintTiles(root || app);
 }
 
 // --- What app.js hands over --------------------------------------------------------------------
@@ -764,6 +828,33 @@ async function rvClick(act, el) {
   });
   if (act === "rv-details") return (RV.details = !RV.details), remember(DETAILS, RV.details), draw();
   if (act === "rv-archive" && r) return archiveRivet(r);
+  if (act === "rv-inline" && r) {
+    RV.inline = el.dataset.key;
+    RV.edit[RV.inline] = RV.inline === "name" ? r.name : r.title || "";
+    draw();
+    const field = $("#rv-" + RV.inline);
+    if (field) field.focus(), field.select();
+    return;
+  }
+  if (act === "rv-provider" && r) return providerMenu(el, r);
+  if (act === "rv-replies" && r) return repliesMenu(el, r);
+  if (act === "rv-soul" && r) {
+    RV.edit.soul = r.soul || "";
+    RV.soul = true;
+    draw();
+    const field = $("#rv-soul");
+    if (field) field.focus();
+    return;
+  }
+  // A click beside the Soul editor closes it only when nothing typed would be lost.
+  if (act === "rv-soul-back" && r && RV.edit.soul !== (r.soul || "")) return;
+  if ((act === "rv-soul-cancel" || act === "rv-soul-back") && r) return (RV.soul = false), (RV.edit.soul = r.soul || ""), draw();
+  if (act === "rv-soul-save" && r) {
+    RV.soul = false;
+    draw();
+    return saveRivet(r.id, { soul: RV.edit.soul });
+  }
+  if (act === "rv-advanced") return (RV.advanced = !RV.advanced), draw();
   if (act === "rv-restore" && r) return saveRivet(r.id, { archived: false });
   if (act === "rv-delete" && r) return deleteRivet(r);
   if (act === "rv-color" && r) return saveRivet(r.id, { face: { color: el.dataset.color } });
@@ -798,19 +889,12 @@ rvRoot.addEventListener("input", (e) => {
   if (t.id.startsWith("rv-mem-") && t.dataset.i != null) return (RV.mem[memWhose()].drafts[t.dataset.i] = t.value);
   if (t.id === "rv-token") return (RV.token = t.value);
   if (t.id === "say" && S.wide) return mentions(t);
-  if (!RV.edit || !["rv-name", "rv-title", "rv-soul"].includes(t.id)) return;
-  const key = t.id.slice(3);
-  RV.edit[key] = t.value;
-  clearTimeout(RV.timer);
-  const id = RV.edit.id;
-  RV.timer = setTimeout(() => saveRivet(id, { [key]: RV.edit[key] }), 600);
+  // The name, the title and the soul are kept as typed until they're saved.
+  if (RV.edit && ["rv-name", "rv-title", "rv-soul"].includes(t.id)) RV.edit[t.id.slice(3)] = t.value;
 });
 
 rvRoot.addEventListener("change", (e) => {
   const t = e.target;
-  const r = detailsRivet();
-  if (t.id === "rv-model" && r) return saveRivet(r.id, { model: t.value });
-  if (t.id === "rv-replies" && r) return saveRivet(r.id, { replies: t.value });
   if (t.id === "rv-filter") return (RV.filter = t.value), draw();
   const sm = RV.mem.shared;
   if (t.name === "rv-readers" && sm) return putMemory("shared", sm.items, t.value === "chosen" ? rivets().filter((x) => !x.archived).map((x) => x.id) : null);
@@ -889,6 +973,24 @@ rvRoot.addEventListener("click", (e) => {
   const b = e.target.closest(".rv-mentions button");
   const t = $("#say");
   if (b && t) complete(t, b.dataset.name);
+});
+
+// The name or title edited in place: Enter keeps it, Escape puts it back, and so does leaving
+// the field, which keeps it. The Soul editor closes on Escape without saving.
+rvRoot.addEventListener("keydown", (e) => {
+  const id = e.target.id;
+  if ((id === "rv-name" || id === "rv-title") && (e.key === "Enter" || e.key === "Escape")) return e.preventDefault(), endInline(e.key === "Enter");
+  if (id === "rv-soul" && e.key === "Escape" && RV.soul) {
+    const r = detailsRivet();
+    RV.soul = false;
+    if (r) RV.edit.soul = r.soul || "";
+    return draw();
+  }
+  if (id === "rv-soul" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) return e.preventDefault(), rvClick("rv-soul-save", e.target);
+});
+rvRoot.addEventListener("focusout", (e) => {
+  // A field taken away by a redraw isn't being left.
+  if ((e.target.id === "rv-name" || e.target.id === "rv-title") && RV.inline && e.target.isConnected) endInline(true);
 });
 
 rvRoot.addEventListener("keydown", (e) => {

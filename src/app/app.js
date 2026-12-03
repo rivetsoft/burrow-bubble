@@ -1036,11 +1036,11 @@ function vaultPicker() {
   const v = vaultOf(S.vault);
   const list = S.notes.lists[S.vault];
   const count = list ? (list.length === 1 ? "1 note" : list.length + " notes") : "";
-  const from = v && v.share ? "from " + v.by + (v.read_only ? ", to read" : "") : "";
+  const from = v && v.share ? "from " + v.by + (v.read_only ? ", to read" : "") : v && v.ai === false ? "Hidden from AI" : "";
   let h = '<div class="vpick"><button class="vpick-btn" data-act="vault-menu" aria-haspopup="menu" aria-expanded="' + Boolean(S.vaultMenu) + '" title="Switch vaults"><span class="titles"><span class="vname"><span class="ell">' + esc(v ? v.name : "Notes") + "</span>" + I("down", "sm") + '</span><span class="muted ell">' + esc([count, from].filter(Boolean).join(" · ")) + "</span></span></button>";
   if (!S.vaultMenu) return h + "</div>";
   const vaults = S.notes.vaults || [];
-  const row = (x) => '<button class="vrow" role="menuitemradio" aria-checked="' + (keyOf(x) === S.vault) + '" data-act="vault" data-vault="' + esc(keyOf(x)) + '">' + I(x.share ? "share" : "folder", "sm") + '<span class="ell grow">' + esc(x.name) + (x.share ? '<span class="sub"> from ' + esc(x.by) + "</span>" : "") + '</span><span class="sub tnum">' + x.notes + "</span></button>";
+  const row = (x) => '<button class="vrow" role="menuitemradio" aria-checked="' + (keyOf(x) === S.vault) + '" data-act="vault" data-vault="' + esc(keyOf(x)) + '">' + I(x.share ? "share" : "folder", "sm") + '<span class="ell grow">' + esc(x.name) + (x.share ? '<span class="sub"> from ' + esc(x.by) + "</span>" : x.ai === false ? '<span class="sub"> · Hidden from AI</span>' : "") + '</span><span class="sub tnum">' + x.notes + "</span></button>";
   const mine = vaults.filter((x) => !x.share), theirs = vaults.filter((x) => x.share);
   h += '<div class="vmenu" role="menu" aria-label="Vaults">' + mine.map(row).join("");
   if (theirs.length) h += '<div class="vmenu-hd">Shared with me</div>' + theirs.map(row).join("");
@@ -1120,7 +1120,7 @@ function markList() {
     const links = g.links.filter((l) => !q || [l.title, l.url, l.note, (l.tags || []).join(" ")].join(" ").toLowerCase().includes(q));
     if (!links.length) return;
     shown += links.length;
-    const from = share ? "Shared by " + share.by + (share.access === "edit" ? "" : ", read only") : "";
+    const from = share ? "Shared by " + share.by + (share.access === "edit" ? "" : ", read only") : g.ai === false ? "Hidden from AI" : "";
     h += '<section class="group"><div class="hd c' + (gi % 4) + '"><span class="t">' + esc((g.icon ? g.icon + " " : "") + (g.name || "Bookmarks")) + '</span><span class="sub">' + (from ? esc(from) + " · " : "") + links.length + '</span></div><div class="boxed">';
     for (const l of links) {
       const title = l.title || l.url;
@@ -1257,12 +1257,12 @@ function chatPane() {
 }
 
 // A Rivet asking before it changes something through an integration, answered from any device.
-const integrationAsk = (a) => ({ kind: "integration", id: a.id, once: a.once, detail: a.detail, sentence: nameOf(a.rivet) + " wants to use " + a.integration + ": " + a.tool });
+const integrationAsk = (a) => ({ kind: "integration", id: a.id, once: a.once, detail: a.detail, tile: a.tile, sentence: nameOf(a.rivet) + " wants to use " + a.integration + ": " + a.tool });
 
 function integrationCard(ask) {
   const b = (answer, label, cls) => '<button class="btn small ' + cls + '" data-act="int-answer" data-id="' + esc(ask.id) + '" data-answer="' + answer + '">' + label + "</button>";
   const buttons = b("allow", "Allow", "accent") + (ask.once ? "" : b("always", "Allow for This Chat", "")) + b("deny", "Don't Allow", "");
-  return '<div class="card pad rv-ask" role="status"><div class="row"><span class="chip warn">' + I("lock", "sm") + "Allow a change?</span></div><p>" + esc(ask.sentence) + "</p>" + (ask.detail ? '<p class="muted small"><code>' + esc(ask.detail) + "</code></p>" : "") + '<div class="row int-acts">' + buttons + "</div></div>";
+  return '<div class="card pad rv-ask" role="status"><div class="row"><span class="chip warn">' + I("lock", "sm") + 'Allow a change?</span></div><div class="row int-who">' + intTileHtml(ask.tile) + "<p>" + esc(ask.sentence) + "</p></div>" + (ask.detail ? '<p class="muted small"><code>' + esc(ask.detail) + "</code></p>" : "") + '<div class="row int-acts">' + buttons + "</div></div>";
 }
 
 function askCard(r, ask) {

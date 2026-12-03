@@ -1,6 +1,6 @@
 "use strict";
 // Preferences, behind the cog: the look and devices, then your data (the apps that show, app
-// passwords, the start page and shares), then AI (providers, integrations and AI agents), then the
+// passwords, the start page and shares), then AI (providers, integrations and AI access), then the
 // server (people, activity and about). Each page draws itself into #page from the same /api/v1
 // routes, and draws itself again after each change, from P.
 // The rest of the app redraws around it and leaves it as it is.
@@ -24,7 +24,7 @@ function pages() {
     ["shares", "Shares", "share", true, "data", "share vault room calendar address book bookmark group teammate guest"],
     ["providers", "Providers", "spark", full && !g, "ai", "claude codex grok install sign in"],
     ["integrations", "Integrations", "link", !g, "ai", "tools mcp 1password composio activepieces keys"],
-    ["agents", "AI agents", "key", !g, "ai", "mcp token chatgpt claude access"],
+    ["agents", "AI access", "key", !g, "ai", "agents mcp token chatgpt claude rivets read notes calendar bookmarks"],
     ["people", "People", "people", true, "server", "teammates invite guests owner admin storage limits"],
     ["activity", "Activity", "clock", true, "server", "audit log history"],
     ["about", "About", "info", true, "server", "version server"],
@@ -141,6 +141,27 @@ function put(el, ...kids) {
 
 const tile = (name) => h("span", { class: "tile", html: I(name) });
 
+// An integration's tile, as HTML: its service's mark, or its letters, in one color on its
+// color. The colors are set by paintTiles, since the page's policy allows no inline styles.
+function intTileHtml(t) {
+  const hex = (c) => (/^#[0-9a-f]{6}$/i.test(c || "") ? c : "");
+  const inner = t && t.mark ? t.mark.replace("<svg ", '<svg fill="currentColor" aria-hidden="true" focusable="false" ') : esc((t && t.letters) || "");
+  return '<span class="tile itile' + (t && t.mark ? " has-mark" : "") + '" data-fill="' + hex(t && t.fill) + '" data-ink="' + hex(t && t.ink) + '">' + inner + "</span>";
+}
+
+function paintTiles(root) {
+  for (const t of root.querySelectorAll(".itile[data-fill]")) {
+    if (t.dataset.fill) t.style.background = t.dataset.fill;
+    if (t.dataset.ink) t.style.color = t.dataset.ink;
+  }
+}
+
+function intTile(t) {
+  const box = h("span", { html: intTileHtml(t) });
+  paintTiles(box);
+  return box.firstChild;
+}
+
 // Runs a change, then draws the page again; an error shows at its top.
 async function act(go) {
   P.error = "";
@@ -165,7 +186,7 @@ function sureBtn(key, label, sureLabel, go) {
 
 function row(icon, title, chip, sub, acts, more) {
   const ttl = h("span", { class: "ttl" }, [title, chip ? " " : null, chip]);
-  return h("div", { class: "prow" }, [tile(icon), h("span", { class: "grow" }, [ttl, sub ? h("span", { class: "sub block", text: sub }) : null]), h("span", { class: "acts" }, acts), more]);
+  return h("div", { class: "prow" }, [typeof icon === "string" ? tile(icon) : icon, h("span", { class: "grow" }, [ttl, sub ? h("span", { class: "sub block", text: sub }) : null]), h("span", { class: "acts" }, acts), more]);
 }
 
 const chip = (text, cls) => h("span", { class: "chip " + (cls || ""), text });
@@ -187,7 +208,7 @@ const input = (props) => h("input", Object.assign({ class: "input", autocomplete
 function form(title, text, fields, label, go) {
   const err = h("p", { class: "err", role: "alert" });
   const go_ = h("button", { class: "btn accent", text: label });
-  const f = h("form", { class: "card pad stack pcard", novalidate: true }, [h("h3", { text: title }), text ? h("p", { class: "muted small", text }) : null, ...fields, err, h("div", { class: "ends" }, [btn("Cancel", "ghost", () => ((P.form = ""), showPage())), go_])]);
+  const f = h("form", { class: "card pad stack pcard", novalidate: true }, [Array.isArray(title) ? h("h3", { class: "ihead" }, title) : h("h3", { text: title }), text ? h("p", { class: "muted small", text }) : null, ...fields, err, h("div", { class: "ends" }, [btn("Cancel", "ghost", () => ((P.form = ""), showPage())), go_])]);
   f.onsubmit = async (e) => {
     e.preventDefault();
     go_.setAttribute("aria-busy", "true");
@@ -704,10 +725,38 @@ function rightsBoxes(rights) {
 const ticked = (box) => [...box.querySelectorAll("input:checked")].map((i) => i.value);
 
 // AI agents: the switch, the agents let in, and tokens made by hand.
+// AI access: what AI may read, for each app and each vault, calendar, address book and bookmark
+// group, then the AI agents let in through /mcp. The server keeps the switches with the items
+// and checks them on every read, so this page only shows and changes them.
+const AI_APPS = [
+  ["notes", "Notes", "note", "folder"],
+  ["calendar", "Calendars", "cal", "cal"],
+  ["contacts", "Contacts", "people", "people"],
+  ["bookmarks", "Bookmarks", "globe", "globe"],
+];
+
+function aiRows(state, app, icon) {
+  const sw = state.apps[app] || { on: false };
+  const off = full() ? null : "Change this on a computer.";
+  const rows = [row("spark", "Allow AI providers to access my data", null, off, switchBtn(sw.on, "Allow AI providers to access my data", (on) => act(() => api("PUT", "/api/v1/ai/" + app, { on })), !full()))];
+  for (const it of state.items[app] || []) {
+    if (it.memories) {
+      rows.push(row(icon, it.name, null, "Your Rivets always read their memories here. AI agents never do.", switchBtn(true, "AI can read " + it.name, () => {}, true)));
+      continue;
+    }
+    rows.push(row(icon, it.name || "Bookmarks", it.ai ? null : chip("Hidden from AI"), null, switchBtn(it.ai, "AI can read " + (it.name || "Bookmarks"), (on) => act(() => api("PUT", "/api/v1/ai/" + app + "/" + encodeURIComponent(it.id), { on })), !full())));
+  }
+  return rows;
+}
+
 PAGES.agents = async (box) => {
-  const got = await api("GET", "/api/v1/agents");
-  put(box, intro("", "Agents such as Claude or ChatGPT can read and change your notes through " + location.origin + "/mcp. Each one asks you here first, and gets only what you tick.", full() && got.on ? btn("", "", () => ((P.form = "ag"), (P.made = null), showPage()), { html: I("plus") + "Make an Agent Token" }) : null));
-  put(box, list([row("key", "Let AI agents use my data", null, full() ? null : "Change this on a computer.", switchBtn(got.on, "Let AI agents use my data", (on) => act(() => api("PUT", "/api/v1/agents/access", { on })), !full()))]));
+  const [state, got] = await Promise.all([api("GET", "/api/v1/ai"), api("GET", "/api/v1/agents")]);
+  put(box, intro("", "Your Rivets and the AI agents you let in read only what's turned on here."));
+  AI_APPS.forEach(([app, label, , icon], n) => {
+    if (!(state.items[app] || []).length) return;
+    put(box, heading(label, n), list(aiRows(state, app, icon)));
+  });
+  put(box, intro("AI agents", "Agents such as Claude or ChatGPT reach what's turned on above through " + location.origin + "/mcp, each with only what you tick.", full() ? btn("", "", () => ((P.form = "ag"), (P.made = null), showPage()), { html: I("plus") + "Make an Agent Token" }) : null, 1));
   if (P.form === "ag") {
     const name = input({ placeholder: "Claude Code", required: true });
     const rights = rightsBoxes(got.rights);
@@ -748,7 +797,7 @@ function integrationRow(x, e, keys, ap) {
   if (full() && isAp && keys && P.sure !== "int:" + x.id) acts.push(btn(x.key ? "Sign In Again" : "Sign In", needsSignIn ? "accent" : "", () => act(() => integrationSignIn(x.id))));
   if (full()) acts.push(sureBtn("int:" + x.id, "Remove", "Remove " + x.name, () => api("DELETE", "/api/v1/integrations/" + encodeURIComponent(x.id))));
   const more = full() && x.runs_here && P.sure !== "int:" + x.id ? h("div", { class: "setrow" }, [h("span", { class: "grow sub", text: "Ask me before a change" }), switchBtn(x.changes === "ask", "Ask me before a change", (on) => act(() => api("PATCH", "/api/v1/integrations/" + encodeURIComponent(x.id), { changes: on ? "ask" : "allow" })))]) : null;
-  return row("link", P.sure === "int:" + x.id ? "Remove " + x.name + "?" : x.name, tag, P.sure === "int:" + x.id ? "Your Rivets can't reach it any more, and its key is deleted from this server." : sub, acts, more);
+  return row(intTile(x.tile), P.sure === "int:" + x.id ? "Remove " + x.name + "?" : x.name, tag, P.sure === "int:" + x.id ? "Your Rivets can't reach it any more, and its key is deleted from this server." : sub, acts, more);
 }
 
 PAGES.integrations = async (box) => {
@@ -763,13 +812,13 @@ PAGES.integrations = async (box) => {
   if (keyFor) {
     const e = entries[keyFor.entry];
     const key = input({ type: "password", placeholder: e.key, required: true });
-    put(box, form(e.key + " for " + keyFor.name, e.key_help, [field(e.key, key, "Saved on your Rivet Cloud server, encrypted. Your Rivets never see it, and it isn't in any chat.")], "Save Key", () => api("PUT", "/api/v1/integrations/" + encodeURIComponent(keyFor.id) + "/secret", { key: key.value })));
+    put(box, form([intTile(e.tile), e.key + " for " + keyFor.name], e.key_help, [field(e.key, key, "Saved on your Rivet Cloud server, encrypted. Your Rivets never see it, and it isn't in any chat.")], "Save Key", () => api("PUT", "/api/v1/integrations/" + encodeURIComponent(keyFor.id) + "/secret", { key: key.value })));
   }
   const adding = P.form.startsWith("add:") && entries[P.form.slice(4)];
   if (adding) {
     const name = input({ placeholder: "Home Assistant", required: true });
     const address = input({ type: "url", placeholder: "https://", required: true });
-    put(box, form("Add " + adding.name, adding.about, [field("Name", name), field("Address", address, "The MCP server's address, starting with https://.")], "Add Integration", async () => {
+    put(box, form([intTile(adding.tile), "Add " + adding.name], adding.about, [field("Name", name), field("Address", address, "The MCP server's address, starting with https://.")], "Add Integration", async () => {
       const x = await api("POST", "/api/v1/integrations", { entry: adding.id, name: name.value, address: address.value });
       if (adding.key && got.keys) setTimeout(() => ((P.form = "key:" + x.id), showPage()));
     }));
@@ -778,7 +827,7 @@ PAGES.integrations = async (box) => {
   put(box, list(got.added.map((x) => integrationRow(x, entries[x.entry], got.keys, ap))));
   const free = got.catalog.filter((e) => e.here && (e.asks_address || !got.added.some((x) => x.entry === e.id)));
   if (free.length) put(box, heading("Library", 2));
-  put(box, list(free.map((e) => row("link", e.name, chip(INT_HOW[e.auth] || ""), e.about, full() ? btn("Add", "", () => act(async () => {
+  put(box, list(free.map((e) => row(intTile(e.tile), e.name, chip(INT_HOW[e.auth] || ""), e.about, full() ? btn("Add", "", () => act(async () => {
     if (e.asks_address) return (P.form = "add:" + e.id);
     const x = await api("POST", "/api/v1/integrations", { entry: e.id });
     if (e.engine === "activepieces" && got.keys) return integrationSignIn(x.id);
