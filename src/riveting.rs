@@ -555,15 +555,36 @@ impl Place {
 
     /// A message from someone a room is shared with, under their own name. A name the room
     /// already uses, the owner's or a Rivet's, gets "(guest)" after it, so no one reads it as theirs.
-    fn send_as(&mut self, room: &str, who: &str, text: &str, pick: team::Pick) -> Result<Value, Error> {
+    fn send_as(&mut self, room: &str, who: &str, text: &str, files: Vec<String>, pick: team::Pick) -> Result<Value, Error> {
         let conv = Conv::Room(room.to_string());
         self.known(&conv)?;
+        self.attached(&conv, &files)?;
         let taken = [rivet_team::desk::PERSON, self.desk.person.as_str()].iter().any(|n| n.eq_ignore_ascii_case(who)) || self.desk.rivets.iter().any(|r| r.name.eq_ignore_ascii_case(who));
         let name = if taken { format!("{who} (guest)") } else { who.to_string() };
         let index = self.desk.lines(&conv).len();
-        self.team.send_with(&mut self.desk, &conv, Line::said(&name, text), pick).map_err(Error::Conflict)?;
+        self.team.send_with(&mut self.desk, &conv, Line { files, ..Line::said(&name, text) }, pick).map_err(Error::Conflict)?;
         self.save();
         Ok(json!({ "index": index }))
+    }
+
+    /// Checks that each file a message names was sent to the conversation's folder first.
+    fn attached(&self, conv: &Conv, files: &[String]) -> Result<(), Error> {
+        let folder = rivet_team::files::folder(&self.desk.files, conv);
+        match files.iter().find(|f| rivet_team::files::clean_name(f) != **f || !folder.join(f).is_file()) {
+            Some(f) => Err(Error::BadRequest(format!("{f} isn't on the server. Attach it again."))),
+            None => Ok(()),
+        }
+    }
+
+    /// Where a file a line of a shared room names is kept. A file in the room's folder that no
+    /// line names, or one that isn't there, is not found.
+    fn room_file(&self, room: &str, name: &str) -> Result<PathBuf, Error> {
+        let conv = Conv::Room(room.to_string());
+        self.known(&conv)?;
+        if !self.desk.lines(&conv).iter().any(|l| l.files.iter().any(|f| f == name)) {
+            return Err(Error::NotFound);
+        }
+        Ok(rivet_team::files::folder(&self.desk.files, &conv).join(name))
     }
 
     /// A conversation the person may write in or attach files to: a chat or a room.
@@ -581,10 +602,7 @@ impl Place {
             Conv::Chat(id) if self.desk.rivet(id).is_some_and(|r| r.archived) => return Err(Error::Conflict("That Rivet is archived. Restore it to write to it.".into())),
             _ => {}
         }
-        let folder = rivet_team::files::folder(&self.desk.files, conv);
-        if let Some(f) = files.iter().find(|f| rivet_team::files::clean_name(f) != **f || !folder.join(f).is_file()) {
-            return Err(Error::BadRequest(format!("{f} isn't on the server. Attach it again.")));
-        }
+        self.attached(conv, &files)?;
         let index = self.desk.lines(conv).len();
         self.team.send_with(&mut self.desk, conv, Line { files, ..Line::said(rivet_team::desk::PERSON, text) }, pick).map_err(Error::Conflict)?;
         self.save();
@@ -613,7 +631,7 @@ pub(crate) fn full(s: &Session, what: &str) -> Result<(), Error> {
 
 /// A line as someone a room is shared with reads it: the owner's own lines under the owner's
 /// name, and nothing that leads outside the room, to a side conversation or a Rivet's memory.
-/// Attachments stay in the owner's files, which a share doesn't reach yet.
+/// Its attachments are the room's own, downloaded through the share.
 fn guest_line(mut v: Value, owner: &str) -> Value {
     if v["speaker"] == rivet_team::desk::PERSON {
         v["speaker"] = json!(owner);
@@ -621,7 +639,6 @@ fn guest_line(mut v: Value, owner: &str) -> Value {
     if let Some(o) = v.as_object_mut() {
         o.remove("aside");
         o.remove("noted");
-        o.remove("files");
     }
     v
 }
@@ -696,7 +713,7 @@ async fn shared_rooms(State(app): State<App>, headers: HeaderMap) -> Result<Json
         v["event"] = json!(i.events.last());
         out.push(v);
     }
-    Ok(Json(json!({ "rooms": out })))
+    Ok(Json(json!({ "rooms": out, "attachment_max": app.rivetings.attachment_max })))
 }
 
 pub fn routes() -> Router<App> {
@@ -729,6 +746,8 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/shared-rooms/{share}/lines", get(shared_lines))
         .route("/api/v1/shared-rooms/{share}/messages", post(shared_send))
         .route("/api/v1/shared-rooms/{share}/events", get(shared_events))
+        .route("/api/v1/shared-rooms/{share}/files", post(shared_upload).layer(axum::extract::DefaultBodyLimit::disable()))
+        .route("/api/v1/shared-rooms/{share}/files/{name}", get(shared_download))
 }
 
 async fn overview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
@@ -1028,7 +1047,14 @@ async fn lines(State(app): State<App>, headers: HeaderMap, UrlPath(conv): UrlPat
 async fn send(State(app): State<App>, headers: HeaderMap, UrlPath(conv): UrlPath<String>, Json(body): Json<Value>) -> Result<Response, Error> {
     let (_, i) = instance(&app, &headers).await?;
     let conv = conv_of(&conv)?;
-    let message = text(&body, "text");
+    let (message, files) = message_of(&body)?;
+    let v = i.call(move |p, pick| p.send(&conv, &message, files, pick)).await?;
+    Ok((StatusCode::ACCEPTED, Json(v)).into_response())
+}
+
+/// A message's text and the files it names, which were sent first; one of them at least.
+fn message_of(body: &Value) -> Result<(String, Vec<String>), Error> {
+    let message = text(body, "text");
     let files: Vec<String> = body.get("files").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
     if message.trim().is_empty() && files.is_empty() {
         return Err(Error::BadRequest("Write a message first.".into()));
@@ -1036,8 +1062,7 @@ async fn send(State(app): State<App>, headers: HeaderMap, UrlPath(conv): UrlPath
     if files.len() > FILES_MAX {
         return Err(Error::BadRequest(format!("A message carries {FILES_MAX} files at most.")));
     }
-    let v = i.call(move |p, pick| p.send(&conv, &message, files, pick)).await?;
-    Ok((StatusCode::ACCEPTED, Json(v)).into_response())
+    Ok((message, files))
 }
 
 /// A shared room's lines, as `lines` gives a chat's, with the owner's lines under their name.
@@ -1067,11 +1092,8 @@ async fn shared_send(State(app): State<App>, headers: HeaderMap, UrlPath(share):
     if !g.edit {
         return Err(Error::Forbidden(format!("{} shared this room with you to read. Ask them if you'd like to write in it.", g.by)));
     }
-    let message = text(&body, "text");
-    if message.trim().is_empty() {
-        return Err(Error::BadRequest("Write a message first.".into()));
-    }
-    let mut v = i.call(move |p, pick| p.send_as(&g.thing, &s.person_name, &message, pick)).await?;
+    let (message, files) = message_of(&body)?;
+    let mut v = i.call(move |p, pick| p.send_as(&g.thing, &s.person_name, &message, files, pick)).await?;
     v["conv"] = json!(format!("share:{share}"));
     Ok((StatusCode::ACCEPTED, Json(v)).into_response())
 }
@@ -1088,10 +1110,27 @@ async fn upload(State(app): State<App>, headers: HeaderMap, UrlPath(conv): UrlPa
     if let Some(instance) = &s.instance {
         lock_cloud(&app.cloud).has_room(instance)?;
     }
+    keep_file(&app, &i, conv, &q, body).await
+}
+
+/// A file for a message in a room shared to talk in, kept as the owner's own are, in the room's
+/// folder and counted against the owner's space. A room shared to read takes none.
+async fn shared_upload(State(app): State<App>, headers: HeaderMap, UrlPath(share): UrlPath<String>, RawQuery(q): RawQuery, body: Body) -> Result<Response, Error> {
+    let (_, g, i) = shared(&app, &headers, &share)?;
+    if !g.edit {
+        return Err(Error::Forbidden(format!("{} shared this room with you to read. Ask them if you'd like to add files to it.", g.by)));
+    }
+    lock_cloud(&app.cloud).has_room(&g.instance)?;
+    keep_file(&app, &i, Conv::Room(g.thing), &q, body).await
+}
+
+/// Keeps the request's body as a file in a conversation's folder, under `?name=` or the first
+/// free name, which the answer gives.
+async fn keep_file(app: &App, i: &Instance, conv: Conv, q: &Option<String>, body: Body) -> Result<Response, Error> {
     let max = app.rivetings.attachment_max;
     let too_big = || Error::BadRequest(format!("That file is over the {} this server takes. Send a smaller one.", crate::people::size(max)));
     let bytes = axum::body::to_bytes(body, usize::try_from(max).unwrap_or(usize::MAX)).await.map_err(|_| too_big())?;
-    let name = rivet_team::files::clean_name(&decoded(&q, "name").unwrap_or_default());
+    let name = rivet_team::files::clean_name(&decoded(q, "name").unwrap_or_default());
     let v = i
         .call(move |p, _| {
             p.writable(&conv)?;
@@ -1116,8 +1155,22 @@ async fn download(State(app): State<App>, headers: HeaderMap, UrlPath((conv, nam
             Ok(json!(rivet_team::files::folder(&p.desk.files, &conv).join(&name).to_string_lossy()))
         })
         .await?;
-    let path = PathBuf::from(path.as_str().unwrap_or_default());
-    let bytes = std::fs::read(&path).map_err(|_| Error::NotFound)?;
+    file_response(&PathBuf::from(path.as_str().unwrap_or_default()))
+}
+
+/// A file attached in a shared room, to read or to talk in: only one a line of the room names.
+async fn shared_download(State(app): State<App>, headers: HeaderMap, UrlPath((share, name)): UrlPath<(String, String)>) -> Result<Response, Error> {
+    let (_, g, i) = shared(&app, &headers, &share)?;
+    if rivet_team::files::clean_name(&name) != name {
+        return Err(Error::NotFound);
+    }
+    let path = i.call(move |p, _| Ok(json!(p.room_file(&g.thing, &name)?.to_string_lossy()))).await?;
+    file_response(&PathBuf::from(path.as_str().unwrap_or_default()))
+}
+
+/// An attachment's bytes: a picture as one, anything else as a download.
+fn file_response(path: &Path) -> Result<Response, Error> {
+    let bytes = std::fs::read(path).map_err(|_| Error::NotFound)?;
     let picture = match bytes.as_slice() {
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
         [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
@@ -1768,6 +1821,72 @@ pub(crate) mod tests {
         assert!(head.contains("content-type: application/octet-stream") && head.contains("content-disposition: attachment") && head.contains("sandbox"), "anything else downloads: {head}");
         assert_eq!(raw(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/files/..%2Frivets.conf"), &auth, b"").0, 404);
         assert_eq!(raw(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/files/plan.md"), "Bearer nope", b"").0, 401);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_shared_room_shows_its_attachments_and_takes_them_only_to_talk_in() {
+        let (addr, code, data) = start_with("riveting-share-files", Some(1000));
+        let aaron = owner(&addr, &code);
+        let a = [("Authorization", aaron.as_str())];
+        let log = data.with_extension("claude.log");
+        std::fs::write(&log, "").unwrap();
+        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
+        program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='Got it.' RIVET_ENGINE_FAKE_LOG='{}'\nexec python3 '{}' claude ok \"$@\"\n", log.display(), py.display()));
+        let (nova, kai) = (rivet(&addr, &aaron, "Nova"), rivet(&addr, &aaron, "Kai"));
+        let trip = room(&addr, &aaron, "Trip", &[&nova, &kai]);
+        let mut mine = follow(&addr, &aaron, None);
+
+        // Aaron attaches a plan in Trip, and keeps a stray file in its folder that no line names.
+        let up = |auth: &str, path: &str, body: &[u8]| raw(&addr, "POST", path, auth, body);
+        assert_eq!(up(&aaron, &format!("/api/v1/riveting/chats/room:{trip}/files?name=plan.md"), b"# Plan\n").0, 201);
+        assert_eq!(up(&aaron, &format!("/api/v1/riveting/chats/room:{trip}/files?name=stray.txt"), b"not sent").0, 201);
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/room:{trip}/messages"), &a, Some(json!({ "text": "@Nova the plan", "files": ["plan.md"] }))).0, 202);
+        until(&mut mine, |e| e["type"] == "idle");
+
+        // Sam may read it: the line names the plan, which downloads, and nothing else does.
+        let (s, _, inv) = call(&addr, "POST", "/api/v1/shares", &a, Some(json!({ "kind": "room", "thing": trip, "access": "read", "name": "Sam" })));
+        assert_eq!(s, 201, "{inv}");
+        let (_, _, joined) = call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": "Sam", "device": "Phone" })));
+        let sam = bearer(&joined["token"]);
+        let sa = [("Authorization", sam.as_str())];
+        let (_, _, list) = call(&addr, "GET", "/api/v1/shared-rooms", &sa, None);
+        assert_eq!(list["attachment_max"], 1000, "a guest learns the limit too");
+        let id = list["rooms"][0]["share"].as_str().unwrap().to_string();
+        let at = |rest: &str| format!("/api/v1/shared-rooms/{id}/{rest}");
+        let (_, _, lines) = call(&addr, "GET", &at("lines"), &sa, None);
+        assert_eq!(lines["lines"][0]["line"]["files"], json!(["plan.md"]));
+        assert_eq!(raw(&addr, "GET", &at("files/plan.md"), &sam, b"").2, b"# Plan\n");
+        assert_eq!(raw(&addr, "GET", &at("files/stray.txt"), &sam, b"").0, 404, "only files a line names");
+        assert_eq!(raw(&addr, "GET", &at("files/..%2Frivets.conf"), &sam, b"").0, 404);
+        assert!(matches!(raw(&addr, "GET", &format!("/api/v1/riveting/chats/room:{trip}/files/plan.md"), &sam, b"").0, 403 | 404), "not through the owner's own path");
+        assert_eq!(raw(&addr, "GET", &at("files/plan.md"), &aaron, b"").0, 404, "a share is reached only by the one it's shared with");
+
+        // To read only: no file goes in, and a message can't name one.
+        let (s, _, b) = up(&sam, &at("files?name=menu.md"), b"soup");
+        assert_eq!(s, 403);
+        assert!(String::from_utf8_lossy(&b).contains("Aaron shared this room with you to read"), "{}", String::from_utf8_lossy(&b));
+        assert_eq!(call(&addr, "POST", &at("messages"), &sa, Some(json!({ "text": "", "files": ["plan.md"] }))).0, 403);
+
+        // To talk in: Sam's file is kept in the room, goes to the Rivet, and Aaron sees it.
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/shares/{id}"), &a, Some(json!({ "access": "edit" }))).0, 204);
+        let (s, _, b) = up(&sam, &at("files?name=menu.md"), b"Soup on Friday.\n");
+        assert_eq!(s, 201, "{}", String::from_utf8_lossy(&b));
+        assert_eq!(up(&sam, &at("files?name=big.bin"), &[0u8; 1001]).0, 400, "the server's limit holds for guests");
+        assert_eq!(call(&addr, "POST", &at("messages"), &sa, Some(json!({ "text": "", "files": ["nope.md"] }))).0, 400, "only files the server has");
+        assert_eq!(call(&addr, "POST", &at("messages"), &sa, Some(json!({ "text": "@Kai and food", "files": ["menu.md"] }))).0, 202);
+        until(&mut mine, |e| e["type"] == "idle");
+        assert!(std::fs::read_to_string(&log).unwrap().contains("Soup on Friday."), "the room's Rivet reads it");
+        let (_, _, theirs) = call(&addr, "GET", &format!("/api/v1/riveting/chats/room:{trip}/lines"), &a, None);
+        let line = &theirs["lines"][2]["line"];
+        assert_eq!((line["speaker"].as_str(), &line["files"]), (Some("Sam"), &json!(["menu.md"])));
+        assert_eq!(raw(&addr, "GET", &format!("/api/v1/riveting/chats/room:{trip}/files/menu.md"), &aaron, b"").2, b"Soup on Friday.\n");
+        assert_eq!(raw(&addr, "GET", &at("files/menu.md"), &sam, b"").0, 200);
+
+        // Once the share ends, nothing downloads or goes in.
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/shares/{id}"), &a, None).0, 204);
+        assert_eq!(raw(&addr, "GET", &at("files/plan.md"), &sam, b"").0, 404);
+        assert_eq!(up(&sam, &at("files?name=x.md"), b"x").0, 404);
         let _ = std::fs::remove_dir_all(&data);
     }
 

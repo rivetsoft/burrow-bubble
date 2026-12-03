@@ -1,0 +1,1 @@
+- In a room someone shares with you, attachments show and download. Shared to talk in, you can attach files to your messages too, from the web app or the phone, and the room's Rivets read them.
