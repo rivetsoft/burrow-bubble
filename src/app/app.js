@@ -69,6 +69,7 @@ const ICONS = {
   trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
   clip: '<path d="M19 11.5l-7.4 7.4a4.5 4.5 0 01-6.4-6.4l7.8-7.8a3 3 0 014.2 4.2l-7.8 7.8a1.5 1.5 0 01-2.1-2.1l7-7"/>',
   smile: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14a4.5 4.5 0 007 0M9 9.5h.01M15 9.5h.01"/>',
+  more: '<path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6"/>',
 };
 const I = (n, cls) => '<svg class="i' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[n] || "") + "</svg>";
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -265,6 +266,7 @@ async function refresh() {
     for (const key of Object.keys(S.convs)) if (key !== S.conv) delete S.convs[key];
     if (S.conv) await loadConv(S.conv);
     if (S.tab === "board" || (S.tab === "rivets" && S.wide && RV.view === "board")) await loadBoard();
+    await loadRoutines();
     if (S.tab === "calendar") await loadCalendar();
     if (S.tab === "contacts") await loadContacts().catch((e) => { if (e.status !== 0) throw e; });
     if (S.tab === "bookmarks" || S.waiting.length) await syncMarks().catch((e) => { if (e.status !== 0) throw e; });
@@ -380,6 +382,8 @@ function onEvent(ev) {
     case "layout":
       ov.layout = ev.layout;
       break;
+    case "routines":
+      return void loadRoutines().then(draw);
     case "reload":
       return refresh();
     case "engine":
@@ -487,10 +491,12 @@ async function setWeb(key, value) {
 
 const guest = () => S.me && S.me.person.role === "guest";
 const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" || (a.id === "rivets" && S.shared.length > 0) || (a.id === "calendar" && S.lent.includes("calendar")) || (a.id === "contacts" && S.lent.includes("contacts")) || (a.id === "bookmarks" && S.lent.includes("bookmarks")) : S.web[a.id] !== "off"));
-// The board is part of Rivets: a view in a wide window, a screen of its own on a phone.
-const shown = (id) => id === "prefs" || appsShown().some((a) => a.id === (id === "board" ? "rivets" : id));
-// The app the ribbon and the tabs mark, which is Rivets while its board is open.
-const tabOf = () => (S.tab === "board" ? "rivets" : S.tab);
+// The board and the routines are part of Rivets: views in a wide window, screens of their own
+// on a phone.
+const inRivets = (id) => id === "board" || id === "routines";
+const shown = (id) => id === "prefs" || appsShown().some((a) => a.id === (inRivets(id) ? "rivets" : id));
+// The app the ribbon and the tabs mark, which is Rivets while its board or routines are open.
+const tabOf = () => (inRivets(S.tab) ? "rivets" : S.tab);
 
 // Whether this browser is the person's only device, as on the day the server was set up.
 async function firstDevice() {
@@ -724,7 +730,8 @@ const emptyPane = (icon, title, text) => '<div class="scroll"><div class="empty"
 
 function appScreen() {
   if (!appsShown().length) return bar("Rivet Cloud") + '<div class="scroll"><div class="empty"><div class="big-ic">' + I("grid") + '</div><div class="ttl">Every app is off</div><p class="muted">Turn one on in Preferences, on the Apps page.</p><button class="btn accent" data-act="page" data-page="apps">' + I("cog") + "Open Apps</button></div></div>";
-  if (S.tab === "board" && S.wide) (S.tab = "rivets"), (RV.view = "board");
+  if (inRivets(S.tab) && S.wide) (RV.view = S.tab), (S.tab = "rivets");
+  if (S.tab === "routines") return rtView(true);
   if (S.tab === "board") return bar("Board", "Cards move as your Rivets work on them.").replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="tab" data-tab="rivets" aria-label="Back to Rivets">' + I("back") + "</button>") + offlineBanner() + '<div class="scroll" id="board">' + boardList() + "</div>";
   if (S.tab === "calendar") return bar("Calendar", "The next two weeks") + offlineBanner() + '<div class="scroll" id="cal">' + agenda() + "</div>";
   if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
@@ -735,7 +742,7 @@ function appScreen() {
     if (!S.wide) return note || noteList();
     return '<div class="split"><aside class="pane side">' + noteList() + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", "It opens here, to read or to change.")) + "</section></div>";
   }
-  const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "", guest() ? "" : '<button class="btn ghost icon" data-act="tab" data-tab="board" title="Board" aria-label="Board">' + I("board") + "</button>") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
+  const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "", guest() ? "" : '<button class="btn ghost icon" data-act="tab" data-tab="board" title="Board" aria-label="Board">' + I("board") + '</button><button class="btn ghost icon" data-act="tab" data-tab="routines" title="Routines" aria-label="Routines">' + I("clock") + "</button>") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
   return S.wide ? rivetingScreen() : head;
 }
 function lastLine(it) {
@@ -1273,6 +1280,7 @@ function chatPane() {
   }
   const ask = r && askFor(r);
   if (ask) h += askCard(r, ask);
+  h += rtProposalsIn(key);
   h += offersIn(key).map(offerCard).join("");
   h += "</div></div>";
   return h + composer(key, side, working, r);
@@ -1310,6 +1318,7 @@ function askCard(r, ask) {
 
 function lineHtml(key, i, l) {
   const me = mine(l, key);
+  if (l.state === "note" && l.run) return rtRunLine(i, l);
   if (l.aside) {
     const open = S.aside[key + ":" + i];
     return '<div class="aside"><button data-act="aside" data-conv="' + esc(l.aside.conv) + '">' + I("people", "sm") + esc(l.text || l.speaker + " talked to another Rivet") + I("down", "sm") + "</button>" + (open ? '<div class="inner">' + esc(l.text) + "</div>" : "") + "</div>";
@@ -1556,6 +1565,7 @@ app.addEventListener("click", async (e) => {
   if (act.startsWith("td-")) return tdClick(act, el);
   if (act.startsWith("ct-")) return ctClick(act, el);
   if (act.startsWith("mp-")) return mpClick(act, el);
+  if (act.startsWith("rt-")) return rtClick(act, el);
   if (act === "open") return openConv(el.dataset.conv);
   if (act === "back") return history.back();
   if (act === "tab") {
@@ -1564,6 +1574,7 @@ app.addEventListener("click", async (e) => {
     if (S.tab === "prefs" && S.wide && !S.page) S.page = firstPage();
     draw();
     if (S.tab === "board") await loadBoard().then(draw, (err) => toast(err.message));
+    if (S.tab === "routines") await rtChanged();
     if (S.tab === "rivets" && S.wide && S.conv) await loadConv(S.conv).then(draw, () => {});
     if (S.tab === "calendar") await loadCalendar().then(draw, (err) => toast(err.message));
     if (S.tab === "contacts") await loadContacts().then(draw, (err) => (err.status === 0 && S.contacts ? draw() : toast(err.message)));
