@@ -185,6 +185,13 @@ mod tests {
     }
 
     #[test]
+    fn preferences_add_elements_only_through_put() {
+        let prefs = std::str::from_utf8(include_bytes!("app/prefs.js")).unwrap();
+        let appends: Vec<_> = prefs.lines().filter(|l| l.contains(".append(") && !l.trim_start().starts_with("//")).collect();
+        assert_eq!(appends, ["  for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c);"], "add with put(), which skips a missing piece, since append(null) shows \"null\"");
+    }
+
+    #[test]
     fn faces_are_the_mascot_set_in_each_rivets_color() {
         assert_eq!(FACE, include_bytes!("../../../docs/mascot/pixel/rivet-pixel.svg"), "copy docs/mascot/pixel/rivet-pixel.svg to apps/rivet-cloud/src/app/face.svg");
         let (addr, _, data) = start_in("app-faces");
