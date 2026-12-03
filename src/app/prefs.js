@@ -78,8 +78,14 @@ function h(tag, props, kids) {
     else if (k.startsWith("on") || k === "value" || k === "checked") e[k] = v;
     else e.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of [].concat(kids == null ? [] : kids)) if (c != null && c !== false) e.append(c);
-  return e;
+  return put(e, kids);
+}
+
+// Adds each piece to el, skipping a missing one: a section with nothing to list is null, and
+// el.append(null) would show the word "null".
+function put(el, ...kids) {
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c);
+  return el;
 }
 
 const tile = (name) => h("span", { class: "tile", html: I(name) });
@@ -219,8 +225,8 @@ async function pairingBox(kind, added) {
 const PAGES = {};
 
 PAGES.apps = async (box) => {
-  box.append(intro("", "Choose the apps that show here. It's the same on every device you use with Rivet Cloud."));
-  box.append(list(APPS.map((a) => row(a.icon, a.label, null, a.about, switchBtn(S.web[a.id] !== "off", a.label, (on) => act(async () => {
+  put(box, intro("", "Choose the apps that show here. It's the same on every device you use with Rivet Cloud."));
+  put(box, list(APPS.map((a) => row(a.icon, a.label, null, a.about, switchBtn(S.web[a.id] !== "off", a.label, (on) => act(async () => {
     await setWeb(a.id, on ? "on" : "off");
     drawNav();
   }))))));
@@ -234,22 +240,22 @@ PAGES.devices = async (box) => {
     '<div class="setrow"><span class="tile">' + I(d.scope === "phone" ? "phone" : "computer") + '</span><div class="grow"><div class="ttl ell">' + esc(d.name) + '</div><div class="sub ell">' + esc(location.host) + " · " + esc(me.person.name) + "</div></div>" + (d.scope === "phone" ? '<span class="chip accent">Phone</span>' : '<span class="chip">Computer</span>') + "</div>" +
     pushRow() +
     installRow() });
-  box.append(heading("This device", 2), card);
+  put(box, heading("This device", 2), card);
 
-  box.append(intro("Devices", "Everything paired with this server, at " + location.origin + ". Forget one and it's signed out at once.", full() ? btn("", "accent", () => ((P.form = "kinds"), (P.pairing = null), stopPairing(), showPage()), { html: I("plus") + "Pair a Device" }) : null));
+  put(box, intro("Devices", "Everything paired with this server, at " + location.origin + ". Forget one and it's signed out at once.", full() ? btn("", "accent", () => ((P.form = "kinds"), (P.pairing = null), stopPairing(), showPage()), { html: I("plus") + "Pair a Device" }) : null));
   if (P.form === "kinds") {
     const kind = (k, icon, label, sub) => h("button", { type: "button", class: "kind", onclick: () => act(async () => {
       P.form = "";
       P.pairing = { kind: k, el: await pairingBox(k, (added) => ((P.fresh = added.id), (P.pairing = null), showPage())) };
     }) }, [tile(icon), h("b", { text: label }), h("span", { class: "sub", text: sub })]);
-    box.append(h("div", { class: "card pad stack pcard" }, [h("h3", { text: "Pair a device" }), h("p", { class: "muted small", text: "Choose what you're pairing. The code works once, for 2 minutes." }), h("div", { class: "kinds" }, [kind("phone", "phone", "Phone", "Can't pair or forget other devices"), kind("computer", "computer", "Computer", "Can pair and forget devices")]), h("div", { class: "ends" }, btn("Cancel", "ghost", () => ((P.form = ""), showPage())))]));
+    put(box, h("div", { class: "card pad stack pcard" }, [h("h3", { text: "Pair a device" }), h("p", { class: "muted small", text: "Choose what you're pairing. The code works once, for 2 minutes." }), h("div", { class: "kinds" }, [kind("phone", "phone", "Phone", "Can't pair or forget other devices"), kind("computer", "computer", "Computer", "Can pair and forget devices")]), h("div", { class: "ends" }, btn("Cancel", "ghost", () => ((P.form = ""), showPage())))]));
   }
   if (P.pairing) {
     const phone = P.pairing.kind === "phone";
-    box.append(h("div", { class: "card pad stack pcard" }, [chip(phone ? "Phone" : "Computer", "warn"), h("h3", { text: phone ? "Pair a phone" : "Pair a computer" }), h("p", { class: "muted small", text: phone ? "Scan this with the phone's camera, or open this server on the phone and enter the code." : "On the computer, open this server and enter the code, or open the link." }), P.pairing.el, h("div", { class: "ends" }, btn("Done", "", () => ((P.pairing = null), stopPairing(), showPage())))]));
+    put(box, h("div", { class: "card pad stack pcard" }, [chip(phone ? "Phone" : "Computer", "warn"), h("h3", { text: phone ? "Pair a phone" : "Pair a computer" }), h("p", { class: "muted small", text: phone ? "Scan this with the phone's camera, or open this server on the phone and enter the code." : "On the computer, open this server and enter the code, or open the link." }), P.pairing.el, h("div", { class: "ends" }, btn("Done", "", () => ((P.pairing = null), stopPairing(), showPage())))]));
   }
   const { devices } = await api("GET", "/api/v1/devices");
-  box.append(list(devices.map((x) => deviceRow(x))));
+  put(box, list(devices.map((x) => deviceRow(x))));
 };
 
 function deviceRow(d) {
@@ -356,21 +362,21 @@ PAGES.people = async (box) => {
     : me.person.role === "guest"
       ? "You're a guest on " + got.owner + "'s server, and see only what people share with you."
       : "Your own Rivet Cloud, on " + got.owner + "'s server. " + got.owner + " sets its limits.";
-  box.append(intro("", text, manages() ? btn("", "", () => ((P.form = "inv"), (P.made = null), showPage()), { html: I("plus") + "Invite a Teammate" }) : null));
+  put(box, intro("", text, manages() ? btn("", "", () => ((P.form = "inv"), (P.made = null), showPage()), { html: I("plus") + "Invite a Teammate" }) : null));
   if (P.form === "inv") {
     const name = input({ placeholder: "Sam" });
     const days = input({ type: "number", min: "1", max: "7", value: "1", required: true });
     const limits = limitsBox(got.defaults);
-    box.append(form("Invite a teammate", "They get their own Rivets, notes, calendars and bookmarks on this server, kept apart from yours. Their Rivets answer on their own provider sign-ins, never yours.", [field("Who it's for", name), field("Days the invite works, 1 to 7", days), limits], "Make Invite", async () => {
+    put(box, form("Invite a teammate", "They get their own Rivets, notes, calendars and bookmarks on this server, kept apart from yours. Their Rivets answer on their own provider sign-ins, never yours.", [field("Who it's for", name), field("Days the invite works, 1 to 7", days), limits], "Make Invite", async () => {
       const v = await api("POST", "/api/v1/invites", { name: name.value, hours: Math.min(7, Math.max(1, parseInt(days.value, 10) || 1)) * 24, limits: readLimits(limits) });
       P.made = { kind: "inv", v };
     }));
   }
-  if (P.made && P.made.kind === "inv") box.append(inviteMade(P.made.v, "Teammate", P.made.v.name ? "Invite for " + P.made.v.name : "Invite a teammate"));
+  if (P.made && P.made.kind === "inv") put(box, inviteMade(P.made.v, "Teammate", P.made.v.name ? "Invite for " + P.made.v.name : "Invite a teammate"));
   const rows = got.people.map((p) => personRow(p));
   // Your own invites to shares are listed under Shares.
   for (const v of got.invites) if (!(v.share && v.by === me.person.name)) rows.push(inviteRow(v));
-  box.append(list(rows));
+  put(box, list(rows));
 };
 
 function personRow(p) {
@@ -469,7 +475,7 @@ PAGES.shares = async (box) => {
     ? vaults.length || rooms.length ? "Share a Notes vault or a room of Rivets with someone. Stop sharing and their access ends at once." : "Turn on sync for a vault in Rivet Notes, or make a room in Rivets, and you can share it from here."
     : rows.length ? "What people share with you. Notes and Rivets show each under Shared with me." : "Nothing is shared with you yet. Ask someone on this server to share a vault or a room with you.";
   const open = (form) => () => ((P.form = form), (P.made = null), showPage());
-  box.append(intro("", text, got.can_share ? [vaults.length ? btn("", "", open("sh"), { html: I("plus") + "Share a Vault" }) : null, rooms.length ? btn("", "", open("shr"), { html: I("plus") + "Share a Room" }) : null] : null));
+  put(box, intro("", text, got.can_share ? [vaults.length ? btn("", "", open("sh"), { html: I("plus") + "Share a Vault" }) : null, rooms.length ? btn("", "", open("shr"), { html: I("plus") + "Share a Room" }) : null] : null));
   const who = () => h("select", { class: "input" }, [...got.people.map((p) => new Option(p.name, p.id)), new Option("Someone new, with an invite", "")]);
   const invite = (who) => {
     const name = input({ placeholder: "Sam" });
@@ -497,17 +503,17 @@ PAGES.shares = async (box) => {
     };
     room.addEventListener("change", say);
     say();
-    box.append(form("Share a room", "They see this room and nothing else of yours: not your other chats, your Rivets' memory or your provider sign-ins.", [h("div", { class: "two" }, [field("Room", room), field("They can", access)]), pays, field("With", with_), fresh], "Share", () => send({ kind: "room", thing: room.value, access: access.value })));
+    put(box, form("Share a room", "They see this room and nothing else of yours: not your other chats, your Rivets' memory or your provider sign-ins.", [h("div", { class: "two" }, [field("Room", room), field("They can", access)]), pays, field("With", with_), fresh], "Share", () => send({ kind: "room", thing: room.value, access: access.value })));
   }
   if (P.form === "sh") {
     const vault = h("select", { class: "input" }, vaults.map((v) => new Option(v.name, v.name)));
     const access = h("select", { class: "input" }, [new Option("Read it", "read"), new Option("Read and change it", "edit")]);
     const with_ = who();
     const { fresh, send } = invite(with_);
-    box.append(form("Share a vault", "They see this vault and nothing else of yours: not your Rivets, chats or provider sign-ins. It stays in your Rivet Cloud and counts toward your storage.", [h("div", { class: "two" }, [field("Vault", vault), field("They can", access)]), field("With", with_), fresh], "Share", () => send({ kind: "vault", thing: vault.value, access: access.value })));
+    put(box, form("Share a vault", "They see this vault and nothing else of yours: not your Rivets, chats or provider sign-ins. It stays in your Rivet Cloud and counts toward your storage.", [h("div", { class: "two" }, [field("Vault", vault), field("They can", access)]), field("With", with_), fresh], "Share", () => send({ kind: "vault", thing: vault.value, access: access.value })));
   }
-  if (P.made && P.made.kind === "sh") box.append(inviteMade(P.made.v, "Share", "Invite to " + shareName(P.made.v.share) + (P.made.v.name ? " for " + P.made.v.name : "")));
-  if (rows.length) box.append(list(rows));
+  if (P.made && P.made.kind === "sh") put(box, inviteMade(P.made.v, "Share", "Invite to " + shareName(P.made.v.share) + (P.made.v.name ? " for " + P.made.v.name : "")));
+  if (rows.length) put(box, list(rows));
 };
 
 // Providers: the claude, codex and grok commands the Rivets answer through. The owner installs
@@ -531,8 +537,8 @@ function providerEvent(ev) {
 PAGES.providers = async (box) => {
   const owner = S.me.person.role === "owner" || S.me.person.role === "admin";
   PROVIDERS = (await api("GET", "/api/v1/riveting/engines")).engines;
-  box.append(intro("", "Your Rivets answer through Claude, Codex or Grok on this server. Install one and sign in to it before you move your Rivets here."));
-  box.append(list(PROVIDERS.map((p) => {
+  put(box, intro("", "Your Rivets answer through Claude, Codex or Grok on this server. Install one and sign in to it before you move your Rivets here."));
+  put(box, list(PROVIDERS.map((p) => {
     const asked = SIGNING[p.id];
     const busy = p.signing_in || asked;
     const version = p.version ? "Version " + p.version + " · " : "";
@@ -553,11 +559,11 @@ PAGES.providers = async (box) => {
     let more = null;
     if (asked && (asked.url || asked.code || asked.needs_code)) {
       more = h("form", { class: "pedit stack signin" });
-      if (asked.url) more.append(h("p", {}, ["Open ", h("a", { href: asked.url, target: "_blank", rel: "noopener noreferrer", text: asked.url }), " and sign in with your account."]));
-      if (asked.code) more.append(h("p", {}, ["Then enter this code there: ", h("b", { text: asked.code })]));
+      if (asked.url) put(more, h("p", {}, ["Open ", h("a", { href: asked.url, target: "_blank", rel: "noopener noreferrer", text: asked.url }), " and sign in with your account."]));
+      if (asked.code) put(more, h("p", {}, ["Then enter this code there: ", h("b", { text: asked.code })]));
       if (asked.needs_code) {
         const code = input({ placeholder: "The code the page shows", required: true });
-        more.append(h("div", { class: "row" }, [code, h("button", { class: "btn accent", text: "Send Code" })]));
+        put(more, h("div", { class: "row" }, [code, h("button", { class: "btn accent", text: "Send Code" })]));
         more.onsubmit = (e) => {
           e.preventDefault();
           act(async () => {
@@ -587,30 +593,30 @@ function revocable(items, o) {
 // paired computer needs none.
 PAGES.dav = async (box) => {
   const { app_passwords } = await api("GET", "/api/v1/app-passwords");
-  box.append(intro("", "Calendar and contacts apps, DAVx5 and Thunderbird sign in at " + location.origin + "/dav with your name and an app password. Rivet Calendar on a paired computer needs none: add a Rivet Cloud account in it.", full() ? btn("", "", () => ((P.form = "pw"), (P.made = null), showPage()), { html: I("plus") + "Make an App Password" }) : null));
+  put(box, intro("", "Calendar and contacts apps, DAVx5 and Thunderbird sign in at " + location.origin + "/dav with your name and an app password. Rivet Calendar on a paired computer needs none: add a Rivet Cloud account in it.", full() ? btn("", "", () => ((P.form = "pw"), (P.made = null), showPage()), { html: I("plus") + "Make an App Password" }) : null));
   if (P.form === "pw") {
     const name = input({ placeholder: "iPhone Calendar", required: true });
-    box.append(form("Make an app password", "One for each app, so you can revoke one without the others.", [field("App", name)], "Make Password", async () => {
+    put(box, form("Make an app password", "One for each app, so you can revoke one without the others.", [field("App", name)], "Make Password", async () => {
       P.made = { kind: "pw", v: await api("POST", "/api/v1/app-passwords", { name: name.value }) };
     }));
   }
-  if (P.made && P.made.kind === "pw") box.append(made("App password", "For " + P.made.v.name, "Type these into the app's CalDAV or CardDAV account. The password is shown this once.", [creds([["Server", location.origin + "/dav"], ["User name", P.made.v.user], ["Password", P.made.v.password]])]));
-  box.append(revocable(app_passwords, { key: "pw", icon: "key", button: "Revoke Password", ask: (p) => "Revoke the password for " + p.name + "?", then: (p) => p.name + " is signed out at once and needs a new password to sync again.", path: (p) => "/api/v1/app-passwords/" + p.id }));
+  if (P.made && P.made.kind === "pw") put(box, made("App password", "For " + P.made.v.name, "Type these into the app's CalDAV or CardDAV account. The password is shown this once.", [creds([["Server", location.origin + "/dav"], ["User name", P.made.v.user], ["Password", P.made.v.password]])]));
+  put(box, revocable(app_passwords, { key: "pw", icon: "key", button: "Revoke Password", ask: (p) => "Revoke the password for " + p.name + "?", then: (p) => p.name + " is signed out at once and needs a new password to sync again.", path: (p) => "/api/v1/app-passwords/" + p.id }));
 };
 
 // The start page: the bookmarks Rivet Bookmarks syncs, as a home page, and links for browsers
 // that aren't paired.
 PAGES.start = async (box) => {
   const { start_links } = await api("GET", "/api/v1/start-links");
-  box.append(intro("", "Rivet Bookmarks keeps your bookmarks here once its Sync bookmarks switch is on. A paired browser opens them at " + location.origin + "/start; any other needs a link.", [h("a", { class: "btn", href: "/start", target: "_blank", rel: "noopener", text: "Open Start Page" }), full() ? btn("", "", () => ((P.form = "sl"), (P.made = null), showPage()), { html: I("plus") + "Make a Link" }) : null]));
+  put(box, intro("", "Rivet Bookmarks keeps your bookmarks here once its Sync bookmarks switch is on. A paired browser opens them at " + location.origin + "/start; any other needs a link.", [h("a", { class: "btn", href: "/start", target: "_blank", rel: "noopener", text: "Open Start Page" }), full() ? btn("", "", () => ((P.form = "sl"), (P.made = null), showPage()), { html: I("plus") + "Make a Link" }) : null]));
   if (P.form === "sl") {
     const name = input({ placeholder: "Work laptop", required: true });
-    box.append(form("Make a start page link", "For a browser that isn't paired, such as one at work. Anyone with the link sees your bookmarks but can't change them.", [field("Browser", name)], "Make Link", async () => {
+    put(box, form("Make a start page link", "For a browser that isn't paired, such as one at work. Anyone with the link sees your bookmarks but can't change them.", [field("Browser", name)], "Make Link", async () => {
       P.made = { kind: "sl", v: await api("POST", "/api/v1/start-links", { name: name.value }) };
     }));
   }
-  if (P.made && P.made.kind === "sl") box.append(made("Start page link", "For " + P.made.v.name, "Set it as that browser's home page. The link is shown this once.", [h("p", { class: "link secret", text: location.origin + P.made.v.path })]));
-  box.append(revocable(start_links, { key: "sl", icon: "link", button: "Revoke Link", ask: (p) => "Revoke the link for " + p.name + "?", then: (p) => p.name + " stops showing your start page at once.", path: (p) => "/api/v1/start-links/" + p.id }));
+  if (P.made && P.made.kind === "sl") put(box, made("Start page link", "For " + P.made.v.name, "Set it as that browser's home page. The link is shown this once.", [h("p", { class: "link secret", text: location.origin + P.made.v.path })]));
+  put(box, revocable(start_links, { key: "sl", icon: "link", button: "Revoke Link", ask: (p) => "Revoke the link for " + p.name + "?", then: (p) => p.name + " stops showing your start page at once.", path: (p) => "/api/v1/start-links/" + p.id }));
 };
 
 // What an agent may be given, as the person reads it.
@@ -620,11 +626,11 @@ const RIGHT_NAMES = { notes: "Notes", read: "Read", change: "Change" };
 function rightsBoxes(rights) {
   const box = h("div", { class: "rights" });
   for (const a of [...new Set(rights.map((r) => r.split(":")[0]))]) {
-    box.append(h("span", { class: "ttl", text: RIGHT_NAMES[a] || a }));
+    put(box, h("span", { class: "ttl", text: RIGHT_NAMES[a] || a }));
     for (const kind of ["read", "change"]) {
       const l = h("label", { class: "check" }, [h("input", { type: "checkbox", value: a + ":" + kind }), RIGHT_NAMES[kind]]);
       l.hidden = !rights.includes(a + ":" + kind);
-      box.append(l);
+      put(box, l);
     }
   }
   return box;
@@ -634,30 +640,30 @@ const ticked = (box) => [...box.querySelectorAll("input:checked")].map((i) => i.
 // AI agents: the switch, the agents let in, and tokens made by hand.
 PAGES.agents = async (box) => {
   const got = await api("GET", "/api/v1/agents");
-  box.append(intro("", "Agents such as Claude or ChatGPT can read and change your notes through " + location.origin + "/mcp. Each one asks you here first, and gets only what you tick.", full() && got.on ? btn("", "", () => ((P.form = "ag"), (P.made = null), showPage()), { html: I("plus") + "Make an Agent Token" }) : null));
-  box.append(list([row("key", "Let AI agents use my data", null, full() ? null : "Change this on a computer.", switchBtn(got.on, "Let AI agents use my data", (on) => act(() => api("PUT", "/api/v1/agents/access", { on })), !full()))]));
+  put(box, intro("", "Agents such as Claude or ChatGPT can read and change your notes through " + location.origin + "/mcp. Each one asks you here first, and gets only what you tick.", full() && got.on ? btn("", "", () => ((P.form = "ag"), (P.made = null), showPage()), { html: I("plus") + "Make an Agent Token" }) : null));
+  put(box, list([row("key", "Let AI agents use my data", null, full() ? null : "Change this on a computer.", switchBtn(got.on, "Let AI agents use my data", (on) => act(() => api("PUT", "/api/v1/agents/access", { on })), !full()))]));
   if (P.form === "ag") {
     const name = input({ placeholder: "Claude Code", required: true });
     const rights = rightsBoxes(got.rights);
-    box.append(form("Make an agent token", "For an agent that can't sign in, such as a script. Anyone with the token can do what you tick here.", [field("Agent", name), rights], "Make Token", async () => {
+    put(box, form("Make an agent token", "For an agent that can't sign in, such as a script. Anyone with the token can do what you tick here.", [field("Agent", name), rights], "Make Token", async () => {
       P.made = { kind: "ag", v: await api("POST", "/api/v1/agents", { name: name.value, rights: ticked(rights) }) };
     }));
   }
-  if (P.made && P.made.kind === "ag") box.append(made("Agent token", "For " + P.made.v.name, "Give the agent this address, with the token as a Bearer header. The token is shown this once.", [creds([["Address", P.made.v.url], ["Token", P.made.v.token]])]));
-  if (got.agents.length) box.append(heading("Agents let in", 1));
-  box.append(revocable(got.agents.map((a) => Object.assign({}, a, { label: a.name, name: a.name + " · " + a.rights.map((r) => (RIGHT_NAMES[r.split(":")[0]] || r) + " " + RIGHT_NAMES[r.split(":")[1]].toLowerCase()).join(", ") })), { key: "ag", icon: "key", button: "Forget Agent", ask: (a) => "Forget " + a.label + "?", then: (a) => a.label + " can't use your data any more, and needs to sign in again.", path: (a) => "/api/v1/agents/" + a.id }));
+  if (P.made && P.made.kind === "ag") put(box, made("Agent token", "For " + P.made.v.name, "Give the agent this address, with the token as a Bearer header. The token is shown this once.", [creds([["Address", P.made.v.url], ["Token", P.made.v.token]])]));
+  if (got.agents.length) put(box, heading("Agents let in", 1));
+  put(box, revocable(got.agents.map((a) => Object.assign({}, a, { label: a.name, name: a.name + " · " + a.rights.map((r) => (RIGHT_NAMES[r.split(":")[0]] || r) + " " + RIGHT_NAMES[r.split(":")[1]].toLowerCase()).join(", ") })), { key: "ag", icon: "key", button: "Forget Agent", ask: (a) => "Forget " + a.label + "?", then: (a) => a.label + " can't use your data any more, and needs to sign in again.", path: (a) => "/api/v1/agents/" + a.id }));
 };
 
 // Activity: who did what on the server, never what anyone wrote.
 PAGES.activity = async (box) => {
-  box.append(intro("", manages() ? "Who did what on this server in the last 90 days: devices, invites, people and access, never what anyone wrote." : "What you and your devices did on this server in the last 90 days."));
+  put(box, intro("", manages() ? "Who did what on this server in the last 90 days: devices, invites, people and access, never what anyone wrote." : "What you and your devices did on this server in the last 90 days."));
   const { audit } = await api("GET", "/api/v1/audit");
   // Ids mean nothing to a person, so a line about one says only what happened.
-  box.append(list((P.auditAll ? audit : audit.slice(0, 12)).map((a) => {
+  put(box, list((P.auditAll ? audit : audit.slice(0, 12)).map((a) => {
     const detail = /^[0-9a-f]{32}$/.test(a.detail) ? "" : a.detail;
     return row("clock", (a.person || "Someone") + " " + a.action + (detail ? ": " + detail : ""), null, (a.device ? a.device + " · " : "") + ago(a.at), null);
   })));
-  if (!P.auditAll && audit.length > 12) box.append(h("div", { class: "ends pad-x" }, btn("Show All", "ghost", () => ((P.auditAll = true), showPage()))));
+  if (!P.auditAll && audit.length > 12) put(box, h("div", { class: "ends pad-x" }, btn("Show All", "ghost", () => ((P.auditAll = true), showPage()))));
 };
 
 PAGES.look = async (box) => {
@@ -691,7 +697,7 @@ PAGES.look = async (box) => {
     palette: "The color schemes every Rivet app offers. Each sets light or dark too.",
     accent: "Light or dark, and an accent.",
   }[ch.source];
-  box.append(intro("", "How Rivet Cloud looks on this device."));
+  put(box, intro("", "How Rivet Cloud looks on this device."));
   const rows = [
     h("div", { class: "setrow stack-row" }, [h("div", { class: "ttl", text: "Colors" }), seg("Colors", [["computer", "From Your Computer"], ["palette", "A Palette"], ["accent", "An Accent"]], ch.source, (v) => colors({ source: v, palette: v === "palette" ? ch.palette || { name: RIVET_SCHEMES[0].name, dark: RIVET_SCHEMES[0].dark, colors: RIVET_SCHEMES[0].colors } : ch.palette })), h("p", { class: "pnote", text: note })]),
   ];
@@ -711,13 +717,13 @@ PAGES.look = async (box) => {
     );
   }
   if (!(ch.source === "computer" && s.style)) rows.push(setrow("Style", seg("Style", [["modern", "Modern"], ["retro", "Retro"]], document.documentElement.dataset.look, (v) => keep("rivet-cloud-look", v))));
-  box.append(h("div", { class: "boxed" }, rows));
+  put(box, h("div", { class: "boxed" }, rows));
 
   // The palettes, as tiles in their own colors, under a filter.
   if (ch.source !== "palette") return;
   const show = P.palettes || "all";
-  box.append(intro("Palettes", "", seg("Show", [["all", "All"], ["dark", "Dark"], ["light", "Light"]], show, (v) => ((P.palettes = v), showPage()))));
-  box.append(h("div", { class: "ptiles", role: "radiogroup", "aria-label": "Palettes" }, RIVET_SCHEMES.filter((p) => show === "all" || p.dark === (show === "dark")).map((p) => {
+  put(box, intro("Palettes", "", seg("Show", [["all", "All"], ["dark", "Dark"], ["light", "Light"]], show, (v) => ((P.palettes = v), showPage()))));
+  put(box, h("div", { class: "ptiles", role: "radiogroup", "aria-label": "Palettes" }, RIVET_SCHEMES.filter((p) => show === "all" || p.dark === (show === "dark")).map((p) => {
     const [bg, fg, , keyword, string, , fn, type] = p.colors;
     const t = h("button", { type: "button", class: "ptile", role: "radio", "aria-checked": String(Boolean(ch.palette && ch.palette.name === p.name)), onclick: () => colors({ palette: { name: p.name, dark: p.dark, colors: p.colors } }) }, [
       h("span", { class: "ell", text: p.name }),
@@ -737,7 +743,7 @@ PAGES.look = async (box) => {
 PAGES.about = async (box) => {
   const health = await api("GET", "/health");
   const role = { owner: "Owner", admin: "Admin", teammate: "Teammate", guest: "Guest" }[S.me.person.role] || "";
-  box.append(h("div", { class: "about" }, [h("img", { src: "icon.svg", alt: "" }), h("div", {}, [h("div", { class: "ttl", text: "Rivet Cloud" }), h("div", { class: "muted small", text: "Version " + health.version + " · early alpha" })])]));
-  box.append(list([row("globe", "Server", null, location.host, null), row("person", S.me.person.name, chip(role), "Signed in on " + S.me.device.name, null)]));
-  if (full() && !guest()) box.append(intro("Your devices", "A walk-through for pairing your computers and your phone.", btn("Set Up Devices", "accent", openWelcome), 1));
+  put(box, h("div", { class: "about" }, [h("img", { src: "icon.svg", alt: "" }), h("div", {}, [h("div", { class: "ttl", text: "Rivet Cloud" }), h("div", { class: "muted small", text: "Version " + health.version + " · early alpha" })])]));
+  put(box, list([row("globe", "Server", null, location.host, null), row("person", S.me.person.name, chip(role), "Signed in on " + S.me.device.name, null)]));
+  if (full() && !guest()) put(box, intro("Your devices", "A walk-through for pairing your computers and your phone.", btn("Set Up Devices", "accent", openWelcome), 1));
 };
