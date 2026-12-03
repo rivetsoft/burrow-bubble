@@ -319,11 +319,12 @@ function addMirror(p) {
   for (const sp of p.spans.slice().sort((x, y) => x.a - y.a)) (h += esc(TD.add.slice(at, sp.a)) + '<mark class="k-' + sp.kind + '">' + esc(TD.add.slice(sp.a, sp.b)) + "</mark>"), (at = sp.b);
   return h + esc(TD.add.slice(at));
 }
+// On Home a todo with no day in its words is due today, so it shows there.
 function addLine() {
   const into = addVault();
   if (!into) return "";
   const p = parseAdd(TD.add, TD.skip);
-  const label = "Add a todo" + (tdVault() === ALL && todoVaults().length > 1 ? " to " + vaultName(into) : "");
+  const label = S.tab === "home" ? "Add a todo for today" : "Add a todo" + (tdVault() === ALL && todoVaults().length > 1 ? " to " + vaultName(into) : "");
   return '<form class="tqa' + (TD.add.trim() ? " has" : "") + '" id="td-add-form"><div class="tqa-chips" id="td-add-chips">' + addChips(p) + "</div>" +
     '<div class="tqa-line"><span class="tqa-plus">' + I("plus") + '</span><span class="tqa-field"><span class="tqa-mirror" id="td-add-mirror" aria-hidden="true">' + addMirror(p) + '</span><input id="td-add" placeholder="' + esc(label) + '" aria-label="' + esc(label) + '" aria-describedby="td-add-chips" autocomplete="off" spellcheck="false" enterkeyhint="done" maxlength="500" value="' + esc(TD.add) + '"></span>' +
     '<button type="button" class="tqa-more" data-act="td-new" title="Add with Details" aria-label="Add with Details" aria-haspopup="dialog">' + I("more") + '</button><button class="tqa-send" title="Add" aria-label="Add">' + I("send", "sm") + "</button></div></form>";
@@ -348,9 +349,11 @@ async function quickAdd(field) {
   field.value = "";
   addRefresh();
   try {
-    await tdSend(vault, "POST", "", { title: p.title, due: p.due || "", priority: p.priority, tags: p.tags, folder: todoFolder() });
-    const g = !p.due ? "Anytime" : tdDays(tdToday(), p.due) <= 0 ? "Today" : "Upcoming";
-    toast(g === groupOf(td().group).label ? "Todo added." : "Added to " + g + ".", g === groupOf(td().group).label ? null : { label: "Show", go: () => ((td().group = g.toLowerCase()), tdKeep(), draw()) });
+    const home = S.tab === "home", due = p.due || (home ? tdToday() : "");
+    await tdSend(vault, "POST", "", { title: p.title, due, priority: p.priority, tags: p.tags, folder: todoFolder() });
+    const g = !due ? "Anytime" : tdDays(tdToday(), due) <= 0 ? "Today" : "Upcoming";
+    const here = home ? g === "Today" : g === groupOf(td().group).label;
+    toast(here ? "Todo added." : "Added to " + g + ".", here ? null : { label: "Show", go: () => ((td().group = g.toLowerCase()), tdKeep(), home ? openTab("todos") : draw()) });
     const again = $("#td-add");
     if (again) again.focus();
   } catch (e) {
@@ -422,7 +425,8 @@ async function tdSend(vault, method, path, body) {
   } finally {
     TD.busy = false;
     await loadTodos().catch(() => {});
-    if (S.tab === "todos") draw();
+    if (S.tab === "home") await loadHome().catch(() => {});
+    if (S.tab === "todos" || S.tab === "home") draw();
   }
 }
 
@@ -437,6 +441,7 @@ async function tdUndo(vault, undo) {
     toast(e.message);
   }
   await loadTodos().catch(() => {});
+  if (S.tab === "home") await loadHome().catch(() => {});
   draw();
 }
 

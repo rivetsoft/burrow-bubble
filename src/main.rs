@@ -14,6 +14,7 @@ mod dav;
 mod engines;
 mod favicons;
 mod folders;
+mod home;
 mod http;
 mod integrations;
 mod mcp;

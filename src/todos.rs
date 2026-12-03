@@ -335,25 +335,31 @@ fn note_path(v: &str) -> Result<String, Error> {
     if notes::path_ok(v) && v.ends_with(".md") { Ok(v.to_string()) } else { Err(Error::BadRequest("A todo goes in a note: a .md file in the vault.".into())) }
 }
 
-/// Every todo in the vault, each with its note's path, title and version.
-pub async fn list(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>) -> Result<Json<Value>, Error> {
-    let t = target_for(&app, &headers, &at)?;
-    let cloud = lock_cloud(&app.cloud);
-    notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
-    let triggers = notes::todo_tags(cloud.db(), t.who.instance.as_deref());
-    let dir = notes::vault_dir(&cloud.data, &t.instance, &t.vault);
+/// Every todo in a vault, each with its note's path, title and version.
+pub(crate) fn in_vault(cloud: &crate::auth::Cloud, instance: &str, vault: &str, triggers: &[String]) -> Result<Vec<Value>, Error> {
+    let dir = notes::vault_dir(&cloud.data, instance, vault);
     let mut stmt = cloud.db().prepare("SELECT path, version FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0 AND path LIKE '%.md' ORDER BY path LIMIT ?3")?;
-    let rows: Vec<(String, i64)> = stmt.query_map(params![t.instance, t.vault, notes::MAX_LISTED as i64], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    let rows: Vec<(String, i64)> = stmt.query_map(params![instance, vault, notes::MAX_LISTED as i64], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     let mut todos = Vec::new();
     for (path, version) in rows {
         let text = std::fs::read_to_string(dir.join(&path)).unwrap_or_default();
-        let found = scan(&text, &triggers);
+        let found = scan(&text, triggers);
         if found.is_empty() {
             continue;
         }
         let (title, _, _) = notes::summary(&path, &text);
         todos.extend(found.iter().map(|(todo, n)| todo_json(&path, &title, version, todo, n)));
     }
+    Ok(todos)
+}
+
+/// Every todo in the vault asked for.
+pub async fn list(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>) -> Result<Json<Value>, Error> {
+    let t = target_for(&app, &headers, &at)?;
+    let cloud = lock_cloud(&app.cloud);
+    notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
+    let triggers = notes::todo_tags(cloud.db(), t.who.instance.as_deref());
+    let todos = in_vault(&cloud, &t.instance, &t.vault, &triggers)?;
     Ok(Json(json!({ "todos": todos, "todo_tags": triggers, "read_only": t.edit.is_some() })))
 }
 

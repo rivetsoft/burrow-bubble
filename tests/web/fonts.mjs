@@ -134,12 +134,18 @@ async function main() {
           await page.goto(base + "/app/" + q);
           await page.waitForSelector("[data-act=tab]");
           if (await click("[data-act=tab][data-tab=" + id + "]:visible")) return;
+          // A view that isn't pinned to a phone's bar opens from Menu.
+          if (await click(".tabs [data-act=menu]:visible")) {
+            if (await click('.dr-go[data-id="' + id + '"]')) return;
+            await page.keyboard.press("Escape");
+          }
           // Board and Routines: buttons on Rivets' header on a phone, its column's views on a wide screen.
           await click("[data-act=tab][data-tab=rivets]:visible");
           if (!(await click("[data-act=tab][data-tab=" + id + "]:visible"))) await click("[data-act=rv-view][data-view=" + id + "]:visible");
         };
         // Each view, then what opens from it.
         const screens = {
+          home: [["menu", ".tabs [data-act=menu]", "phone"]],
           rivets: [["chat", "[data-act=open][data-conv='chat:" + nova + "']"], ["room", "[data-act=open][data-conv^='room:']"], ["new Rivet", "[data-act=rv-add]", "wide"], ["new room", "[data-act=rv-room]", "wide"]],
           board: [],
           routines: [["new routine", "[data-act=rt-new]"]],
