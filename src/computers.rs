@@ -241,7 +241,7 @@ impl Computers {
     /// The settings a computer on this server is made from: the Rivet's, within the server's
     /// sizes, with no folder shared and nothing of the server's own address.
     fn within(&self, s: &Settings) -> Settings {
-        Settings { on: true, cpus: s.cpus.min(self.caps.cpus), memory_mb: s.memory_mb.min(self.caps.memory_mb), disk_gb: s.disk_gb, network: s.network, host: false, shared: None }
+        Settings { on: true, cpus: s.cpus.min(self.caps.cpus), memory_mb: s.memory_mb.min(self.caps.memory_mb), disk_gb: s.disk_gb, network: s.network, host: false, shared: None, blocked: s.blocked.clone() }
     }
 
     /// The tool server for a Rivet whose computer is on, with its token written in the Rivet's
@@ -264,8 +264,11 @@ impl Computers {
         Some(rivet_engine::Tools { name: mcp::NAME.into(), program, args: vec!["computer-mcp".into(), self.socket().display().to_string(), file.display().to_string(), seat.settings.record()] })
     }
 
+    /// A seat's computer, saving the tools it lists in its instance's Riveting folder, where only
+    /// this server reads them.
     fn computer(&self, seat: &Seat) -> Computer {
-        Computer::at(self.provider.clone(), &self.server, &seat.tag(), seat.settings.clone(), None).with_image(self.caps.image.clone())
+        let listed = rivet_team::store::computer_tools(&crate::store::instance_dir(&self.data, &seat.instance).join("riveting"), &seat.rivet);
+        Computer::at(self.provider.clone(), &self.server, &seat.tag(), seat.settings.clone(), None).with_image(self.caps.image.clone()).listing_to(Some(listed))
     }
 
     /// One tool server's connection: its token, then its messages, each answered on a line.
@@ -285,7 +288,9 @@ impl Computers {
             let computer = self.computer(&seat);
             // Listing the Rivet apps' tools wakes the computer to ask them, so it waits its turn
             // as a call does. When it can't have one, the Rivet gets the tools that need no apps.
-            let wakes = method == Some("tools/call") || (method == Some("tools/list") && !computer.apps().is_empty());
+            // A call to a tool the person blocked is refused without waking anything.
+            let blocked = message.pointer("/params/name").and_then(Value::as_str).is_some_and(|n| seat.settings.blocks(n));
+            let wakes = (method == Some("tools/call") && !blocked) || (method == Some("tools/list") && !computer.apps().is_empty());
             let reply = match wakes.then(|| self.enter(&seat)) {
                 None => mcp::handle(&computer, &message, &used),
                 Some(Ok(computer)) => {
@@ -293,7 +298,7 @@ impl Computers {
                     self.leave(&seat.tag());
                     reply
                 }
-                Some(Err(_)) if method == Some("tools/list") => mcp::handle(&computer.with_image(Image::Plain), &message, &used),
+                Some(Err(_)) if method == Some("tools/list") => mcp::handle(&computer.with_image(Image::Plain).listing_to(None), &message, &used),
                 Some(Err(why)) => Some(json!({"jsonrpc": "2.0", "id": message.get("id").cloned().unwrap_or(Value::Null), "result": {"content": [{"type": "text", "text": why}], "isError": true}})),
             };
             if let Some(reply) = reply
@@ -824,6 +829,54 @@ mod tests {
     }
 
     #[test]
+    fn a_person_blocks_a_computers_tools_from_a_computer_and_the_rivet_is_refused_them() {
+        let fake = Arc::new(Fake::new());
+        let held = Arc::new(Mutex::new(None));
+        let (addr, code, data) = {
+            let (fake, held) = (fake.clone(), held.clone());
+            start_all("computers-blocked", None, move |data| {
+                let all = Computers::new(fake, data, Caps { image: Image::Plain, ..Caps::default() }, None);
+                *lock(&held) = Some(all.clone());
+                Some(all)
+            })
+        };
+        let all = lock(&held).clone().unwrap();
+        let (_, _, owner) = call(&addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Laptop" })));
+        let auth = bearer(&owner["token"]);
+        let a = [("Authorization", auth.as_str())];
+        let (_, _, made) = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Ada", "title": "Researcher" })));
+        let id = made["id"].as_str().unwrap().to_string();
+        let rivet = format!("/api/v1/riveting/rivets/{id}");
+        let computer = || call(&addr, "GET", "/api/v1/riveting", &a, None).2["rivets"][0]["computer"].clone();
+        assert_eq!(call(&addr, "PATCH", &rivet, &a, Some(json!({ "computer": { "on": true, "blocked": ["write_file", "run", "not a tool", "run"] } }))).0, 204);
+        assert_eq!((computer()["blocked"].clone(), computer()["tools"].clone()), (json!(["run", "write_file"]), Value::Null), "only tool names, once each, and no list before the computer lists its tools");
+        let (_, _, p) = call(&addr, "POST", "/api/v1/pairings", &a, Some(json!({ "kind": "phone" })));
+        let (_, _, phone) = call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Phone" })));
+        let phone = bearer(&phone["token"]);
+        assert_eq!(call(&addr, "PATCH", &rivet, &[("Authorization", phone.as_str())], Some(json!({ "computer": { "blocked": [] } }))).0, 403, "a phone can't change what a Rivet may use");
+        assert_eq!(computer()["blocked"], json!(["run", "write_file"]));
+
+        // The Rivet's tool server, as its provider gets it with these settings.
+        let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().file_name().to_string_lossy().to_string();
+        let settings = Settings { on: true, blocked: vec!["run".into(), "write_file".into()], ..Settings::default() };
+        let home = data.join("instances").join(&instance).join("riveting/engines").join(&id);
+        let tools = all.tools_for(&instance, "p", &id, &settings, &home).unwrap();
+        let token = std::fs::read_to_string(&tools.args[2]).unwrap();
+        let replies = ask(&all, &token, &[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), run(2, "ls")]);
+        let names: Vec<&str> = replies[0]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["read_file"]);
+        assert_eq!(said(&replies[1]), (mcp::blocked("run"), true));
+        assert!(fake.computers().is_empty(), "a blocked call wakes and makes nothing");
+        let listed: Vec<Value> = computer()["tools"].as_array().unwrap().clone();
+        assert_eq!(listed.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["run", "read_file", "write_file"], "every tool is saved for the switches, blocked ones too");
+        assert_eq!(listed[1], json!({ "app": "", "name": "read_file", "about": "Read a text file in your computer." }));
+        let saved = rivet_team::store::computer_tools(&data.join("instances").join(&instance).join("riveting"), &id);
+        assert!(saved.is_file() && !saved.starts_with(&home), "kept with the instance's data, outside the Rivet's own folder");
+        assert_eq!(call(&addr, "PATCH", &rivet, &a, Some(json!({ "computer": { "blocked": [] } }))).0, 204);
+        assert_eq!(computer()["blocked"], json!([]));
+    }
+
+    #[test]
     fn a_rivet_whose_computer_was_on_elsewhere_is_told_it_has_none_on_a_server_without_computers() {
         let mut desk = rivet_team::desk::Desk::sample();
         desk.rivets[0].computer.on = true;
@@ -858,7 +911,7 @@ mod tests {
         let (status, _, _) = call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{id}"), &a, Some(json!({ "computer": { "on": true, "memory_mb": 99_999, "network": false } })));
         assert_eq!(status, 204);
         let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
-        assert_eq!(overview["rivets"][0]["computer"], json!({ "on": true, "memory_mb": 2048, "cpus": 2, "network": false, "running": false }));
+        assert_eq!(overview["rivets"][0]["computer"], json!({ "on": true, "memory_mb": 2048, "cpus": 2, "network": false, "running": false, "blocked": [], "tools": null }));
         // The Rivet's provider would get this tool server on its next turn.
         let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().file_name().to_string_lossy().to_string();
         let token = seat(&all, &data, &instance, "p", &id);
