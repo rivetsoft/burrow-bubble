@@ -172,7 +172,7 @@ function ctList() {
   return (
     bar("Contacts", S.contacts ? n + (n === 1 ? " contact" : " contacts") : "", add) +
     offlineBanner() +
-    '<div class="search"><input id="ct-q" class="input" type="search" placeholder="Search contacts" aria-label="Search contacts" autocomplete="off" value="' + esc(CT.query) + '"></div>' +
+    '<div class="search">' + searchBox("ct-q", "Search contacts", CT.query) + "</div>" +
     '<div class="scroll" id="contacts">' + ctRows() + "</div>"
   );
 }

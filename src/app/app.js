@@ -77,6 +77,8 @@ const ICONS = {
   more: '<path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6"/>',
 };
 const I = (n, cls) => '<svg class="i' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[n] || "") + "</svg>";
+// Every search box in the app: the magnifier and the field in one raised box (.searchbox in app.css).
+const searchBox = (id, label, value, cls) => '<label class="searchbox' + (cls ? " " + cls : "") + '">' + I("search", "sm") + '<input id="' + id + '" type="search" placeholder="' + label + '" aria-label="' + label + '" autocomplete="off" value="' + esc(value) + '"></label>';
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const $ = (sel) => document.querySelector(sel);
 const app = document.getElementById("app");
@@ -1207,7 +1209,7 @@ function noteList() {
   return (
     '<header class="top">' + vaultPicker() + add + "</header>" +
     offlineBanner() + waiting +
-    '<div class="search"><input id="note-q" class="input" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off" value="' + esc(S.noteQuery) + '"></div>' +
+    '<div class="search">' + searchBox("note-q", "Search notes", S.noteQuery) + "</div>" +
     (query || S.wide ? "" : ftTrail()) + ftHere() + cfLine() +
     '<div class="scroll" id="notes">' + (top ? todosEntry() : "") + rows + "</div>"
   );
@@ -1226,7 +1228,7 @@ function bookmarks() {
     bar("Bookmarks", S.marks ? n + (n === 1 ? " link" : " links") : "", add) +
     offlineBanner() +
     waiting +
-    '<div class="search"><input id="mark-q" class="input" type="search" placeholder="Search bookmarks" aria-label="Search bookmarks" autocomplete="off" value="' + esc(S.markQuery) + '"></div>' +
+    '<div class="search">' + searchBox("mark-q", "Search bookmarks", S.markQuery) + "</div>" +
     '<div class="scroll" id="marks">' + markList() + "</div>"
   );
 }
