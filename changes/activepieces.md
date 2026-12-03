@@ -1,0 +1,2 @@
+- Activepieces can run beside the server, with `compose.activepieces.yaml` in place of `compose.yaml`. Add it under Preferences, Integrations and sign in, and your Rivets can use the apps you connect there. Its own OAuth apps are off, so connections and their tokens stay on your server.
+- The Integrations page says when Activepieces isn't answering.

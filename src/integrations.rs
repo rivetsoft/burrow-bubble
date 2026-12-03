@@ -11,6 +11,11 @@
 //!   asks the instance over its socket (`instances/<id>/asks.sock`) for a key when a call needs
 //!   one, and before a change. The ask becomes an `integration_ask` event every device hears until
 //!   it's answered at `/api/v1/integrations/asks/{id}`.
+//! - Activepieces, when the server's compose file runs it beside the server
+//!   (`RIVET_CLOUD_ACTIVEPIECES_URL`), is signed in to from the web app: the server registers
+//!   itself with Activepieces' sign-in, the browser comes back to `/api/v1/integrations/signed-in`,
+//!   and the sign-in is sealed like a key. The server renews it when a tool server asks for it,
+//!   so the refresh token never leaves the server's own process.
 
 use crate::auth::Error;
 use crate::http::App;
@@ -22,10 +27,12 @@ use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
 use rivet_integrations::ask::{Answer, Listener, Pending};
 use rivet_integrations::catalog::{self, Auth, Entry};
-use rivet_integrations::{Changes, Integration, Who, composio, onepassword, record};
+use rivet_integrations::signin::{self, Grant};
+use rivet_integrations::{Changes, Integration, Who, activepieces, composio, onepassword, record};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// Where the server's sealing key comes from.
 pub const KEY_ENV: &str = "RIVET_CLOUD_SECRET_KEY";
@@ -38,6 +45,31 @@ const CHECK: &str = "-check";
 const KEYS_LOCKED: &str = "Integration keys are saved on this server, but RIVET_CLOUD_SECRET_KEY isn't set, so they can't be opened. Set it to the key they were saved with.";
 /// Keys are kept under a sealing key that isn't the server's now.
 const KEY_CHANGED: &str = "This server's RIVET_CLOUD_SECRET_KEY has changed since its integration keys were saved, so they can't be opened. Set it back to the key they were saved with, or forget them and add each key again.";
+
+/// Where Activepieces is, when the compose file runs it beside the server.
+pub const ACTIVEPIECES_ENV: &str = "RIVET_CLOUD_ACTIVEPIECES_URL";
+
+/// Activepieces' address, when this server has one.
+pub fn activepieces_url() -> Option<String> {
+    activepieces::address(&std::env::var(ACTIVEPIECES_ENV).unwrap_or_default())
+}
+
+/// Activepieces' address and whether it answers, for the Integrations page; null without one.
+/// Asked at most every 30 seconds.
+fn activepieces_state() -> Value {
+    static SEEN: Mutex<Option<(i64, Value)>> = Mutex::new(None);
+    let Some(url) = activepieces_url() else { return Value::Null };
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, v)) = seen.as_ref()
+        && crate::http::now() - at < 30
+    {
+        return v.clone();
+    }
+    let up = signin::web("GET", &format!("{url}/api/v1/health"), &[("Accept", "application/json")], None).is_ok_and(|r| r.ok());
+    let v = json!({ "url": url, "up": up });
+    *seen = Some((crate::http::now(), v.clone()));
+    v
+}
 
 /// Seals and opens integration keys with the server's key.
 #[derive(Clone)]
@@ -109,6 +141,40 @@ fn write_sealed(path: &Path, all: &BTreeMap<String, String>) -> Result<(), Strin
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
+/// Keeps the sealed keys file to one writer at a time: a key saved from the page, and a sign-in
+/// renewed for a Rivet's tool server.
+static KEYS_FILE: Mutex<()> = Mutex::new(());
+
+/// The key a tool server asks for: a key as it was saved, or a sign-in's access token, renewed
+/// first when it runs out within a minute and sealed again. The rest of the sign-in stays here.
+fn fresh_key(keys: &Path, sealer: &Sealer, id: &str, fetch: &signin::Fetch<'_>) -> Option<String> {
+    let _one = KEYS_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = read_sealed(keys);
+    let saved = sealer.open(id, all.get(id)?)?;
+    let Some(g) = Grant::read(&saved) else { return Some(saved) };
+    if g.refresh.is_empty() || g.expires == 0 || g.expires as i64 > crate::http::now() + 60 {
+        return Some(g.access);
+    }
+    match signin::refresh(id, &g, fetch) {
+        Ok(n) => {
+            match sealer.seal(id, &n.write()) {
+                Ok(s) => {
+                    all.insert(id.to_string(), s);
+                    if let Err(e) = write_sealed(keys, &all) {
+                        eprintln!("Rivet Cloud: keeping the renewed {id} sign-in: {e}");
+                    }
+                }
+                Err(e) => eprintln!("Rivet Cloud: keeping the renewed {id} sign-in: {e}"),
+            }
+            Some(n.access)
+        }
+        Err(e) => {
+            eprintln!("Rivet Cloud: renewing the {id} sign-in: {e}");
+            Some(g.access)
+        }
+    }
+}
+
 /// Why the keys in `keys` can't be opened, if they can't.
 fn key_problem(keys: &Path, sealer: Option<&Sealer>) -> Option<&'static str> {
     let all = read_sealed(keys);
@@ -131,16 +197,25 @@ pub struct Paths {
     sealer: Option<Sealer>,
 }
 
-/// The sources a Rivet on the server can use: an MCP server at an address, 1Password and Composio.
-/// Signing in (to a vendor's server, or to Google) happens on a computer for now.
+/// The sources a Rivet on the server can use: an MCP server at an address, 1Password, Composio
+/// and Activepieces. Signing in to a vendor's server, or to Google, happens on a computer for
+/// now; Activepieces signs in from the web app.
 fn runs_here(i: &Integration) -> bool {
     let signs_in = catalog::get(&i.entry).is_some_and(|e| e.auth == Auth::McpOAuth);
-    i.served() && !signs_in && (i.source == "mcp" || i.source == onepassword::SOURCE || i.source == composio::SOURCE)
+    i.served()
+        && match i.source.as_str() {
+            "mcp" => !signs_in,
+            s => [onepassword::SOURCE, composio::SOURCE, activepieces::SOURCE].contains(&s),
+        }
 }
 
-/// Whether a library entry can be added on the server.
-fn addable(e: &Entry) -> bool {
-    e.needs != "cloud" && ((e.engine == "mcp" && matches!(e.auth, Auth::ApiKey | Auth::None)) || e.engine == onepassword::SOURCE || e.engine == composio::SOURCE)
+/// Whether a library entry can be added on the server, given whether it runs Activepieces.
+fn addable(e: &Entry, has_activepieces: bool) -> bool {
+    match e.engine.as_str() {
+        activepieces::SOURCE => has_activepieces,
+        "mcp" => e.needs != "cloud" && matches!(e.auth, Auth::ApiKey | Auth::None),
+        s => s == onepassword::SOURCE || s == composio::SOURCE,
+    }
 }
 
 /// One person's integrations, held by their instance's thread.
@@ -162,7 +237,7 @@ impl Held {
         let (records, keys, socket) = (data.join("integrations"), dir.join("integration-keys"), dir.join("asks.sock"));
         let answers: rivet_integrations::ask::Keys = {
             let (keys, sealer) = (keys.clone(), sealer.clone());
-            std::sync::Arc::new(move |id: &str| sealer.as_ref()?.open(id, read_sealed(&keys).get(id)?))
+            Arc::new(move |id: &str| fresh_key(&keys, sealer.as_ref()?, id, &signin::web))
         };
         if let Some(why) = key_problem(&keys, sealer.as_ref()) {
             eprintln!("Rivet Cloud: {}: {why}", dir.display());
@@ -190,6 +265,7 @@ impl Held {
     }
 
     fn set_key(&self, id: &str, value: &str) -> Result<(), Error> {
+        let _one = KEYS_FILE.lock().unwrap_or_else(|e| e.into_inner());
         let mut all = read_sealed(&self.keys);
         if value.trim().is_empty() {
             all.remove(id);
@@ -211,6 +287,7 @@ impl Held {
 
     /// Forgets every kept key, for keys sealed under a key the server no longer has.
     fn forget_keys(&self) -> Result<(), Error> {
+        let _one = KEYS_FILE.lock().unwrap_or_else(|e| e.into_inner());
         write_sealed(&self.keys, &BTreeMap::new()).map_err(|e| Error::Internal(format!("forgetting the keys: {e}")))
     }
 
@@ -275,21 +352,22 @@ pub fn serve_tools(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// What the web app and a computer read: the library and what's added.
-fn listing(h: &Held) -> Value {
-    let entries: Vec<Value> = catalog::all().iter().map(entry_json).collect();
+/// What the web app and a computer read: the library, what's added, and Activepieces' address
+/// and state (`activepieces`, null when this server doesn't run it).
+fn listing(h: &Held, activepieces: Value) -> Value {
+    let entries: Vec<Value> = catalog::all().iter().map(|e| entry_json(e, !activepieces.is_null())).collect();
     let added: Vec<Value> = h.list().iter().map(|i| integration_json(i, h.has_key(&i.id))).collect();
-    json!({ "keys": h.sealer.is_some(), "key_problem": h.problem(), "catalog": entries, "added": added })
+    json!({ "keys": h.sealer.is_some(), "key_problem": h.problem(), "catalog": entries, "added": added, "activepieces": activepieces })
 }
 
-fn entry_json(e: &Entry) -> Value {
+fn entry_json(e: &Entry, has_activepieces: bool) -> Value {
     let auth = match e.auth {
         Auth::ApiKey => "api_key",
         Auth::OAuth => "oauth",
         Auth::McpOAuth => "mcp_oauth",
         Auth::None => "none",
     };
-    json!({ "id": e.id, "name": e.name, "category": e.category, "about": e.about, "auth": auth, "engine": e.engine, "address": e.address, "asks_address": e.asks_address(), "key": e.key, "key_help": e.key_help, "color": e.color, "letters": e.letters(), "here": addable(e) })
+    json!({ "id": e.id, "name": e.name, "category": e.category, "about": e.about, "auth": auth, "engine": e.engine, "address": e.address, "asks_address": e.asks_address(), "key": e.key, "key_help": e.key_help, "note": e.note, "color": e.color, "letters": e.letters(), "here": addable(e, has_activepieces) })
 }
 
 pub fn integration_json(i: &Integration, key: bool) -> Value {
@@ -307,11 +385,14 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/integrations/asks/{id}", post(answer))
         .route("/api/v1/integrations/{id}", patch(edit).delete(remove))
         .route("/api/v1/integrations/{id}/secret", put(secret))
+        .route("/api/v1/integrations/{id}/sign-in", post(sign_in))
+        .route("/api/v1/integrations/signed-in", get(signed_in))
 }
 
 async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
     let (_, i) = crate::riveting::instance(&app, &headers).await?;
-    Ok(Json(i.call(|p, _| Ok(listing(&p.integrations))).await?))
+    let activepieces = tokio::task::spawn_blocking(activepieces_state).await.unwrap_or(Value::Null);
+    Ok(Json(i.call(move |p, _| Ok(listing(&p.integrations, activepieces))).await?))
 }
 
 /// Adds an integration from the library. Its key, if it has one, comes next, in its own request.
@@ -319,10 +400,18 @@ async fn add(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>
     let (_, i) = crate::riveting::instance(&app, &headers).await?;
     let text = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
     let e = catalog::get(&text("entry")).ok_or_else(|| Error::BadRequest("There's no such integration in the library.".into()))?;
-    if !addable(&e) {
+    let ap = activepieces_url();
+    if e.engine == activepieces::SOURCE && ap.is_none() {
+        return Err(Error::BadRequest("This server doesn't run Activepieces. Its owner can add it beside the server.".into()));
+    }
+    if !addable(&e, ap.is_some()) {
         return Err(Error::BadRequest(format!("{} is added on a computer for now: signing in happens there.", e.name)));
     }
-    let (name, address) = if e.asks_address() { (text("name"), text("address")) } else { (e.name.clone(), e.address.clone()) };
+    let (name, address) = match ap.filter(|_| e.engine == activepieces::SOURCE) {
+        Some(url) => (e.name.clone(), activepieces::mcp_address(&url)),
+        None if e.asks_address() => (text("name"), text("address")),
+        None => (e.name.clone(), e.address.clone()),
+    };
     if name.is_empty() {
         return Err(Error::BadRequest("Give it a name.".into()));
     }
@@ -467,6 +556,102 @@ async fn answer(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// A sign-in started from the web app, waiting for the browser to come back, by its state.
+struct Started {
+    instance: Arc<crate::riveting::Instance>,
+    id: String,
+    name: String,
+    server: signin::Server,
+    client: (String, String),
+    redirect: String,
+    verifier: String,
+    at: i64,
+}
+
+/// How long a started sign-in waits for the browser, in seconds.
+const SIGN_IN_WAIT: i64 = 600;
+
+static STARTED: LazyLock<Mutex<HashMap<String, Started>>> = LazyLock::new(Mutex::default);
+
+/// Random bytes as base64url without padding, as PKCE and a state want them.
+fn b64url(bytes: &[u8]) -> String {
+    crate::engines::base64(bytes).replace('+', "-").replace('/', "_").trim_end_matches('=').to_string()
+}
+
+fn random(n: usize) -> Result<Vec<u8>, Error> {
+    let mut out = vec![0u8; n];
+    SystemRandom::new().fill(&mut out).map_err(|_| Error::Internal("no random numbers for a sign-in".into()))?;
+    Ok(out)
+}
+
+/// Starts signing in to an added integration whose server has its own sign-in: Activepieces,
+/// for now. Gives back the address of the sign-in page for the browser to open.
+async fn sign_in(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<Json<Value>, Error> {
+    let (s, i) = crate::riveting::instance(&app, &headers).await?;
+    crate::riveting::full(&s, "sign in to an integration")?;
+    let wanted = id.clone();
+    let found = i.call(move |p, _| Ok(p.integrations.list().into_iter().find(|x| x.id == wanted).map(|x| record::to_json(&x)).unwrap_or(Value::Null))).await?;
+    let x = record::from_json(&found).ok_or(Error::NotFound)?;
+    if x.source != activepieces::SOURCE {
+        return Err(Error::BadRequest(format!("Sign in to {} in Riveting on a computer: only Activepieces signs in here for now.", x.name)));
+    }
+    let redirect = format!("{}/api/v1/integrations/signed-in", crate::agents::origin(&headers));
+    let (verifier, state) = (b64url(&random(32)?), b64url(&random(16)?));
+    let challenge = b64url(ring::digest::digest(&ring::digest::SHA256, verifier.as_bytes()).as_ref());
+    let (name, address, back) = (x.name.clone(), x.address.clone(), redirect.clone());
+    let (server, client) = tokio::task::spawn_blocking(move || {
+        let server = signin::discover(&name, &address, &signin::web)?;
+        let client = signin::register(&name, &server, &back, &signin::web)?;
+        Ok::<_, String>((server, client))
+    })
+    .await
+    .map_err(|e| Error::Internal(e.to_string()))?
+    .map_err(Error::BadRequest)?;
+    let url = signin::authorize_address(&server, &client.0, &redirect, &state, &challenge);
+    let now = crate::http::now();
+    let mut started = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+    started.retain(|_, s| now - s.at < SIGN_IN_WAIT);
+    started.insert(state, Started { instance: i, id: x.id, name: x.name, server, client, redirect, verifier, at: now });
+    Ok(Json(json!({ "url": url })))
+}
+
+/// Where the browser comes back from a sign-in. It carries no cookie of this server's (it comes
+/// from another site), so the state alone says whose sign-in it is. Back to the Integrations
+/// page, with what went wrong when something did.
+async fn signed_in(axum::extract::RawQuery(raw): axum::extract::RawQuery) -> axum::response::Redirect {
+    let q: HashMap<String, String> = ["state", "code", "error", "error_description"].into_iter().filter_map(|k| Some((k.to_string(), crate::riveting::decoded(&raw, k)?))).collect();
+    let back = |said: &str| axum::response::Redirect::to(&format!("/#integrations{}", if said.is_empty() { String::new() } else { format!("={}", rivet_accounts::oauth::encode(said)) }));
+    let state = q.get("state").cloned().unwrap_or_default();
+    let started = STARTED.lock().unwrap_or_else(|e| e.into_inner()).remove(&state).filter(|s| crate::http::now() - s.at < SIGN_IN_WAIT);
+    let Some(s) = started else { return back("That sign-in ran out or was already used. Sign in again.") };
+    if let Some(e) = q.get("error") {
+        let why = q.get("error_description").unwrap_or(e);
+        return back(&format!("{} didn't sign in: {}", s.name, why.lines().next().unwrap_or(e)));
+    }
+    let code = q.get("code").cloned().unwrap_or_default();
+    let Started { instance, id, name, server, client, redirect, verifier, .. } = s;
+    let got = tokio::task::spawn_blocking(move || signin::exchange(&name, &server, (&client.0, &client.1), &redirect, &code, &verifier, &signin::web)).await;
+    let grant = match got {
+        Ok(Ok(g)) => g,
+        Ok(Err(e)) => return back(&e),
+        Err(e) => return back(&e.to_string()),
+    };
+    let kept = instance
+        .call(move |p, _| {
+            if !p.integrations.list().iter().any(|x| x.id == id) {
+                return Err(Error::NotFound);
+            }
+            p.integrations.set_key(&id, &grant.write()).map(|_| Value::Null)
+        })
+        .await;
+    match kept {
+        Ok(_) => back(""),
+        Err(Error::NotFound) => back("That integration was removed while you signed in."),
+        Err(Error::Conflict(m) | Error::BadRequest(m) | Error::Internal(m)) => back(&m),
+        Err(_) => back("The sign-in couldn't be kept. Try again."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,7 +684,7 @@ mod tests {
         let (t, line) = for_rivet(&h.paths(), "nova");
         assert_eq!(t.unwrap().args[0], "integration-mcp");
         assert!(line.contains("through their tools: GitHub."), "Linear signs in, so it's a computer's for now: {line}");
-        let listed = listing(&h);
+        let listed = listing(&h, Value::Null);
         assert_eq!(listed["added"][0]["key"], true);
         assert!(!listed.to_string().contains("ghp_sample"), "a key is never sent back");
         h.set_key("github", "").unwrap();
@@ -522,7 +707,7 @@ mod tests {
 
         let h = Held::open(&dir, &data, Some(Sealer::new("a second server secret")), || {});
         assert_eq!(h.problem(), Some(KEY_CHANGED));
-        assert_eq!(listing(&h)["key_problem"], KEY_CHANGED);
+        assert_eq!(listing(&h, Value::Null)["key_problem"], KEY_CHANGED);
         assert!(for_rivet(&h.paths(), "nova").1.contains("RIVET_CLOUD_SECRET_KEY has changed"), "the Rivet can tell the person why a tool failed");
         assert!(matches!(h.set_key("github", "x"), Err(Error::Conflict(m)) if m == KEY_CHANGED), "a new key isn't mixed in with ones that can't be opened");
         drop(h);
@@ -551,9 +736,55 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_is_renewed_here_and_only_its_access_token_goes_out() {
+        let dir = std::env::temp_dir().join(format!("rivet-cloud-integrations-renew-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let keys = dir.join("integration-keys");
+        let sealer = Sealer::new("a server secret that is long enough");
+        let g = Grant { access: "old-access".into(), refresh: "sample-refresh".into(), expires: (crate::http::now() + 10) as u64, client: "rivet-cloud-1".into(), token_url: "https://automations.example.org/token".into(), resource: "https://automations.example.org/mcp".into(), ..Default::default() };
+        write_sealed(&keys, &BTreeMap::from([("activepieces".to_string(), sealer.seal("activepieces", &g.write()).unwrap())])).unwrap();
+        let asked = std::cell::Cell::new(0);
+        let token = |_: &str, url: &str, _: &[(&str, &str)], body: Option<&str>| {
+            asked.set(asked.get() + 1);
+            assert_eq!(url, "https://automations.example.org/token");
+            assert!(body.unwrap_or("").contains("refresh_token=sample-refresh"));
+            Ok(rivet_accounts::http::Resp { status: 200, headers: Vec::new(), body: json!({"access_token": "new-access", "expires_in": 3600}).to_string() })
+        };
+        assert_eq!(fresh_key(&keys, &sealer, "activepieces", &token).as_deref(), Some("new-access"), "about to run out, so renewed");
+        assert_eq!(fresh_key(&keys, &sealer, "activepieces", &token).as_deref(), Some("new-access"), "the renewed one was kept");
+        assert_eq!(asked.get(), 1);
+        let kept = Grant::read(&sealer.open("activepieces", &read_sealed(&keys)["activepieces"]).unwrap()).unwrap();
+        assert_eq!((kept.access.as_str(), kept.refresh.as_str()), ("new-access", "sample-refresh"));
+        write_sealed(&keys, &BTreeMap::from([("github".to_string(), sealer.seal("github", "ghp_sample-not-a-key").unwrap())])).unwrap();
+        assert_eq!(fresh_key(&keys, &sealer, "github", &token).as_deref(), Some("ghp_sample-not-a-key"), "a key goes as it was saved");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_activepieces_compose_file_runs_the_same_server_with_activepieces_oauth_off() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy");
+        let server = |file: &str| {
+            let text = std::fs::read_to_string(dir.join(file)).unwrap();
+            text.split_once("  rivet-cloud:\n").unwrap().1.split("\n\n").next().unwrap().to_string()
+        };
+        let added = "      # Where Activepieces is, so the Rivets can use it.\n      - RIVET_CLOUD_ACTIVEPIECES_URL=${ACTIVEPIECES_URL:-${SERVICE_URL_ACTIVEPIECES:-}}\n";
+        let with = server("compose.activepieces.yaml");
+        assert!(with.contains(added));
+        assert_eq!(with.replace(added, ""), server("compose.yaml"), "change compose.yaml's rivet-cloud service in both files");
+        let all = std::fs::read_to_string(dir.join("compose.activepieces.yaml")).unwrap();
+        assert!(all.contains("      - AP_CLOUD_AUTH_ENABLED=false\n"), "Activepieces' own OAuth apps stay off: they'd send every token refresh through its cloud");
+    }
+
+    #[test]
     fn only_what_runs_here_is_added_or_moved_here() {
-        assert!(addable(&catalog::get("github").unwrap()) && addable(&catalog::get("1password").unwrap()) && addable(&catalog::get("mcp").unwrap()));
-        assert!(!addable(&catalog::get("linear").unwrap()) && !addable(&catalog::get("google-calendar").unwrap()) && !addable(&catalog::get("rivet-cloud").unwrap()));
+        let add = |id: &str| addable(&catalog::get(id).unwrap(), false);
+        assert!(add("github") && add("1password") && add("mcp"));
+        assert!(!add("linear") && !add("google-calendar") && !add("rivet-cloud"));
+        assert!(!add("activepieces") && addable(&catalog::get("activepieces").unwrap(), true), "Activepieces only on a server that runs it");
+        let ap = Integration { id: "activepieces".into(), name: "Activepieces".into(), entry: "activepieces".into(), source: activepieces::SOURCE.into(), address: "https://automations.example.org/mcp".into(), ..Default::default() };
+        assert!(runs_here(&ap), "it signs in, but from the web app");
+        let linear = Integration { id: "linear".into(), name: "Linear".into(), entry: "linear".into(), source: "mcp".into(), address: "https://mcp.linear.app/mcp".into(), ..Default::default() };
+        assert!(!runs_here(&linear));
         let moved = record::from_json(&json!({"id": "github", "name": "GitHub", "source": "mcp", "address": "https://example.org/mcp", "who": "rivets", "rivets": ["nova"], "key": "ghp_sample"})).unwrap();
         assert_eq!((moved.who, moved.rivets.clone()), (Who::Rivets, vec!["nova".to_string()]));
         assert!(runs_here(&moved));

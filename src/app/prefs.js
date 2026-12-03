@@ -674,15 +674,28 @@ PAGES.agents = async (box) => {
 // goes up once and is kept sealed on the server; the page is never sent one back.
 const INT_HOW = { api_key: "API key", none: "No key", oauth: "Sign in", mcp_oauth: "Sign in" };
 
-function integrationRow(x, e, keys) {
+// Signs in to an added integration in this tab: the sign-in page comes back to the Integrations
+// page when it's done.
+async function integrationSignIn(id) {
+  const { url } = await api("POST", "/api/v1/integrations/" + encodeURIComponent(id) + "/sign-in");
+  location.assign(url);
+}
+
+function integrationRow(x, e, keys, ap) {
+  const isAp = x.source === "activepieces";
   const needsKey = e && e.key && !e.asks_address && !x.key && !x.key_ref;
+  const needsSignIn = isAp && !x.key;
   let sub = x.who === "all" ? "Every Rivet" : x.rivets.length === 1 ? "1 Rivet" : x.rivets.length + " Rivets";
   const keyWords = e && e.key.split(" ").map((w) => (/[A-Z].*[A-Z]/.test(w) ? w : w.toLowerCase())).join(" ");
   if (!x.runs_here) sub = "Added on a computer, and used by Rivets there. It signs in, so it can't run here yet.";
   else if (needsKey) sub = keys ? "Needs its " + keyWords + " before a Rivet can use it." : "Needs its " + keyWords + ", and this server can't keep keys.";
-  const tag = !x.runs_here ? chip("On a computer") : needsKey ? chip("Needs a key", "warn") : null;
+  else if (needsSignIn) sub = keys ? "Sign in to Activepieces before a Rivet can use it." : "Needs a sign-in, and this server can't keep one.";
+  else if (isAp && e) sub = e.note;
+  const tag = !x.runs_here ? chip("On a computer") : needsKey ? chip("Needs a key", "warn") : needsSignIn ? chip("Needs a sign-in", "warn") : null;
   const acts = [];
   if (full() && x.runs_here && e && e.key && keys && P.sure !== "int:" + x.id) acts.push(btn(x.key ? "Change Key" : "Add Key", needsKey ? "accent" : "", () => ((P.form = "key:" + x.id), (P.sure = ""), showPage())));
+  if (isAp && ap && P.sure !== "int:" + x.id) acts.push(h("a", { class: "btn", href: ap.url, target: "_blank", rel: "noopener", text: "Open Activepieces" }));
+  if (full() && isAp && keys && P.sure !== "int:" + x.id) acts.push(btn(x.key ? "Sign In Again" : "Sign In", needsSignIn ? "accent" : "", () => act(() => integrationSignIn(x.id))));
   if (full()) acts.push(sureBtn("int:" + x.id, "Remove", "Remove " + x.name, () => api("DELETE", "/api/v1/integrations/" + encodeURIComponent(x.id))));
   const more = full() && x.runs_here && P.sure !== "int:" + x.id ? h("div", { class: "setrow" }, [h("span", { class: "grow sub", text: "Ask me before a change" }), switchBtn(x.changes === "ask", "Ask me before a change", (on) => act(() => api("PATCH", "/api/v1/integrations/" + encodeURIComponent(x.id), { changes: on ? "ask" : "allow" })))]) : null;
   return row("link", P.sure === "int:" + x.id ? "Remove " + x.name + "?" : x.name, tag, P.sure === "int:" + x.id ? "Your Rivets can't reach it any more, and its key is deleted from this server." : sub, acts, more);
@@ -694,6 +707,8 @@ PAGES.integrations = async (box) => {
   put(box, intro("", "What your Rivets on this server can reach: they use each one through their tools, and ask you before a change."));
   if (got.key_problem) put(box, h("div", { class: "banner", role: "alert" }, [h("span", { html: I("lock") }), h("div", { class: "grow", text: got.key_problem }), full() && got.keys ? sureBtn("forget-keys", "Forget Old Keys", "Forget Every Key", () => api("DELETE", "/api/v1/integration-keys")) : null]));
   else if (!got.keys) put(box, h("div", { class: "banner", role: "status", html: I("info") + '<div class="grow">This server can\'t keep keys, because its owner hasn\'t set RIVET_CLOUD_SECRET_KEY. Integrations without a key still work.</div>' }));
+  const ap = got.activepieces;
+  if (ap && !ap.up) put(box, h("div", { class: "banner", role: "alert" }, [h("span", { html: I("info") }), h("div", { class: "grow", text: "Activepieces isn't answering at " + ap.url + ", so your Rivets can't use it. Its owner can check that it's running." })]));
   const keyFor = P.form.startsWith("key:") && got.added.find((x) => "key:" + x.id === P.form);
   if (keyFor) {
     const e = entries[keyFor.entry];
@@ -710,12 +725,13 @@ PAGES.integrations = async (box) => {
     }));
   }
   if (got.added.length) put(box, heading("Added", 1));
-  put(box, list(got.added.map((x) => integrationRow(x, entries[x.entry], got.keys))));
+  put(box, list(got.added.map((x) => integrationRow(x, entries[x.entry], got.keys, ap))));
   const free = got.catalog.filter((e) => e.here && (e.asks_address || !got.added.some((x) => x.entry === e.id)));
   if (free.length) put(box, heading("Library", 2));
   put(box, list(free.map((e) => row("link", e.name, chip(INT_HOW[e.auth] || ""), e.about, full() ? btn("Add", "", () => act(async () => {
     if (e.asks_address) return (P.form = "add:" + e.id);
     const x = await api("POST", "/api/v1/integrations", { entry: e.id });
+    if (e.engine === "activepieces" && got.keys) return integrationSignIn(x.id);
     if (e.key && got.keys) P.form = "key:" + x.id;
   })) : null))));
   put(box, intro("", full() ? "Integrations you sign in to, such as Google Calendar, are added in Riveting on a computer, and work for the Rivets there." : "Add and change integrations on a computer."));

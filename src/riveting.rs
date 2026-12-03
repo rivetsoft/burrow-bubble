@@ -138,6 +138,11 @@ impl Rivetings {
         if let Some(why) = crate::integrations::Sealer::off_reason() {
             eprintln!("Rivet Cloud: {why}");
         }
+        match (crate::integrations::activepieces_url(), std::env::var(crate::integrations::ACTIVEPIECES_ENV).unwrap_or_default().trim()) {
+            (Some(url), _) => eprintln!("Rivet Cloud: Activepieces is at {url}, so the Rivets can use it once someone signs in to it."),
+            (None, "") => {}
+            (None, given) => eprintln!("Rivet Cloud: RIVET_CLOUD_ACTIVEPIECES_URL is {given}, which isn't an https address, so Activepieces is left out."),
+        }
         Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false), attachment_max, sealer: crate::integrations::Sealer::from_env() }
     }
 
@@ -1132,7 +1137,7 @@ async fn download(State(app): State<App>, headers: HeaderMap, UrlPath((conv, nam
 }
 
 /// One value from a query string, percent-decoded, with + as a space.
-fn decoded(q: &Option<String>, key: &str) -> Option<String> {
+pub(crate) fn decoded(q: &Option<String>, key: &str) -> Option<String> {
     let raw = q.as_deref()?.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))?;
     let mut out = Vec::with_capacity(raw.len());
     let mut bytes = raw.bytes();

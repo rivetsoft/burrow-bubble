@@ -1,0 +1,77 @@
+# Rivet Cloud with Activepieces beside it, for Docker Compose: compose.yaml with one more service.
+# Paste this one into Coolify instead of compose.yaml, or run it in its place:
+#
+#   ACTIVEPIECES_URL=https://automations.example.org docker compose -f compose.activepieces.yaml up -d
+#
+# Activepieces is MIT-licensed and runs here, on this server. Its connections and their tokens
+# stay in its volume. The steps are in apps/rivet-cloud/README.md, under Activepieces.
+#
+# The rivet-cloud service is the same as compose.yaml's, with Activepieces' address added (a test
+# keeps them the same). It pulls the image GitHub builds from main and never compiles anything on this machine. To build
+# from source instead, see compose.build.yaml, and never do that on a server that hosts anything else.
+services:
+  rivet-cloud:
+    image: ghcr.io/rivetsoft/rivet-cloud:edge
+    restart: unless-stopped
+    environment:
+      - SERVICE_URL_RIVET_CLOUD_8080
+      # The biggest file a message to a Rivet may carry, in MB.
+      - RIVET_CLOUD_ATTACHMENT_MB=${RIVET_CLOUD_ATTACHMENT_MB:-25}
+      # Coolify's proxy stands in front, so a client's address is read from X-Forwarded-For.
+      # Wrong pairing codes lock out that address, not everyone.
+      - RIVET_CLOUD_TRUSTED_PROXIES=${RIVET_CLOUD_TRUSTED_PROXIES:-1}
+      # The key integration keys are encrypted with, kept out of the volume. Coolify makes one
+      # and keeps it; without Coolify, set RIVET_CLOUD_SECRET_KEY to a long random string and
+      # never change it.
+      - RIVET_CLOUD_SECRET_KEY=${RIVET_CLOUD_SECRET_KEY:-${SERVICE_PASSWORD_64_SECRETKEY:-}}
+      # Where Activepieces is, so the Rivets can use it.
+      - RIVET_CLOUD_ACTIVEPIECES_URL=${ACTIVEPIECES_URL:-${SERVICE_URL_ACTIVEPIECES:-}}
+    volumes:
+      - rivet-cloud-data:/data
+    # A ceiling, so the server can never take a host's memory or processors from what else runs
+    # there. The Rivets' engines run inside it, each claude, codex or grok taking a few hundred
+    # MB while it's open, so 2G fits a few Rivets at once. Set RIVET_CLOUD_MEMORY and
+    # RIVET_CLOUD_CPUS (in Coolify, under Environment Variables) to change it.
+    deploy:
+      resources:
+        limits:
+          memory: ${RIVET_CLOUD_MEMORY:-2G}
+          cpus: "${RIVET_CLOUD_CPUS:-2}"
+    healthcheck:
+      test: ["CMD", "rivet-cloud", "health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # Activepieces Community, beside Rivet Cloud: hundreds of apps for the Rivets, through its MCP
+  # server. Give this service its own domain in Coolify (it fills SERVICE_URL_ACTIVEPIECES), or
+  # set ACTIVEPIECES_URL to the https address it's reached at. Open it once to make its account.
+  activepieces:
+    image: ghcr.io/activepieces/activepieces:0.94.0
+    restart: unless-stopped
+    environment:
+      - SERVICE_URL_ACTIVEPIECES_80
+      - AP_FRONTEND_URL=${ACTIVEPIECES_URL:-${SERVICE_URL_ACTIVEPIECES:-}}
+      # Activepieces' own OAuth apps send each sign-in, and every token refresh after it, through
+      # Activepieces' cloud. Off, an app that signs in (Gmail, Slack) uses an OAuth app you make at
+      # that service, and its tokens stay on this server. Leave it off.
+      - AP_CLOUD_AUTH_ENABLED=false
+      - AP_TELEMETRY_ENABLED=false
+      # One container, with its database and queue inside it, kept in the volume.
+      - AP_DB_TYPE=PGLITE
+      - AP_REDIS_TYPE=MEMORY
+    volumes:
+      - activepieces-data:/root/.activepieces
+    # A running flow gets this long to finish when the container stops.
+    stop_grace_period: 705s
+    # A ceiling, as for Rivet Cloud. Set ACTIVEPIECES_MEMORY and ACTIVEPIECES_CPUS to change it.
+    deploy:
+      resources:
+        limits:
+          memory: ${ACTIVEPIECES_MEMORY:-2G}
+          cpus: "${ACTIVEPIECES_CPUS:-1}"
+
+volumes:
+  rivet-cloud-data:
+  activepieces-data:
