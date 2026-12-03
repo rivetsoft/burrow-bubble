@@ -30,7 +30,14 @@ use std::path::{Path, PathBuf};
 /// Where the server's sealing key comes from.
 pub const KEY_ENV: &str = "RIVET_CLOUD_SECRET_KEY";
 /// What's said when it isn't set.
-const NO_KEY: &str = "This server has no RIVET_CLOUD_SECRET_KEY, so it can't keep keys. Its owner can set one, then add the key again.";
+const NO_KEY: &str = "This server has no RIVET_CLOUD_SECRET_KEY of 16 characters or more, so it can't keep keys. Its owner can set one, then add the key again.";
+/// The line in the keys file that says which sealing key they were saved with: a known value
+/// sealed under it. Not a safe id, so no integration can have it.
+const CHECK: &str = "-check";
+/// Keys are kept, and the server has no sealing key to open them.
+const KEYS_LOCKED: &str = "Integration keys are saved on this server, but RIVET_CLOUD_SECRET_KEY isn't set, so they can't be opened. Set it to the key they were saved with.";
+/// Keys are kept under a sealing key that isn't the server's now.
+const KEY_CHANGED: &str = "This server's RIVET_CLOUD_SECRET_KEY has changed since its integration keys were saved, so they can't be opened. Set it back to the key they were saved with, or forget them and add each key again.";
 
 /// Seals and opens integration keys with the server's key.
 #[derive(Clone)]
@@ -40,6 +47,16 @@ impl Sealer {
     /// From `RIVET_CLOUD_SECRET_KEY`, when it's set to something long enough to be a secret.
     pub fn from_env() -> Option<Sealer> {
         std::env::var(KEY_ENV).ok().map(|k| k.trim().to_string()).filter(|k| k.len() >= 16).map(|k| Sealer::new(&k))
+    }
+
+    /// Why integration keys are off, for the log at start; None when they're on. The server
+    /// never makes a key of its own, which would change from one start to the next.
+    pub fn off_reason() -> Option<&'static str> {
+        match std::env::var(KEY_ENV).map(|k| k.trim().len()) {
+            Ok(n) if n >= 16 => None,
+            Ok(0) | Err(_) => Some("RIVET_CLOUD_SECRET_KEY isn't set, so integration keys are off: integrations that need a key can't be added until it is. Set it to a long random string, and keep it the same."),
+            Ok(_) => Some("RIVET_CLOUD_SECRET_KEY is shorter than 16 characters, so integration keys are off until it's longer."),
+        }
     }
 
     pub fn new(secret: &str) -> Sealer {
@@ -92,6 +109,28 @@ fn write_sealed(path: &Path, all: &BTreeMap<String, String>) -> Result<(), Strin
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
+/// Why the keys in `keys` can't be opened, if they can't.
+fn key_problem(keys: &Path, sealer: Option<&Sealer>) -> Option<&'static str> {
+    let all = read_sealed(keys);
+    if !all.keys().any(|k| k != CHECK) {
+        return None;
+    }
+    match (sealer, all.get(CHECK)) {
+        (None, _) => Some(KEYS_LOCKED),
+        (Some(s), Some(c)) if s.open(CHECK, c).is_none() => Some(KEY_CHANGED),
+        _ => None,
+    }
+}
+
+/// Where an instance's integrations are, for the jobs that start its Rivets' providers.
+#[derive(Clone)]
+pub struct Paths {
+    records: PathBuf,
+    socket: PathBuf,
+    keys: PathBuf,
+    sealer: Option<Sealer>,
+}
+
 /// The sources a Rivet on the server can use: an MCP server at an address, and 1Password.
 /// Signing in (to a vendor's server, or to Google) happens on a computer for now.
 fn runs_here(i: &Integration) -> bool {
@@ -125,6 +164,9 @@ impl Held {
             let (keys, sealer) = (keys.clone(), sealer.clone());
             std::sync::Arc::new(move |id: &str| sealer.as_ref()?.open(id, read_sealed(&keys).get(id)?))
         };
+        if let Some(why) = key_problem(&keys, sealer.as_ref()) {
+            eprintln!("Rivet Cloud: {}: {why}", dir.display());
+        }
         let mut listener = Listener::bind_with(&socket, wake, Some(answers)).map_err(|e| eprintln!("Rivet Cloud: integrations can't ask before a change: {e}")).ok();
         let asks = listener.as_mut().map(|l| std::mem::replace(&mut l.asks, std::sync::mpsc::channel().1));
         Held { records, keys, socket, sealer, _listener: listener, asks, pending: HashMap::new() }
@@ -142,20 +184,39 @@ impl Held {
         read_sealed(&self.keys).contains_key(id)
     }
 
+    /// Why the kept keys can't be opened, if they can't.
+    pub fn problem(&self) -> Option<&'static str> {
+        key_problem(&self.keys, self.sealer.as_ref())
+    }
+
     fn set_key(&self, id: &str, value: &str) -> Result<(), Error> {
         let mut all = read_sealed(&self.keys);
         if value.trim().is_empty() {
             all.remove(id);
         } else {
             let sealer = self.sealer.as_ref().ok_or_else(|| Error::Conflict(NO_KEY.into()))?;
+            if let Some(why) = self.problem() {
+                return Err(Error::Conflict(why.into()));
+            }
             all.insert(id.to_string(), sealer.seal(id, value.trim()).map_err(Error::Internal)?);
+            if !all.contains_key(CHECK) {
+                all.insert(CHECK.into(), sealer.seal(CHECK, "rivet-cloud").map_err(Error::Internal)?);
+            }
+        }
+        if !all.keys().any(|k| k != CHECK) {
+            all.clear();
         }
         write_sealed(&self.keys, &all).map_err(|e| Error::Internal(format!("saving a key: {e}")))
     }
 
-    /// Where the records and the socket are, for the instance's jobs.
-    pub fn paths(&self) -> (PathBuf, PathBuf) {
-        (self.records.clone(), self.socket.clone())
+    /// Forgets every kept key, for keys sealed under a key the server no longer has.
+    fn forget_keys(&self) -> Result<(), Error> {
+        write_sealed(&self.keys, &BTreeMap::new()).map_err(|e| Error::Internal(format!("forgetting the keys: {e}")))
+    }
+
+    /// Where the records, the socket and the keys are, for the instance's jobs.
+    pub fn paths(&self) -> Paths {
+        Paths { records: self.records.clone(), socket: self.socket.clone(), keys: self.keys.clone(), sealer: self.sealer.clone() }
     }
 
     /// Asks that arrived since the last look, as events, each with an id to answer it by.
@@ -183,9 +244,13 @@ impl Held {
 
 /// The tool server for a Rivet's provider, when it has an integration that runs here:
 /// `rivet-cloud integration-mcp RIVET SOCKET RECORDS STAMP`, and what the Rivet is told about it.
-pub fn for_rivet(records: &Path, socket: &Path, rivet: &str) -> (Option<rivet_engine::Tools>, String) {
+pub fn for_rivet(paths: &Paths, rivet: &str) -> (Option<rivet_engine::Tools>, String) {
+    let (records, socket) = (&paths.records, &paths.socket);
     let list: Vec<Integration> = record::load(records).into_iter().filter(runs_here).collect();
-    let line = rivet_integrations::system_line(&list, rivet);
+    let mut line = rivet_integrations::system_line(&list, rivet);
+    if let Some(why) = key_problem(&paths.keys, paths.sealer.as_ref()) {
+        line.push_str(&format!("\nIntegration keys on this server can't be opened, so a tool that needs a key will fail. When one does, tell the person: {why}"));
+    }
     if !list.iter().any(|i| i.for_rivet(rivet)) {
         return (None, line);
     }
@@ -214,7 +279,7 @@ pub fn serve_tools(args: &[String]) -> Result<(), String> {
 fn listing(h: &Held) -> Value {
     let entries: Vec<Value> = catalog::all().iter().map(entry_json).collect();
     let added: Vec<Value> = h.list().iter().map(|i| integration_json(i, h.has_key(&i.id))).collect();
-    json!({ "keys": h.sealer.is_some(), "catalog": entries, "added": added })
+    json!({ "keys": h.sealer.is_some(), "key_problem": h.problem(), "catalog": entries, "added": added })
 }
 
 fn entry_json(e: &Entry) -> Value {
@@ -235,7 +300,13 @@ pub fn integration_json(i: &Integration, key: bool) -> Value {
 }
 
 pub fn routes() -> Router<App> {
-    Router::new().route("/api/v1/integrations", get(list).post(add)).route("/api/v1/integrations/import", post(import)).route("/api/v1/integrations/asks/{id}", post(answer)).route("/api/v1/integrations/{id}", patch(edit).delete(remove)).route("/api/v1/integrations/{id}/secret", put(secret))
+    Router::new()
+        .route("/api/v1/integrations", get(list).post(add))
+        .route("/api/v1/integrations/import", post(import))
+        .route("/api/v1/integration-keys", axum::routing::delete(forget_keys))
+        .route("/api/v1/integrations/asks/{id}", post(answer))
+        .route("/api/v1/integrations/{id}", patch(edit).delete(remove))
+        .route("/api/v1/integrations/{id}/secret", put(secret))
 }
 
 async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
@@ -342,6 +413,14 @@ async fn secret(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Forgets every key this person kept here, once they can't be opened.
+async fn forget_keys(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode, Error> {
+    let (s, i) = crate::riveting::instance(&app, &headers).await?;
+    crate::riveting::full(&s, "forget integration keys")?;
+    i.call(|p, _| p.integrations.forget_keys().map(|_| Value::Null)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Move My Rivets: a computer's integration records, those that run here and aren't here yet.
 /// Their keys come one by one, each after the person said yes on the computer.
 async fn import(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
@@ -417,8 +496,7 @@ mod tests {
         assert_eq!(rivet_integrations::ask::key(&h.socket, "github").as_deref(), Some("ghp_sample-not-a-key"));
         assert_eq!(rivet_integrations::ask::key(&h.socket, "linear"), None);
         assert!(!std::fs::read_to_string(data.join("integrations")).unwrap().contains("ghp_sample"), "the records have no key");
-        let (records, socket) = h.paths();
-        let (t, line) = for_rivet(&records, &socket, "nova");
+        let (t, line) = for_rivet(&h.paths(), "nova");
         assert_eq!(t.unwrap().args[0], "integration-mcp");
         assert!(line.contains("through their tools: GitHub."), "Linear signs in, so it's a computer's for now: {line}");
         let listed = listing(&h);
@@ -426,6 +504,38 @@ mod tests {
         assert!(!listed.to_string().contains("ghp_sample"), "a key is never sent back");
         h.set_key("github", "").unwrap();
         assert_eq!(rivet_integrations::ask::key(&h.socket, "github"), None);
+        assert_eq!(std::fs::read_to_string(dir.join("integration-keys")).unwrap(), "", "with no keys left, nothing is kept");
+        drop(h);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_changed_or_missing_server_key_says_so() {
+        let dir = std::env::temp_dir().join(format!("rivet-cloud-integrations-changed-{}", std::process::id()));
+        let data = dir.join("riveting");
+        std::fs::create_dir_all(&data).unwrap();
+        let h = Held::open(&dir, &data, Some(Sealer::new("the first server secret")), || {});
+        h.save(&[Integration { id: "github".into(), name: "GitHub".into(), entry: "github".into(), source: "mcp".into(), address: "https://example.org/mcp".into(), ..Default::default() }]).unwrap();
+        h.set_key("github", "ghp_sample-not-a-key").unwrap();
+        assert_eq!(h.problem(), None);
+        drop(h);
+
+        let h = Held::open(&dir, &data, Some(Sealer::new("a second server secret")), || {});
+        assert_eq!(h.problem(), Some(KEY_CHANGED));
+        assert_eq!(listing(&h)["key_problem"], KEY_CHANGED);
+        assert!(for_rivet(&h.paths(), "nova").1.contains("RIVET_CLOUD_SECRET_KEY has changed"), "the Rivet can tell the person why a tool failed");
+        assert!(matches!(h.set_key("github", "x"), Err(Error::Conflict(m)) if m == KEY_CHANGED), "a new key isn't mixed in with ones that can't be opened");
+        drop(h);
+
+        let h = Held::open(&dir, &data, None, || {});
+        assert_eq!(h.problem(), Some(KEYS_LOCKED));
+        drop(h);
+
+        let h = Held::open(&dir, &data, Some(Sealer::new("a second server secret")), || {});
+        h.forget_keys().unwrap();
+        assert_eq!(h.problem(), None);
+        h.set_key("github", "ghp_sample-not-a-key").unwrap();
+        assert_eq!(rivet_integrations::ask::key(&h.socket, "github").as_deref(), Some("ghp_sample-not-a-key"));
         drop(h);
         std::fs::remove_dir_all(dir).unwrap();
     }

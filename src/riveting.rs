@@ -135,6 +135,9 @@ pub fn attachment_max(setting: Option<&str>) -> u64 {
 impl Rivetings {
     pub fn new(data: PathBuf, push: Arc<crate::push::Push>) -> Rivetings {
         let attachment_max = attachment_max(std::env::var(ATTACHMENT_ENV).ok().as_deref());
+        if let Some(why) = crate::integrations::Sealer::off_reason() {
+            eprintln!("Rivet Cloud: {why}");
+        }
         Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false), attachment_max, sealer: crate::integrations::Sealer::from_env() }
     }
 
@@ -174,15 +177,15 @@ struct Jobs {
     data: PathBuf,
     signins: PathBuf,
     engines: Arc<Engines>,
-    /// The integrations file and the socket its tool server asks over.
-    integrations: (PathBuf, PathBuf),
+    /// Where the integrations are, and the socket their tool server asks over.
+    integrations: crate::integrations::Paths,
 }
 
 impl Jobs {
     fn job(&self, r: &Rivet) -> Result<Job, String> {
         let mut job = team::job_for(r, &self.providers, true, None, &self.data)?;
         job.tools.clear();
-        let (tools, line) = crate::integrations::for_rivet(&self.integrations.0, &self.integrations.1, &r.id);
+        let (tools, line) = crate::integrations::for_rivet(&self.integrations, &r.id);
         job.tools.extend(tools);
         job.system = line;
         let engine = job.engine.take().or_else(|| self.engines.first_installed().map(Engine::new));

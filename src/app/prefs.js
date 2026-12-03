@@ -629,7 +629,8 @@ PAGES.integrations = async (box) => {
   const got = await api("GET", "/api/v1/integrations");
   const entries = Object.fromEntries(got.catalog.map((e) => [e.id, e]));
   box.append(intro("", "What your Rivets on this server can reach: they use each one through their tools, and ask you before a change."));
-  if (!got.keys) box.append(h("div", { class: "banner", role: "status", html: I("info") + '<div class="grow">This server can\'t keep keys, because its owner hasn\'t set RIVET_CLOUD_SECRET_KEY. Integrations without a key still work.</div>' }));
+  if (got.key_problem) box.append(h("div", { class: "banner", role: "alert" }, [h("span", { html: I("lock") }), h("div", { class: "grow", text: got.key_problem }), full() && got.keys ? sureBtn("forget-keys", "Forget Old Keys", "Forget Every Key", () => api("DELETE", "/api/v1/integration-keys")) : null]));
+  else if (!got.keys) box.append(h("div", { class: "banner", role: "status", html: I("info") + '<div class="grow">This server can\'t keep keys, because its owner hasn\'t set RIVET_CLOUD_SECRET_KEY. Integrations without a key still work.</div>' }));
   const keyFor = P.form.startsWith("key:") && got.added.find((x) => "key:" + x.id === P.form);
   if (keyFor) {
     const e = entries[keyFor.entry];
