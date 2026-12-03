@@ -674,7 +674,7 @@ fn shared(app: &App, headers: &HeaderMap, share: &str) -> Result<(Session, crate
 /// The rooms shared with this person, as their lists show them. A room that's gone is left out.
 async fn shared_rooms(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
     let s = session(&app.cloud, &headers)?;
-    let grants = lock_cloud(&app.cloud).rooms_shared_with(&s)?;
+    let grants = lock_cloud(&app.cloud).shared_with(&s.person, "room")?;
     let mut out = Vec::new();
     for (share, g) in grants {
         let Ok(i) = app.rivetings.open(&g.instance, &g.sharer, &g.by) else { continue };

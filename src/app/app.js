@@ -109,6 +109,7 @@ const S = {
   me: null, // { person, device }
   ov: null, // the overview: person, rivets, rooms, busy
   shared: [], // rooms people share with this person: { share, conv, name, by, access, members, last, event }
+  lent: [], // for a guest, the kinds of what's shared with them: "vault", "room", "calendar", "contacts"
   sharedEvents: [], // a stream per shared room
   board: null,
   cal: null, // the next two weeks: { calendars, events }
@@ -411,9 +412,12 @@ async function loadBoard() {
 }
 
 // The web app's settings, from the settings the server keeps for this person. A guest has no
-// Rivet Cloud of their own to keep them in, and sees only Notes.
+// Rivet Cloud of their own to keep them in, and sees only the apps for what's shared with them.
 async function loadWeb() {
-  if (S.me.person.role === "guest") return;
+  if (S.me.person.role === "guest") {
+    S.lent = await api("GET", "/api/v1/shares").then((got) => got.with_me.map((s) => s.kind), () => []);
+    return;
+  }
   try {
     const got = await api("POST", "/api/v1/settings/" + WEB + "/changes", { since: 0, changes: [] });
     S.web = {};
@@ -450,7 +454,7 @@ async function setWeb(key, value) {
 }
 
 const guest = () => S.me && S.me.person.role === "guest";
-const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" || (a.id === "rivets" && S.shared.length > 0) : S.web[a.id] !== "off"));
+const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" || (a.id === "rivets" && S.shared.length > 0) || (a.id === "calendar" && S.lent.includes("calendar")) : S.web[a.id] !== "off"));
 // The board is part of Rivets: a view in a wide window, a screen of its own on a phone.
 const shown = (id) => id === "prefs" || appsShown().some((a) => a.id === (id === "board" ? "rivets" : id));
 // The app the ribbon and the tabs mark, which is Rivets while its board is open.
@@ -471,6 +475,7 @@ function signedOut() {
   for (const es of S.sharedEvents) es.close();
   S.sharedEvents = [];
   S.shared = [];
+  S.lent = [];
   S.me = S.ov = S.marks = null;
   S.waiting = [];
   for (const k of [MARKS, WAITING, CLOCK, NOTES, NOTES_WAITING]) remember(k, null);
@@ -794,7 +799,8 @@ function agenda() {
       const cal = (S.cal.calendars || [])[ev.calendar] || {};
       const color = /^#[0-9a-f]{6}$/i.test(cal.color || "") ? cal.color : "";
       const when = ev.all_day ? "All day" : time(start) + " – " + time(end);
-      h += '<div class="item calev"><span class="dot" data-color="' + color + '"></span><span class="grow"><span class="ttl ell block">' + esc(ev.summary || "Untitled event") + '</span><span class="sub ell block">' + esc([when, ev.location, cal.name].filter(Boolean).join(" · ")) + "</span></span></div>";
+      const from = cal.shared_by ? cal.name + ", shared by " + cal.shared_by : cal.name;
+      h += '<div class="item calev"><span class="dot" data-color="' + color + '"></span><span class="grow"><span class="ttl ell block">' + esc(ev.summary || "Untitled event") + '</span><span class="sub ell block">' + esc([when, ev.location, from].filter(Boolean).join(" · ")) + "</span></span></div>";
     }
     h += "</div>";
   }

@@ -122,7 +122,7 @@ pub fn usage(data: &FsPath, instance: &str) -> u64 {
 }
 
 /// Forgets an instance's measured size, so the next look walks its folder again.
-fn remeasure(instance: &str) {
+pub(crate) fn remeasure(instance: &str) {
     if let Some(seen) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         seen.remove(instance);
     }

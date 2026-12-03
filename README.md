@@ -50,8 +50,8 @@ Here now:
 - **Teammates.** See [Teammates](#teammates).
 - **Shares.** See [Shares](#shares).
 
-Not yet, each in its own later version: Rivet computers on the server, and sharing a calendar,
-an address book or a bookmarks group. Calendars and contacts don't have free/busy or invitations
+Not yet, each in its own later version: Rivet computers on the server, and sharing a bookmarks
+group. Calendars and contacts don't have free/busy or invitations
 between people yet.
 
 ## Calendars and contacts
@@ -68,7 +68,8 @@ starts you with one calendar (Personal) and one address book (Contacts); apps ca
   Sign in with the server's address followed by `/dav`, your name as the user name, and that
   password. It's shown once, and it opens `/dav` and nothing else. Revoke it there when you stop
   using the app.
-- **The web app's Calendar** shows the next two weeks, read only.
+- **The web app's Calendar** shows the next two weeks, read only, with each calendar shared with
+  you named with who shared it.
 
 Each calendar and address book is a plain folder in your instance (`instances/ID/calendars/NAME/`
 and `contacts/NAME/`), one `.ics` or `.vcf` file for each event or contact, with `displayname` and
@@ -203,9 +204,10 @@ desktop apps read.
 
 ## Shares
 
-Share a Notes vault or a room of Rivets with one person, to read or to read and change (for a
-room, to write in it), without giving them a Rivet Cloud of their own. In Preferences, Shares,
-choose Share a Vault or Share a Room, then someone already
+Share a Notes vault, a room of Rivets, a calendar or an address book with one person, to read or
+to read and change (for a room, to write in it), without giving them a Rivet Cloud of their own.
+In Preferences, Shares, choose Share a Vault, Share a Room, Share a Calendar or Share an Address
+Book, then someone already
 on the server or Someone new, with an invite. An invite works like a teammate's (a link or an
 eight-letter code, once, for 1 to 7 days), and whoever joins with it is a **guest**: their devices,
 what's shared with them and their own activity, nothing else.
@@ -223,11 +225,21 @@ what's shared with them and their own activity, nothing else.
   sharer's subscription and count against the sharer's limits; the Share a Room form says so before
   anything is shared, and a room shared to read costs nothing. The room's memory and board aren't
   shared yet, and Riveting on a computer doesn't list shared rooms yet.
-- **What a share never gives.** Anything outside the vault or the room: the sharer's other rooms,
-  chats with Rivets, side conversations, a Rivet's own memory, Rivet settings, other vaults,
-  calendars, bookmarks or provider sign-ins.
+- **A calendar or an address book.** It's in the other person's calendar or contacts apps beside
+  their own, at `/dav/calendars/@SHARE/` or `/dav/contacts/@SHARE/` (SHARE is the share's id),
+  named with who shared it ("Work (Aaron)"). A guest signs in to `/dav` like anyone else: Rivet
+  Calendar on a paired computer, or an app password of their own for other apps. Shared to read,
+  the server refuses every change and tells the app the calendar is read only; Rivet Calendar keeps
+  it read only. Shared to change, events and contacts go into the sharer's folder and count toward
+  the sharer's storage; renaming, recoloring or deleting it stays with the sharer. Both sync from
+  the same journal, so sync tokens carry on as usual. The web app's Calendar shows a shared
+  calendar's events, with who shared it.
+- **What a share never gives.** Anything outside what's shared: the sharer's other rooms, chats
+  with Rivets, side conversations, a Rivet's own memory, Rivet settings, other vaults, other
+  calendars and address books, bookmarks or provider sign-ins.
 - **Ending it.** The sharer can change read or edit, or stop sharing; the guest can leave a share.
-  A room's live stream through the share closes the moment the share ends.
+  A room's live stream through the share closes the moment the share ends, and a shared calendar or
+  address book is gone from `/dav` on the next request.
   Removing someone ends what they shared and what was shared with them. A guest keeps nothing on
   the server, so removing one, or one leaving, is immediate.
 - **Activity** says who shared with whom, never what.
@@ -491,8 +503,8 @@ that its own script can't read.
 | `DELETE /api/v1/people/ID/instance` | Owner or admin: deletes what someone removed kept, now |
 | `GET /api/v1/me/export` | From a computer: your own things, as a .tar.gz |
 | `POST /api/v1/me/leave` | Leaves the server (not the owner). `{"now": true}` deletes what you kept at once |
-| `GET /api/v1/shares` | `mine` (what you share, with whom), `with_me` (what's shared with you, and by whom), your open `invites` to shares, the `people` you can share with, and `can_share` |
-| `POST /api/v1/shares` | `{"kind": "vault" or "room", "thing" (a vault's name or a room's id), "access": "read" or "edit"}` from a computer, with `"person"` (someone on the server) or `"name"` and `"hours"` for an invite, whose `code` and `path` are shown once |
+| `GET /api/v1/shares` | `mine` (what you share, with whom), `with_me` (what's shared with you, and by whom), your open `invites` to shares, the `people` you can share with, `can_share`, and the `calendars` and `address_books` you can share (`id`, `name`) |
+| `POST /api/v1/shares` | `{"kind": "vault", "room", "calendar" or "contacts", "thing" (a vault's name, a room's id, or a calendar's or address book's folder), "access": "read" or "edit"}` from a computer, with `"person"` (someone on the server) or `"name"` and `"hours"` for an invite, whose `code` and `path` are shown once |
 | `PATCH /api/v1/shares/ID` | The sharer: `{"access": "read" or "edit"}` |
 | `DELETE /api/v1/shares/ID` | The sharer stops sharing, or the person it's shared with leaves it |
 | `GET /api/v1/shared-notes/ID/changes`, `/notes`, `/file` | A vault shared with you, through its share: the same calls as `/api/v1/notes/VAULT/…`. Shared to read, `PUT` and `DELETE` answer 403 |
@@ -528,8 +540,8 @@ that its own script can't read.
 | `GET /api/v1/app-passwords` | Your app passwords: name, when made and last used, never the password |
 | `POST /api/v1/app-passwords` | `{"name"}`, from a computer: makes an app password for /dav; the reply has it, its `user` name, once |
 | `DELETE /api/v1/app-passwords/ID` | From a computer: revokes one at once |
-| `GET /api/v1/calendar` | `?from=YYYY-MM-DD&days=N` (up to 62): your calendars and their events in those days. Timed events are UTC instants; all-day ones are dates |
-| `/dav/` | CalDAV and CardDAV: `Authorization: Bearer` with a device's token, or Basic with your name and an app password. The page's cookie isn't taken |
+| `GET /api/v1/calendar` | `?from=YYYY-MM-DD&days=N` (up to 62): your calendars, then those shared with you (with `shared_by`), and their events in those days. Timed events are UTC instants; all-day ones are dates |
+| `/dav/` | CalDAV and CardDAV: `Authorization: Bearer` with a device's token, or Basic with your name and an app password. The page's cookie isn't taken. What's shared with you is at `/dav/calendars/@SHARE/` and `/dav/contacts/@SHARE/` |
 | `/.well-known/caldav`, `/.well-known/carddav` | Lead to `/dav/` |
 | `GET /api/v1/bookmarks` | Your groups and bookmarks with their ids, the version and the newest clock |
 | `GET /api/v1/bookmarks/icons/ID` | A bookmark's site icon, fetched and kept by the server; 404 when it has none |
