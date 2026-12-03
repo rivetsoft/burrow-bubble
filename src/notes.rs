@@ -341,14 +341,26 @@ fn task_lines(text: &str) -> Vec<Value> {
     out
 }
 
+/// One of Rivet Notes' settings, when a computer of this person's syncs them.
+fn notes_setting(db: &Connection, instance: Option<&str>, key: &str) -> Option<String> {
+    instance.and_then(|i| db.query_row("SELECT value FROM setting_keys WHERE instance = ?1 AND app = 'rivet-notes' AND key = ?2", params![i, key], |r| r.get(0)).optional().ok().flatten())
+}
+
 /// The tags that make a task a super todo, from Rivet Notes' synced settings, else its default.
 fn todo_tags(db: &Connection, instance: Option<&str>) -> Vec<String> {
-    let synced: Option<String> = instance.and_then(|i| db.query_row("SELECT value FROM setting_keys WHERE instance = ?1 AND app = 'rivet-notes' AND key = 'todo_tags'", [i], |r| r.get(0)).optional().ok().flatten());
-    let tags: Vec<String> = synced.unwrap_or_default().split(',').map(|t| t.trim().trim_start_matches('#').to_lowercase()).filter(|t| !t.is_empty()).collect();
+    let tags: Vec<String> = notes_setting(db, instance, "todo_tags").unwrap_or_default().split(',').map(|t| t.trim().trim_start_matches('#').to_lowercase()).filter(|t| !t.is_empty()).collect();
     if tags.is_empty() { vec!["task".into()] } else { tags }
 }
 
-/// The vault's notes for the phone, newest first, each with its title, first lines and tags.
+/// The folder pictures pasted into a note go in, as Rivet Notes keeps them: its synced setting
+/// ("" is the top of the vault), else its default.
+fn attachments_folder(db: &Connection, instance: Option<&str>) -> String {
+    let folder = notes_setting(db, instance, "attachments_folder").map(|f| f.trim().trim_matches('/').to_string());
+    folder.filter(|f| f.is_empty() || path_ok(&format!("{f}/a.png"))).unwrap_or_else(|| "Attachments".into())
+}
+
+/// The vault's notes for the phone, newest first, each with its title, first lines and tags, and
+/// the folder pictures pasted into a note go in.
 /// With ?q=, only the notes whose title, tags or text has every word. With ?tasks=1, each note's
 /// task lines too, and the tags that make a task a super todo.
 async fn list(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, uri: Uri) -> Result<Json<Value>, Error> {
@@ -379,7 +391,7 @@ async fn list(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap
         }
         notes.push(note);
     }
-    let mut out = json!({ "version": version(db, &instance, &vault)?, "notes": notes });
+    let mut out = json!({ "version": version(db, &instance, &vault)?, "notes": notes, "attachments": attachments_folder(db, who.instance.as_deref()) });
     if with_tasks {
         out["todo_tags"] = json!(todo_tags(db, who.instance.as_deref()));
     }
@@ -396,8 +408,9 @@ fn path_of(q: &HashMap<String, String>) -> Result<String, Error> {
     if path_ok(&p) { Ok(p) } else { Err(Error::BadRequest("That isn't a place a vault keeps files.".into())) }
 }
 
-/// A file's bytes. A note comes as plain text; anything else as a download, so a file in a vault
-/// can never run as a page of this server.
+/// A file's bytes. A note comes as plain text, a picture as its kind so a note can show it, and
+/// anything else as a download. Each is sandboxed, so a file in a vault never runs as a page of
+/// this server.
 async fn read(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, uri: Uri) -> Result<Response, Error> {
     let Target { instance, vault, .. } = target(&app, &headers, &at)?;
     let q = query(&uri);
@@ -407,7 +420,8 @@ async fn read(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap
     let Some((v, hash, false)) = row(cloud.db(), &instance, &vault, &path)? else { return Err(Error::NotFound) };
     let bytes = std::fs::read(vault_dir(&cloud.data, &instance, &vault).join(&path)).map_err(|_| Error::NotFound)?;
     let md = path.ends_with(".md");
-    let mut res = ([(header::CONTENT_TYPE, if md { "text/plain; charset=utf-8" } else { "application/octet-stream" }), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, "sandbox"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], bytes).into_response();
+    let kind = if md { "text/plain; charset=utf-8" } else { picture_kind(&path).unwrap_or("application/octet-stream") };
+    let mut res = ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, "sandbox"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], bytes).into_response();
     let h = res.headers_mut();
     h.insert("x-rivet-version", v.into());
     h.insert(header::ETAG, format!("\"{hash}\"").parse().expect("a hex hash"));
@@ -415,6 +429,21 @@ async fn read(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap
         h.insert(header::CONTENT_DISPOSITION, "attachment".parse().expect("a plain header"));
     }
     Ok(res)
+}
+
+/// A picture's type by its file's ending, as Rivet Notes takes them into a vault.
+fn picture_kind(path: &str) -> Option<&'static str> {
+    let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        _ => return None,
+    })
 }
 
 fn base_of(q: &HashMap<String, String>) -> Result<i64, Error> {
@@ -666,6 +695,12 @@ pub(crate) mod tests {
         // An edit on a device that hadn't seen the delete brings the note back.
         assert_eq!(raw(&addr, "PUT", &file("Plans/Q1 goals.md", 2), &auth, b"# Q1\nstill here\n").0, 200);
 
+        // A picture pasted into a note comes back as a picture, so the note can show it.
+        assert_eq!(raw(&addr, "PUT", &file("Attachments/Pasted 2026-12-02 10.00.00.png", 0), &auth, b"\x89PNG\r\n").0, 200);
+        let (s, head, b) = raw(&addr, "GET", "/api/v1/notes/Work/file?path=Attachments%2FPasted%202026-12-02%2010.00.00.png", &auth, b"");
+        let head = head.to_ascii_lowercase();
+        assert!(s == 200 && b == b"\x89PNG\r\n" && head.contains("content-type: image/png") && head.contains("content-security-policy: sandbox"), "{head}");
+
         // Places a vault doesn't keep, and vaults that aren't there.
         for bad in ["..%2Fsecret.md", ".rivet%2Fsync", "a%2F.hidden.md", "", "a%2F%2Fb.md", "note.md.rivet-tmp"] {
             assert_eq!(raw(&addr, "PUT", &format!("/api/v1/notes/Work/file?path={bad}&base=0"), &auth, b"x").0, 400, "{bad}");
@@ -748,9 +783,16 @@ pub(crate) mod tests {
         assert_eq!(list["todo_tags"], json!(["task"]));
         let (_, _, plain) = call(&addr, "GET", "/api/v1/notes/Work/notes", &[("Authorization", &phone)], None);
         assert!(plain["notes"][0].get("tasks").is_none() && plain.get("todo_tags").is_none(), "only when asked");
+        assert_eq!(plain["attachments"], "Attachments", "Rivet Notes' own folder for pictures");
         let clock = format!("{:013}.0000.pc", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
         assert_eq!(call(&addr, "POST", "/api/v1/settings/rivet-notes/changes", &[("Authorization", &auth)], Some(json!({ "since": 0, "changes": [{ "key": "todo_tags", "value": "#Todo, task", "clock": clock }] }))).0, 200);
         assert_eq!(call(&addr, "GET", "/api/v1/notes/Work/notes?tasks=1", &[("Authorization", &phone)], None).2["todo_tags"], json!(["todo", "task"]));
+        for (folder, kept) in [("Media/Pictures/", "Media/Pictures"), ("", ""), ("../out", "Attachments")] {
+            let clock = format!("{:013}.0001.pc", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
+            call(&addr, "POST", "/api/v1/settings/rivet-notes/changes", &[("Authorization", &auth)], Some(json!({ "since": 0, "changes": [{ "key": "attachments_folder", "value": folder, "clock": clock }] })));
+            assert_eq!(call(&addr, "GET", "/api/v1/notes/Work/notes", &[("Authorization", &phone)], None).2["attachments"], kept, "{folder}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
 
         // Another person on the server sees none of it.
         let db = rusqlite::Connection::open(crate::store::db_path(&data)).unwrap();

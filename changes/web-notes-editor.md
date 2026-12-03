@@ -1,0 +1,5 @@
+- Notes in the web app edit like Rivet Notes on a computer: the Markdown is styled as you type on one page, with no separate Edit and Save. Tasks tick with a tap, Enter carries on a list, and Tab and Shift+Tab indent.
+- A note's properties show above it, with its tags as chips you can add and remove, and typing `[[` or `#` suggests the vault's notes and tags. Tap a link to a note to open it.
+- Paste, drop or pick a picture and it's saved in the vault's attachments folder and shown in the note.
+- Notes save as you type, and the note's header says whether it's synced. When a note changed on another device too, both changes are kept, and a copy holds yours if the same lines changed.
+- On a phone, a bar above the keyboard has Bold, List, Task, Link, Picture, Undo and Redo.

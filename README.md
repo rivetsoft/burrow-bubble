@@ -128,6 +128,18 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
   on the server, and Rivet Notes on a computer joins it once a vault of the same name there has
   Sync with Rivet Cloud on. It keeps the last lists and notes it saw, and a save made with no
   connection waits until the server answers.
+- **The web app's note editor** (`src/app/editor.js`): one surface that styles the Markdown as you
+  type, as Rivet Notes does, with each line's marks shown only on the line being edited. The text
+  stays the file's text byte for byte (line endings and front matter included), since the server's
+  three-way merge works on it. Tasks tick with a tap, Enter carries on a list, Tab and Shift+Tab
+  indent, the front matter shows as properties with tags as chips, and `[[` and `#` suggest the
+  vault's notes and tags. Pictures pasted, dropped or picked are saved into the vault's attachments
+  folder (Rivet Notes' `attachments_folder` setting, else `Attachments`) through the same file
+  route as notes, so a read-only share refuses them and they count against the sharer's storage.
+  Changes save 0.9 seconds after typing stops, on the version they were made on, and the header
+  says how syncing is going in the words every Rivet app uses. When both devices changed the same
+  lines, this device's text is kept beside the note as a conflict copy, and a banner opens it. On a
+  phone a formatting bar sits above the keyboard. It's plain JavaScript with no editor library.
 - **Todos in the web app's Notes**: Todos, at the top of the list of notes, gathers the vault's
   super todos as Rivet Notes' Todos page does: tasks tagged `#task` (or the todo tags Rivet Notes
   syncs), with their due date and priority written in the line
