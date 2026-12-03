@@ -36,6 +36,8 @@ rivet-cal = { path = "../../crates/rivet-cal" }
 chrono = "0.4.45"
 # Bookmarks: the same file as Rivet Bookmarks, synced field by field, and the start page.
 rivet-marks = { path = "../../crates/rivet-marks" }
+# Notes: the merge for a note changed on two devices, conflict copies' names and comparing them.
+rivet-merge = { path = "../../crates/rivet-merge" }
 # Integrations: the same catalog, records and tool server as Riveting on a computer.
 rivet-integrations = { path = "../../crates/rivet-integrations" }
 # HTTP through curl and URL encoding, for signing in to Activepieces from the web app.

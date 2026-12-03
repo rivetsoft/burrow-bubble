@@ -1,0 +1,1 @@
+- Every search box (notes, todos, contacts, bookmarks, Preferences, a chat and the model picker) now stands out from the pane behind it, with a search icon, a placeholder that's easier to read and a clear focus ring.

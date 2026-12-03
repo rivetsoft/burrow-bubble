@@ -18,7 +18,6 @@ mod folders;
 mod http;
 mod integrations;
 mod mcp;
-mod merge;
 mod notes;
 mod people;
 mod push;

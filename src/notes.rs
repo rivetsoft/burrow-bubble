@@ -4,7 +4,8 @@
 //! Each vault is a folder in the instance (instances/<id>/notes/<vault>/), with each file's
 //! version, SHA-256 and size kept in SQLite. A device sends a file with the version it last saw
 //! (its base). If the server's copy of a note changed since, the server merges the two from the
-//! version both started from, kept in note_past; when they changed the same lines, the answer
+//! version both started from, kept in note_past, or without one keeps the text that has every
+//! line of the other (`rivet-merge`); when they changed the same lines, the answer
 //! is 409 and the device keeps both copies, the server's as the note and its own beside it as a
 //! conflict copy. A deleted file leaves a marker and goes to the server's trash for 30 days.
 //!
@@ -262,9 +263,16 @@ async fn changes(State(app): State<App>, headers: HeaderMap, Path(at): Path<Hash
     let db = cloud.db();
     // Only a computer changes Rivet memories; a phone reads them.
     let read_only = edit.is_some() || (vault == MEMORIES && who.scope != Scope::Full);
-    let mut stmt = db.prepare("SELECT path, version, hash, size, modified, deleted FROM note_files WHERE instance = ?1 AND vault = ?2 AND version > ?3 AND (?3 > 0 OR deleted = 0) ORDER BY version")?;
-    let files: Vec<Value> =
-        stmt.query_map(params![instance, vault, since], |r| Ok(json!({ "path": r.get::<_, String>(0)?, "version": r.get::<_, i64>(1)?, "hash": r.get::<_, String>(2)?, "size": r.get::<_, i64>(3)?, "modified": r.get::<_, i64>(4)?, "deleted": r.get::<_, i64>(5)? != 0 })))?.collect::<Result<_, _>>()?;
+    // Each file with the name of the device, or the AI agent, that last changed it.
+    let mut stmt = db.prepare(
+        "SELECT f.path, f.version, f.hash, f.size, f.modified, f.deleted, COALESCE((SELECT name FROM devices d WHERE d.id = f.device), (SELECT name FROM agents a WHERE 'agent:' || a.id = f.device))
+         FROM note_files f WHERE f.instance = ?1 AND f.vault = ?2 AND f.version > ?3 AND (?3 > 0 OR f.deleted = 0) ORDER BY f.version",
+    )?;
+    let files: Vec<Value> = stmt
+        .query_map(params![instance, vault, since], |r| {
+            Ok(json!({ "path": r.get::<_, String>(0)?, "version": r.get::<_, i64>(1)?, "hash": r.get::<_, String>(2)?, "size": r.get::<_, i64>(3)?, "modified": r.get::<_, i64>(4)?, "deleted": r.get::<_, i64>(5)? != 0, "device": r.get::<_, Option<String>>(6)?.unwrap_or_default() }))
+        })?
+        .collect::<Result<_, _>>()?;
     Ok(Json(json!({ "version": version(db, &instance, &vault)?, "files": files, "read_only": read_only })))
 }
 
@@ -453,16 +461,28 @@ fn mergeable(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".md")
 }
 
-/// A note changed on the server since `base`, merged with this device's text from that
-/// version, if the server still has it and the two changed different lines.
+/// A note changed on the server since `base`, merged with this device's text. From the version
+/// both started from, when the server still has it, each side's changes are kept unless they
+/// changed the same lines differently. Without it (a device that just joined the vault sends
+/// base 0, and only the last versions are kept), a text that is an earlier version of the note
+/// is a device that's behind, so the note stands; otherwise the one that has every line of the
+/// other is kept. None when each has lines the other doesn't: the device keeps both copies.
 fn merged(db: &Connection, instance: &str, vault: &str, path: &str, base: i64, now_file: &std::path::Path, mine: &[u8]) -> Result<Option<Vec<u8>>, Error> {
     if !mergeable(path) || mine.len() > MAX_MERGED {
         return Ok(None);
     }
-    let Some(was) = db.query_row("SELECT body FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3 AND version = ?4", params![instance, vault, path, base], |r| r.get::<_, Vec<u8>>(0)).optional()? else { return Ok(None) };
     let theirs = std::fs::read(now_file).map_err(|e| Error::Internal(e.to_string()))?;
-    let (Ok(was), Ok(theirs), Ok(mine)) = (String::from_utf8(was), String::from_utf8(theirs), std::str::from_utf8(mine)) else { return Ok(None) };
-    Ok(crate::merge::merge3(&was, &theirs, mine).map(String::into_bytes))
+    let (Ok(theirs), Ok(mine)) = (String::from_utf8(theirs), std::str::from_utf8(mine)) else { return Ok(None) };
+    let was = db.query_row("SELECT body FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3 AND version = ?4", params![instance, vault, path, base], |r| r.get::<_, Vec<u8>>(0)).optional()?;
+    if let Some(was) = was.and_then(|b| String::from_utf8(b).ok()) {
+        return Ok(rivet_merge::merge3(&was, &theirs, mine).or_else(|| rivet_merge::merge2(&theirs, mine).map(String::from)).map(String::into_bytes));
+    }
+    let mut stmt = db.prepare("SELECT body FROM note_past WHERE instance = ?1 AND vault = ?2 AND path = ?3")?;
+    let past: Vec<Vec<u8>> = stmt.query_map(params![instance, vault, path], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    if past.iter().filter_map(|b| std::str::from_utf8(b).ok()).any(|old| rivet_merge::compare::relation(old, mine) == rivet_merge::compare::Relation::Same) {
+        return Ok(Some(theirs.into_bytes()));
+    }
+    Ok(rivet_merge::merge2(&theirs, mine).map(|kept| kept.as_bytes().to_vec()))
 }
 
 /// Writes a file made or changed on a device. Its base is the version the device last had (0
@@ -741,6 +761,62 @@ pub(crate) mod tests {
         assert_eq!(put("todo.txt", 0, "a\nb\nc\n").1["version"], 4);
         assert_eq!(put("todo.txt", 4, "A\nb\nc\n").0, 200);
         assert_eq!(put("todo.txt", 4, "a\nb\nC\n").0, 409);
+    }
+
+    /// Two devices that were apart and come back: what each sends is merged whenever nothing
+    /// would be lost, and refused (for a conflict copy) only when the same lines changed.
+    #[test]
+    fn devices_that_were_apart_merge_when_nothing_would_be_lost() {
+        let (addr, code, _) = start_in("notes-apart");
+        let auth = owner(&addr, &code);
+        call(&addr, "POST", "/api/v1/notes", &[("Authorization", &auth)], Some(json!({ "name": "Work" })));
+        let put = |path: &str, base: i64, body: &str| {
+            let (s, _, b) = raw(&addr, "PUT", &file(path, base), &auth, body.as_bytes());
+            let m = json_of(&b);
+            (s, m["version"].as_i64().unwrap_or(0), m["merged"].as_bool().unwrap_or(false))
+        };
+        let get = |path: &str| String::from_utf8(raw(&addr, "GET", &format!("/api/v1/notes/Work/file?path={}", path.replace(' ', "%20")), &auth, b"").2).unwrap();
+
+        // Both add to the end of a daily note while apart: both lines stay, the first to sync first.
+        let day = "2026-08-17.md";
+        let v = put(day, 0, "# Monday\n- [ ] Call the bank\n").1;
+        let laptop = put(day, v, "# Monday\n- [ ] Call the bank\n- [ ] Buy stamps\n").1;
+        assert_eq!(put(day, v, "# Monday\n- [ ] Call the bank\n- [ ] Water the plants\n"), (200, laptop + 1, true));
+        assert_eq!(get(day), "# Monday\n- [ ] Call the bank\n- [ ] Buy stamps\n- [ ] Water the plants\n");
+        // Each changes a line next to the other's.
+        let v = laptop + 1;
+        let laptop = put(day, v, "# Monday\n- [x] Call the bank\n- [ ] Buy stamps\n- [ ] Water the plants\n").1;
+        assert_eq!(put(day, v, "# Monday\n- [ ] Call the bank\n- [x] Buy stamps\n- [ ] Water the plants\n"), (200, laptop + 1, true));
+        assert_eq!(get(day), "# Monday\n- [x] Call the bank\n- [x] Buy stamps\n- [ ] Water the plants\n");
+        // The same line changed two ways is still refused, and the note stays.
+        assert_eq!(put(day, v, "# Monday\n- [ ] Call the bank tomorrow\n- [ ] Buy stamps\n- [ ] Water the plants\n").0, 409);
+        assert_eq!(get(day), "# Monday\n- [x] Call the bank\n- [x] Buy stamps\n- [ ] Water the plants\n");
+
+        // A device that joins the vault again has no version to say its text was made on (base 0).
+        let now = laptop + 1;
+        // The same text but for line endings, trailing spaces and blank lines at the end: no change.
+        assert_eq!(put(day, 0, "# Monday\r\n- [x] Call the bank \r\n- [x] Buy stamps\r\n- [ ] Water the plants\r\n\r\n"), (200, now, true));
+        // An earlier version of the note: the device is behind, and the note stands.
+        assert_eq!(put(day, 0, "# Monday\n- [ ] Call the bank\n- [ ] Buy stamps\n"), (200, now, true));
+        assert_eq!(get(day), "# Monday\n- [x] Call the bank\n- [x] Buy stamps\n- [ ] Water the plants\n");
+        // A text with every line of the note and more is kept, and one with fewer changes nothing.
+        let more = "# Monday\n- [x] Call the bank\n- [x] Buy stamps\nRain all day\n- [ ] Water the plants\n";
+        assert_eq!(put(day, 0, more), (200, now + 1, true));
+        assert_eq!(get(day), more);
+        assert_eq!(put(day, 0, "# Monday\n- [x] Buy stamps\nRain all day\n"), (200, now + 1, true));
+        assert_eq!(get(day), more);
+        // Each has a line the other doesn't, and nothing says which came first: refused.
+        assert_eq!(put(day, 0, "# Monday\n- [x] Call the bank\nSunny\n").0, 409);
+        assert_eq!(get(day), more);
+
+        // A version too old to be kept is handled the same way as none.
+        let mut v = put("test.md", 0, "one\n").1;
+        let first = v;
+        for n in 0..25 {
+            v = put("test.md", v, &format!("one\nedit {n}\n")).1;
+        }
+        assert_eq!(put("test.md", first, "one\nedit 24\nand more\n"), (200, v + 1, true));
+        assert_eq!(put("test.md", first, "one\nsomething else\n").0, 409);
     }
 
     #[test]
