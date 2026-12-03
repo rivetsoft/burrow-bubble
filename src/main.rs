@@ -56,6 +56,9 @@ reset-owner-pairing
           default 0). Wrong pairing, setup and invite codes lock out the address they came
           from; with a proxy in front, set 1 so that address is read from X-Forwarded-For.
           Never set it without a proxy, or a client could claim any address.
+
+RIVET_CLOUD_ATTACHMENT_MB
+          The biggest file a message to a Rivet may carry, in MB (by default 25).
 ";
 
 fn main() {

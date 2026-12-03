@@ -37,7 +37,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
 
 /// The page may load only its own files and talk only to this server. Its `<base>` may point only
 /// at this server too.
-const POLICY: &str = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const POLICY: &str = "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 /// A digest of every file, written into the service worker: a server with new files has a
 /// new worker, which replaces the files the phone kept.

@@ -118,6 +118,7 @@ const S = {
   conv: null,
   aside: {}, // conv key + index -> open
   drafts: {},
+  attach: {}, // conv key -> files waiting to go with the next message: [{ file, name, url }]
   online: true,
   events: null,
   installer: null,
@@ -1348,9 +1349,63 @@ function lineHtml(key, i, l) {
   else body = rich(l.text) + (l.state === "working" ? '<span class="caret"></span>' : "");
   if (l.state === "failed" && !l.text) body = '<p class="muted">This reply didn\'t finish.</p>';
   const reacts = (l.reactions || []).length ? '<div class="reacts">' + l.reactions.map((x) => "<span>" + esc(x.emoji || x) + "</span>").join("") + "</div>" : "";
-  if (me) return '<div class="ln me' + (l.state === "failed" ? " failed" : "") + '"><div class="body"><div class="bub">' + body + "</div>" + reacts + '<span class="muted small">' + when(l.at) + "</span></div></div>";
+  const files = filesHtml(key, l.files);
+  if (me) return '<div class="ln me' + (l.state === "failed" ? " failed" : "") + '"><div class="body">' + (l.text || l.state !== "said" ? '<div class="bub">' + body + "</div>" : "") + files + reacts + '<span class="muted small">' + when(l.at) + "</span></div></div>";
   const r = speaker(key, l.speaker);
-  return '<div class="ln them' + (l.state === "failed" ? " failed" : "") + '">' + face(r, true) + '<div class="body"><div class="who">' + esc(l.speaker) + '<span class="muted">' + when(l.at) + '</span></div><div class="bub">' + body + "</div>" + reacts + "</div></div>";
+  return '<div class="ln them' + (l.state === "failed" ? " failed" : "") + '">' + face(r, true) + '<div class="body"><div class="who">' + esc(l.speaker) + '<span class="muted">' + when(l.at) + '</span></div><div class="bub">' + body + "</div>" + files + reacts + "</div></div>";
+}
+
+// --- Attachments ---------------------------------------------------------------------------
+
+const PICTURE = /\.(png|jpe?g|gif|webp)$/i;
+const attachmentUrl = (key, name) => "/api/v1/riveting/chats/" + encodeURIComponent(key) + "/files/" + encodeURIComponent(name);
+
+// A line's attachments: each picture shown, opening full size, and any other file as a chip
+// that downloads it.
+function filesHtml(key, files) {
+  if (!files || !files.length) return "";
+  return '<div class="att">' + files.map((f) => {
+    const name = String(f).split("/").pop();
+    const url = attachmentUrl(key, name);
+    if (PICTURE.test(name)) return '<a class="att-pic" href="' + url + '" target="_blank" rel="noopener" title="' + esc(name) + '"><img src="' + url + '" alt="' + esc(name) + '" loading="lazy"></a>';
+    return '<a class="chip att-file" href="' + url + '" download="' + esc(name) + '" title="Download ' + esc(name) + '">' + I("clip", "sm") + '<span class="ell">' + esc(name) + "</span></a>";
+  }).join("") + "</div>";
+}
+
+// Files the person picked, pasted or dropped, waiting under the message field. One over the
+// server's limit is turned away here, with the limit.
+function addFiles(list) {
+  const key = S.conv;
+  if (!key || !list || !list.length || sharedRoom(key)) return;
+  const max = (S.ov && S.ov.attachment_max) || 0;
+  const q = (S.attach[key] = S.attach[key] || []);
+  for (const file of list) {
+    const name = file.name || "Pasted picture.png";
+    if (max && file.size > max) {
+      toast(name + " is over the " + Math.round(max / 1e6) + " MB Rivet Cloud takes. Send a smaller file.");
+      continue;
+    }
+    q.push({ file, name, url: PICTURE.test(name) || /^image\//.test(file.type) ? URL.createObjectURL(file) : "" });
+  }
+  draw();
+  const say = $("#say");
+  if (say) say.focus();
+}
+
+function dropFile(i) {
+  const q = S.attach[S.conv] || [];
+  const [gone] = q.splice(i, 1);
+  if (gone && gone.url) URL.revokeObjectURL(gone.url);
+  draw();
+}
+
+function queueHtml(key) {
+  const q = S.attach[key] || [];
+  if (!q.length) return "";
+  return '<div class="att-q" role="list" aria-label="Files to send">' + q.map((a, i) => {
+    const look = a.url ? '<img src="' + a.url + '" alt="">' : '<span class="att-ic">' + I("clip") + "</span>";
+    return '<div class="att-item' + (a.url ? " pic" : "") + '" role="listitem" title="' + esc(a.name) + '">' + look + (a.url ? "" : '<span class="att-name">' + esc(a.name) + "</span>") + '<button class="att-x" data-act="unattach" data-i="' + i + '" aria-label="Don\'t attach ' + esc(a.name) + '" title="Don\'t attach ' + esc(a.name) + '">' + I("close", "sm") + "</button></div>";
+  }).join("") + "</div>";
 }
 
 function composer(key, side, working, r) {
@@ -1360,10 +1415,12 @@ function composer(key, side, working, r) {
   if (r && r.archived) return '<div class="composer"><div class="off">' + I("lock", "sm") + "This Rivet is archived. Restore it to write to it.</div></div>";
   if (!S.online) return '<div class="composer"><div class="off">' + I("off", "sm") + "Sending is off while Rivet Cloud isn't reachable.</div>" + (working ? "" : "") + "</div>";
   const draft = S.drafts[key] || "";
-  const button = working && !draft.trim() && !shared
+  const ready = draft.trim() || (S.attach[key] || []).length;
+  const button = working && !ready && !shared
     ? '<button class="btn tall icon danger" data-act="stop" aria-label="Stop">' + I("stop") + "</button>"
-    : '<button class="btn tall icon accent" data-act="send" aria-label="Send"' + (draft.trim() && !S.sending ? "" : " disabled") + ">" + I("send") + "</button>";
-  return '<div class="composer"><textarea class="input" id="say" rows="1" placeholder="' + (r ? "Message " + esc(r.name) : "Message the room") + '" aria-label="Message">' + esc(draft) + "</textarea>" + button + mpBar(r) + "</div>";
+    : '<button class="btn tall icon accent" data-act="send" aria-label="Send"' + (ready && !S.sending ? "" : " disabled") + ">" + I("send") + "</button>";
+  const attach = shared ? "" : '<label class="btn tall icon ghost att-add" title="Attach files" aria-label="Attach files">' + I("clip") + '<input type="file" id="attach-input" multiple hidden></label>';
+  return '<div class="composer">' + queueHtml(key) + attach + '<textarea class="input" id="say" rows="1" placeholder="' + (r ? "Message " + esc(r.name) : "Message the room") + '" aria-label="Message">' + esc(draft) + "</textarea>" + button + mpBar(r) + "</div>";
 }
 
 // Tells the server which conversation is on screen, so it sends no notification for it.
@@ -1467,14 +1524,32 @@ async function openConv(key) {
   draw();
 }
 
+// Sends the message: each waiting file first, which the server keeps under the name it answers
+// with, then the message naming them.
 async function send() {
   const key = S.conv;
   const text = (S.drafts[key] || "").trim();
-  if (!text || S.sending) return;
+  const q = (S.attach[key] || []).slice();
+  if ((!text && !q.length) || S.sending) return;
   S.sending = true;
+  draw();
   try {
-    await api("POST", convPath(key) + "/messages", { text });
+    const files = [];
+    for (const a of q) {
+      let res;
+      try {
+        res = await fetch("/api/v1/riveting/chats/" + encodeURIComponent(key) + "/files?name=" + encodeURIComponent(a.name), { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, body: a.file });
+      } catch (e) {
+        throw new Failed(0, "Rivet Cloud isn't reachable, so " + a.name + " wasn't sent. Try again.");
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Failed(res.status, data.error || a.name + " wasn't sent (" + res.status + ").");
+      files.push(data.name);
+    }
+    await api("POST", convPath(key) + "/messages", { text, files });
     S.drafts[key] = "";
+    for (const a of q) if (a.url) URL.revokeObjectURL(a.url);
+    S.attach[key] = (S.attach[key] || []).filter((a) => !q.includes(a));
   } catch (e) {
     toast(e.message);
   }
@@ -1577,6 +1652,7 @@ app.addEventListener("click", async (e) => {
   }
   if (act === "mark-remove") return removeMark();
   if (act === "send") return send();
+  if (act === "unattach") return dropFile(+el.dataset.i);
   if (act === "stop") return stopConv();
   if (act === "retry") return boot();
   if (act === "aside") return openConv(el.dataset.conv);
@@ -1629,10 +1705,44 @@ app.addEventListener("input", (e) => {
   S.drafts[S.conv] = e.target.value;
   grow(e.target);
   const c = $(".composer");
-  const has = e.target.value.trim().length > 0;
-  const btn = c && c.querySelector("[data-act]");
+  const has = e.target.value.trim().length > 0 || (S.attach[S.conv] || []).length > 0;
+  const btn = c && c.querySelector("[data-act=send], [data-act=stop]");
   if (btn && (btn.dataset.act === "stop") === has) draw();
   else if (btn) btn.disabled = !has || S.sending;
+});
+
+app.addEventListener("change", (e) => {
+  if (e.target.id !== "attach-input") return;
+  addFiles([...e.target.files]);
+  e.target.value = "";
+});
+
+// A picture or file pasted into the message field is attached; pasted text stays text.
+app.addEventListener("paste", (e) => {
+  if (e.target.id !== "say" || !e.clipboardData) return;
+  const files = [...e.clipboardData.files];
+  if (!files.length) return;
+  if (!e.clipboardData.getData("text/plain")) e.preventDefault();
+  addFiles(files);
+});
+
+// Files dropped anywhere on an open chat are attached to the message being written.
+const carriesFiles = (e) => S.conv && $(".composer textarea") && e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+app.addEventListener("dragover", (e) => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+  $(".composer").classList.add("dropping");
+});
+app.addEventListener("dragleave", (e) => {
+  const c = $(".composer");
+  if (c && !app.contains(e.relatedTarget)) c.classList.remove("dropping");
+});
+app.addEventListener("drop", (e) => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  $(".composer").classList.remove("dropping");
+  addFiles([...e.dataTransfer.files]);
 });
 
 app.addEventListener("keydown", (e) => {
