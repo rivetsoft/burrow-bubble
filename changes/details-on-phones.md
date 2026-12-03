@@ -1,0 +1,2 @@
+- On a phone, tap a Rivet's face or name in the chat, or the panel button beside it, to open its details: name, title, face, Provider, Replies, Soul, Routines and Advanced, full screen, with Back to return to the chat. A window too narrow for the details beside the chat opens them as a panel over it.
+- On a phone, tap a room's name or the gear beside it to open its Room Settings and choose its Rivets.

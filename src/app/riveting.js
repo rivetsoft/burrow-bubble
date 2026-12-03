@@ -26,6 +26,7 @@ const RV = {
   inline: "", // the name or the title, while it's edited in place
   soul: false, // the Soul editor is open
   advanced: false, // Advanced is unfolded
+  sheet: false, // the details are open over the chat, in a window too narrow for them beside it
   error: "",
   mem: {}, // whose -> { items, used, max, readers, add, error }
   shared: false, // the Memory view shows the shared memory rather than the conversation's own
@@ -62,7 +63,7 @@ const conversationPath = (key) => "/api/v1/riveting/chats/" + encodeURIComponent
 function rivetingScreen() {
   const r = detailsRivet();
   const details = RV.details && r && fitsDetails() && !overview();
-  return '<div class="split">' + rvSide() + '<section class="pane">' + rvMain() + "</section>" + (details ? rvDetails(r) : "") + "</div>";
+  return '<div class="split">' + rvSide() + '<section class="pane">' + rvMain() + "</section>" + (details ? rvDetails(r) : "") + "</div>" + (r && !overview() ? rvSheet() : "");
 }
 
 // --- The left column ---------------------------------------------------------------------------
@@ -381,10 +382,14 @@ function rvHeader(search) {
   let tools = "";
   if (search) tools += '<label class="rv-search">' + I("search", "sm") + '<input class="input" id="rv-search" type="search" placeholder="Search this chat" aria-label="Search this chat" value="' + esc(RV.query) + '"></label>';
   if (room && computer()) tools += '<button class="btn ghost icon" data-act="rv-room-settings" title="Room Settings" aria-label="Room Settings">' + I("cog") + "</button>";
-  if (detailsRivet() && fitsDetails()) tools += '<button class="btn ghost icon" data-act="rv-details" title="' + (RV.details ? "Hide the details" : "Show the details") + '" aria-label="Details" aria-pressed="' + RV.details + '">' + I("sidebar") + "</button>";
+  // Beside the chat the details show and hide; in a narrower window they open over it.
+  const beside = fitsDetails();
+  if (detailsRivet() && beside) tools += '<button class="btn ghost icon" data-act="rv-details" title="' + (RV.details ? "Hide the details" : "Show the details") + '" aria-label="Details" aria-pressed="' + RV.details + '">' + I("sidebar") + "</button>";
+  if (detailsRivet() && !beside) tools += detailsButton();
   let who = faces + '<h1 class="titles"><span class="ell">' + esc(title) + "</span>" + (sub ? '<span class="muted ell">' + esc(sub) + "</span>" : "") + "</h1>";
   // The Rivet's name opens and closes its details, as the button at the right does.
-  if (detailsRivet() && fitsDetails()) who = '<button class="rv-who" data-act="rv-details" title="' + (RV.details ? "Hide the details" : "Show the details") + '" aria-expanded="' + RV.details + '">' + who + I(RV.details ? "next" : "down", "sm") + "</button>";
+  if (detailsRivet() && beside) who = '<button class="rv-who" data-act="rv-details" title="' + (RV.details ? "Hide the details" : "Show the details") + '" aria-expanded="' + RV.details + '">' + who + I(RV.details ? "next" : "down", "sm") + "</button>";
+  if (detailsRivet() && !beside) who = '<button class="rv-who" data-act="rv-sheet" title="Show the details" aria-haspopup="dialog">' + who + "</button>";
   return '<header class="top rv-top">' + who + '<span class="grow"></span>' + tools + "</header>";
 }
 
@@ -600,7 +605,32 @@ async function putMemory(whose, items, readers) {
 
 // --- The details sidebar ----------------------------------------------------------------------
 
-function rvDetails(r) {
+// The button that opens the details over the chat, in a phone's header and a narrow window's.
+const detailsButton = () => '<button class="btn ghost icon" data-act="rv-sheet" title="Show the details" aria-label="Details" aria-haspopup="dialog">' + I("sidebar") + "</button>";
+
+// The details over the chat, with Back to close them: the whole screen on a phone, a panel at the
+// right with the chat dimmed behind it in a wider window. Back on the phone closes them too.
+function rvSheet() {
+  const r = detailsRivet();
+  return RV.sheet && r && !fitsDetails() ? '<div class="rv-sheet-back" data-act="rv-sheet-close"></div>' + rvDetails(r, true) : "";
+}
+
+function openSheet() {
+  RV.sheet = true;
+  history.pushState({ conv: S.conv, details: true }, "");
+  draw();
+  const back = $(".rv-sheet-top .btn");
+  if (back) back.focus();
+}
+
+// Closing goes back past the entry opening them made, so Back afterwards leaves the chat.
+function closeSheet() {
+  if (history.state && history.state.details) return history.back();
+  RV.sheet = false;
+  draw();
+}
+
+function rvDetails(r, sheet) {
   if (!RV.edit || RV.edit.id !== r.id) (RV.edit = { id: r.id, name: r.name, title: r.title || "", soul: r.soul || "" }), (RV.error = ""), (RV.inline = ""), (RV.soul = false);
   const can = computer();
   const ro = can ? "" : " disabled";
@@ -615,7 +645,9 @@ function rvDetails(r) {
   const soul = (r.soul || "").split("\n").find((l) => l.trim()) || "";
   const prop = (act, label, value, open) => '<button class="rv-prop" data-act="' + act + '"' + (open != null ? ' aria-haspopup="' + open + '"' : "") + ro + '><span class="rv-prop-k">' + label + '</span><span class="rv-prop-v ell">' + value + "</span>" + (can ? I("down", "sm") : "") + "</button>";
   return (
-    '<aside class="pane side rv-details" aria-label="' + esc(r.name) + '\'s details"><div class="scroll" id="rv-details"><div class="rv-dbody">' +
+    '<aside class="pane side rv-details' + (sheet ? ' rv-sheet" role="dialog" aria-modal="true"' : '"') + ' aria-label="' + esc(r.name) + '\'s details">' +
+    (sheet ? '<header class="top rv-sheet-top"><button class="btn ghost icon" data-act="rv-sheet-close" title="Back to the chat" aria-label="Back">' + I("back") + '</button><h1 class="titles"><span class="ell">Details</span></h1></header>' : "") +
+    '<div class="scroll" id="rv-details"><div class="rv-dbody">' +
     '<div class="rv-me">' + (can ? '<button class="rv-face" data-act="rv-face" aria-haspopup="menu" title="Change the face" aria-label="Change the face">' + face(r) + "</button>" : face(r)) + inline("name", "ttl", r.name, "Name", "Rename", 40) + inline("title", "muted", r.title || "", "Add a title", "Change the title", 60) + (r.face && r.face.picture ? "" : '<div class="rv-swatches" role="group" aria-label="Color">' + swatches + "</div>") + "</div>" +
     (RV.error ? '<p class="err" role="alert">' + esc(RV.error) + "</p>" : "") +
     '<div class="rv-props">' +
@@ -911,6 +943,8 @@ async function rvClick(act, el) {
     if (s) s.collapsed = !s.collapsed;
   });
   if (act === "rv-details") return (RV.details = !RV.details), remember(DETAILS, RV.details), draw();
+  if (act === "rv-sheet") return openSheet();
+  if (act === "rv-sheet-close") return closeSheet();
   if (act === "rv-archive" && r) return archiveRivet(r);
   if (act === "rv-inline" && r) {
     RV.inline = el.dataset.key;
@@ -1072,6 +1106,7 @@ rvRoot.addEventListener("keydown", (e) => {
     return draw();
   }
   if (id === "rv-soul" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) return e.preventDefault(), rvClick("rv-soul-save", e.target);
+  if (e.key === "Escape" && RV.sheet && e.target.closest(".rv-sheet") && !RV.inline && !RV.soul) return closeSheet();
 });
 rvRoot.addEventListener("focusout", (e) => {
   // A field taken away by a redraw isn't being left.
