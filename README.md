@@ -268,7 +268,9 @@ in a list that folds open. Archive, or Restore and Delete for an archived Rivet,
 The chat shows each Rivet's face and name, how long it thought (click to read its reasoning), the
 messages two Rivets sent each other folded under one line, attachments, reactions (add one from
 the smile beside a message), Undo on a line a Rivet noted, the Needs you card, where a computer
-can give a provider its key, and Stop. In a room, typing @ offers the Rivets in it. Search in the
+can give a provider its key, and Stop. Attach files with the paper clip, by pasting or by dropping
+them on the chat; they wait under the message field until you send, and pictures in a chat show
+in it. In a room, typing @ offers the Rivets in it. Search in the
 header finds messages in the open chat. From 1240 pixels wide, the open Rivet's details sit on the
 right: its color, name, title, provider, replies and soul, each saved as you change it, and
 Archive; the button in the header shows or hides them. Memory reads and changes the open Rivet's
@@ -383,7 +385,9 @@ target/release/rivet-cloud serve --data ~/rivet-cloud --listen 127.0.0.1:8080
 
 The build has the same needs (about 4 GB of RAM, many minutes), so build it somewhere other than
 the server, then copy the program over. `rivet-cloud --help` lists the commands. `RIVET_CLOUD_DATA`
-and `RIVET_CLOUD_LISTEN` do what `--data` and `--listen` do.
+and `RIVET_CLOUD_LISTEN` do what `--data` and `--listen` do. `RIVET_CLOUD_ATTACHMENT_MB` sets the
+biggest file a message to a Rivet may carry (25 MB unless you set it; in Coolify, under
+Environment Variables).
 
 Behind Caddy or another proxy, add `--trusted-proxies 1` (or `RIVET_CLOUD_TRUSTED_PROXIES=1`) so a
 wrong pairing code locks out the client's address and not the proxy's, which is everyone's. Leave
@@ -488,7 +492,9 @@ that its own script can't read.
 | `POST /api/v1/riveting/rivets` | `{"name", "title", "soul", "model"}`, from a computer: adds a Rivet. `model` is `claude`, `codex`, `grok`, `claude:MODEL` or empty for the first installed |
 | `POST /api/v1/riveting/rooms` | `{"name", "members", "lead"}` by Rivet name, from a computer: makes a room |
 | `GET /api/v1/riveting/chats/CONV/lines` | A conversation's lines, `?from=N&limit=N`. `CONV` is `chat:ID`, `room:ID` or `side:ID` |
-| `POST /api/v1/riveting/chats/CONV/messages` | `{"text"}`: writes in a chat or a room; the answers come as events |
+| `POST /api/v1/riveting/chats/CONV/messages` | `{"text", "files"}`: writes in a chat or a room; the answers come as events. `files` names attachments already sent |
+| `POST /api/v1/riveting/chats/CONV/files` | The file's bytes as the body, `?name=NAME`: keeps an attachment with the conversation, up to the server's limit (`attachment_max` in `GET /api/v1/riveting`), and answers the name it's kept under |
+| `GET /api/v1/riveting/chats/CONV/files/NAME` | An attachment: a picture as itself, anything else as a download |
 | `POST /api/v1/riveting/chats/CONV/stop` | Stops every turn that conversation started |
 | `POST /api/v1/riveting/rivets/ID/token` | `{"token"}`, from a computer: answers a Rivet's `ask` event; empty to close it |
 | `GET /api/v1/riveting/board` | The board's cards |
