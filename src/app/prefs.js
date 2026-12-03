@@ -573,8 +573,10 @@ function providerEvent(ev) {
 
 PAGES.providers = async (box) => {
   const owner = S.me.person.role === "owner" || S.me.person.role === "admin";
-  PROVIDERS = (await api("GET", "/api/v1/riveting/engines")).engines;
+  const got = await api("GET", "/api/v1/riveting/engines");
+  PROVIDERS = got.engines;
   put(box, intro("", "Your Rivets answer through Claude, Codex or Grok on this server. Install one and sign in to it before you move your Rivets here."));
+  if (got.walled_off === false) put(box, h("div", { class: "card pad stack", role: "status" }, [chip("Not walled off", "warn"), h("p", { text: "Providers on this server can read every file on it, other people's included, because the server can't wall them off. Its owner can fix this by running it on Linux 5.13 or later with Landlock turned on." })]));
   put(box, list(PROVIDERS.map((p) => {
     const asked = SIGNING[p.id];
     const busy = p.signing_in || asked;

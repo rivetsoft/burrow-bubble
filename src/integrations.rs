@@ -320,6 +320,14 @@ impl Held {
     }
 }
 
+impl Paths {
+    /// What the tool server, started by a confined engine, reads: the integrations file and the
+    /// socket it asks over.
+    pub fn read_by_tools(&self) -> Vec<PathBuf> {
+        vec![self.records.clone(), self.socket.clone()]
+    }
+}
+
 /// The tool server for a Rivet's provider, when it has an integration that runs here:
 /// `rivet-cloud integration-mcp RIVET SOCKET RECORDS STAMP`, and what the Rivet is told about it.
 pub fn for_rivet(paths: &Paths, rivet: &str) -> (Option<rivet_engine::Tools>, String) {
