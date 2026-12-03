@@ -193,7 +193,7 @@ const RivetLook = (function () {
 
   // Every color of the page from a desktop palette: a scheme's, an accent and surface's, or the
   // colors a computer sent. The surfaces are the desktop's; text is moved until it reads.
-  function paletteVars(p, retro, accent, second, third) {
+  function paletteVars(p, retro, accent, second, third, loud) {
     const t = themeOf(p);
     const dark = t.dark;
     const s = { view: t.view, chrome: t.chrome, pop: t.pop, faint: t.faint, field: mix(t.view, t.fg, 0.05), bubble: mix(t.view, t.fg, 0.08), surface: dark ? t.chrome : mix(t.view, "#ffffff", 0.6), btn: mix(t.view, t.fg, 0.11) };
@@ -215,6 +215,8 @@ const RivetLook = (function () {
       "--ok": status(dark ? "#3fbf83" : "#1c7d50"),
     };
     if (retro) Object.assign(v, { "--ink-line": dark ? mix(t.view, t.fg, 0.45) : t.fg, "--ink-hard": dark ? "#000000" : t.fg });
+    // Loud: every outline is the ink line, with the hard shadow under it.
+    if (retro && loud) Object.assign(v, { "--outline": v["--ink-line"], "--hard": v["--ink-hard"], "--shadow": "6px 6px 0 " + v["--ink-hard"] });
     const a = accent || p.accent || "#d53f8c";
     const made = madeRoles(a);
     Object.assign(v, accentVars(a, second || p.secondary || made[0], third || p.tertiary || made[1], dark, retro, s));
@@ -241,6 +243,29 @@ const RivetLook = (function () {
     return p.accent || p.window_bg || p.view_bg ? p : null;
   }
 
+  // Look's other options, each empty until it's chosen: rows, text, widths, corners, the light
+  // and dark hours, Retro's Loud, chat without bubbles, faces as initials, Home's pattern, motion.
+  const OPTIONS = { density: ["compact"], size: ["s", "l", "xl"], font: ["system"], note_font: ["mono", "serif"], width: ["narrow", "full"], retro: ["loud"], chat: ["flat"], faces: ["initials"], pattern: ["rays", "dots"], motion: ["reduce"] };
+  const isTime = (t) => typeof t === "string" && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(t);
+  function options(from) {
+    const o = from || json("rivet-cloud-options") || {};
+    const out = {};
+    for (const [k, values] of Object.entries(OPTIONS)) out[k] = values.includes(o[k]) ? o[k] : "";
+    const round = Number(o.round);
+    out.round = o.round != null && o.round !== "" && round >= 0 && round <= 2 ? round : 1;
+    out.light_at = isTime(o.light_at) ? o.light_at : "07:00";
+    out.dark_at = isTime(o.dark_at) ? o.dark_at : "19:00";
+    return out;
+  }
+  // Light or dark at a time of day ("HH:MM"), on a schedule that turns light at one time and
+  // dark at another.
+  function scheduled(now, lightAt, darkAt) {
+    if (lightAt === darkAt) return "light";
+    return lightAt < darkAt ? (now >= lightAt && now < darkAt ? "light" : "dark") : now >= darkAt && now < lightAt ? "dark" : "light";
+  }
+  // Is motion off: the system's setting, or Look's.
+  const still = () => options().motion === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   // The look and the colors a choice gives: { look, theme, vars, chrome }.
   function resolve(ch, opts) {
     const comp = ch.source === "computer" ? ch.synced : {};
@@ -262,7 +287,7 @@ const RivetLook = (function () {
       }
     }
     if (pal) {
-      const [vars, dark, chrome] = paletteVars(pal, retro, accent, second, third);
+      const [vars, dark, chrome] = paletteVars(pal, retro, accent, second, third, opts.loud);
       return { look, theme: dark ? "dark" : "light", vars, chrome };
     }
     // The look's own surfaces: nothing is set unless an accent or one of its two colors was chosen.
@@ -280,9 +305,18 @@ const RivetLook = (function () {
   function apply() {
     const html = document.documentElement;
     const q = new URLSearchParams(location.search);
-    const r = resolve(choice(), { look: q.get("look"), theme: q.get("theme"), ownLook: read("rivet-cloud-look"), ownTheme: read("rivet-cloud-theme"), systemLight: matchMedia("(prefers-color-scheme: light)").matches });
+    const o = options();
+    let own = read("rivet-cloud-theme");
+    if (own === "schedule") {
+      const d = new Date();
+      own = scheduled(String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"), o.light_at, o.dark_at);
+    }
+    const r = resolve(choice(), { look: q.get("look"), theme: q.get("theme"), ownLook: read("rivet-cloud-look"), ownTheme: own, systemLight: matchMedia("(prefers-color-scheme: light)").matches, loud: o.retro === "loud" });
     html.dataset.look = r.look;
     html.dataset.theme = r.theme;
+    const data = { density: o.density, size: o.size, font: o.font, noteFont: o.note_font, width: o.width, retro: r.look === "retro" ? o.retro : "", chat: o.chat, faces: o.faces, pattern: o.pattern, motion: o.motion };
+    for (const [k, v] of Object.entries(data)) v ? (html.dataset[k] = v) : delete html.dataset[k];
+    o.round === 1 ? html.style.removeProperty("--round") : html.style.setProperty("--round", String(o.round));
     for (const n of NAMES) html.style.removeProperty(n);
     for (const [n, v] of Object.entries(r.vars)) html.style.setProperty(n, v);
     const meta = document.querySelector('meta[name="theme-color"]');
@@ -290,6 +324,6 @@ const RivetLook = (function () {
   }
 
   if (typeof document !== "undefined") apply();
-  return { apply, choice, resolve, mix, madeRoles, surface, ownPalette, schemePalette, themeOf, paletteVars, sentPalette, ratio, over, onFill, isDark, USUAL };
+  return { apply, choice, resolve, options, scheduled, still, mix, madeRoles, surface, ownPalette, schemePalette, themeOf, paletteVars, sentPalette, ratio, over, onFill, isDark, USUAL };
 })();
 if (typeof module !== "undefined") module.exports = RivetLook;
