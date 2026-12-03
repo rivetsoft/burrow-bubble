@@ -126,6 +126,24 @@ for (const look of ["modern", "retro"]) {
     reads("a followed desktop (" + i + ") in " + look, r.vars);
   });
 }
+// Look's options: what's kept is what's offered, and the usual is empty.
+same("no options", L.options({}), { density: "", size: "", font: "", note_font: "", width: "", retro: "", chat: "", faces: "", pattern: "", motion: "", round: 1, light_at: "07:00", dark_at: "19:00" });
+same("options are kept to what's offered", L.options({ density: "compact", size: "huge", round: 7, light_at: "25:00", chat: "flat", faces: 3 }), { ...L.options({}), density: "compact", chat: "flat" });
+same("square corners", L.options({ round: 0 }).round, 0);
+for (const [now, light, dark, want] of [["12:00", "07:00", "19:00", "light"], ["19:00", "07:00", "19:00", "dark"], ["06:59", "07:00", "19:00", "dark"], ["07:00", "07:00", "19:00", "light"], ["23:30", "22:00", "06:00", "light"], ["12:00", "22:00", "06:00", "dark"], ["05:00", "22:00", "06:00", "light"]]) same("at " + now + ", light from " + light + " and dark from " + dark, L.scheduled(now, light, dark), want);
+// Loud gives a palette's outlines the ink line.
+{
+  const p = L.schemePalette(V.schemes[0]);
+  const loud = L.paletteVars(p, true, "", "", "", true)[0];
+  same("Loud's outline is the ink line", loud["--outline"], loud["--ink-line"]);
+  same("Calm's isn't", L.paletteVars(p, true, "", "", "")[0]["--outline"] === loud["--ink-line"], false);
+}
+// Text size reaches every font size in app.css: each is multiplied by --ts.
+{
+  const css = fs.readFileSync(path.join(here, "../../src/app/app.css"), "utf8");
+  const plain = css.split("\n").map((l, i) => [i + 1, l]).filter(([, l]) => /font-size: [0-9.]+px|font: (?:[0-9]{3} )?[0-9.]+px/.test(l)).map(([i]) => i);
+  same("font sizes in app.css that leave out --ts (write calc(NNpx * var(--ts))), at lines", plain.join(", "), "");
+}
 // Nothing chosen changes nothing.
 same("no choice sets no colors", L.resolve({ ...base, source: "accent" }, { look: "retro", theme: "dark" }).vars, {});
 // A followed computer that's gone falls back to the accent.

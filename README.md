@@ -450,6 +450,21 @@ Your look is yours on every device: it's kept with your settings on the server, 
 device shows on the others at once. Keep this device's look to itself, in Look, gives one device a
 look of its own. A guest's look is their device's.
 
+Under Colors, Look has four more groups, and the preview shows each change as it's made. Nothing
+changes until you choose something:
+
+- **Text**: the text size (Small, Default, Large or Larger), Rivet's font or this device's, and a
+  mono or serif face for notes' text.
+- **Layout**: Comfortable or Compact rows in lists, chat, Todos and Notes; how wide notes and a
+  chat run in a wide window (Narrow, Medium or Full); and corners from square to round.
+- **Style**: Modern or Retro; Retro Calm or Loud, where Loud is Retro with ink outlines, hard
+  shadows and tilted stickers everywhere; chat as bubbles or as flat lines like a transcript;
+  Rivets' faces as their pictures or as initials on their colors; and rays or dots behind Home.
+- **Motion**: Reduce motion turns sliding and fading off here, whatever the device's own setting.
+
+Light or dark has a Schedule beside Auto, Light and Dark: light from one time and dark from
+another. These options travel with the look, so they reach your other devices too.
+
 **The first-run guide** opens after setup, or after joining as a teammate. It walks through
 pairing a computer (Riveting, Rivet Notes, Rivet Calendar or Rivet Bookmarks, each with what to turn
 on) and a phone (pairing, adding it to the home screen, notifications), with a code made right
