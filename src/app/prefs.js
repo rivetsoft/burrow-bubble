@@ -52,7 +52,7 @@ function prefsNav(list) {
     return '<div class="pnav-sec" data-sec="' + id + '"' + (mine.some((p) => pageFound(p, q)) ? "" : " hidden") + '><div class="pnav-hd" role="heading" aria-level="2">' + label + "</div>" + mine.map(item).join("") + "</div>";
   }).join("");
   const none = '<p class="pnav-none muted small"' + (list.some((p) => pageFound(p, q)) ? " hidden" : "") + ">No page matches that.</p>";
-  return '<div class="pnav-find"><input class="input" type="search" id="pnav-find" placeholder="Search Preferences" aria-label="Search Preferences" autocomplete="off" value="' + esc(q) + '"></div><nav class="pnav">' + sections + none + "</nav>";
+  return '<div class="pnav-find">' + searchBox("pnav-find", "Search Preferences", q) + '</div><nav class="pnav">' + sections + none + "</nav>";
 }
 
 // Typing in the search shows only the pages it finds; Enter opens the first, Escape clears it.

@@ -55,11 +55,20 @@ async function seed() {
   }
   if (!code) throw new Error("the server gave no setup code:\n" + log);
   const { token } = await call("POST", "/api/v1/setup", null, { code, name: "Sam", device: "Laptop" });
-  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const day = (n) => {
+    const d = new Date(Date.now() + n * 864e5);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  };
   await call("POST", "/api/v1/notes", token, { name: "Work" });
   const put = (p, text) => call("PUT", "/api/v1/notes/Work/file?path=" + encodeURIComponent(p) + "&base=0", token, text, "text/plain");
   await put("Plans/Launch.md", "# Launch\n\nThe site goes live with `rivet-cloud serve`.\n\n- [ ] Book the venue #task due:" + day(0) + " priority:high\n- [ ] Send invites #task #people due:" + day(4) + "\n- [x] Pick a date #task\n");
   await put("Ideas.md", "# Ideas\n\nA calendar view for todos.\n");
+  let todos = null;
+  for (let i = 0; i < 50 && !(todos && JSON.stringify(todos).includes("Book the venue")); i++) {
+    todos = await call("GET", "/api/v1/notes/Work/todos", token);
+    if (!JSON.stringify(todos).includes("Book the venue")) await sleep(200);
+  }
+  if (!JSON.stringify(todos).includes("Book the venue")) throw new Error("the server lists no todos from the seeded note: " + JSON.stringify(todos).slice(0, 300));
   const nova = await call("POST", "/api/v1/riveting/rivets", token, { name: "Nova", title: "Travel", model: "claude" });
   await call("POST", "/api/v1/riveting/rivets", token, { name: "Ada", title: "Invites", model: "claude" });
   await call("POST", "/api/v1/riveting/rooms", token, { name: "Trip", members: ["Nova", "Ada"], lead: "Nova" });
@@ -123,8 +132,10 @@ async function main() {
         await ctx.addCookies([{ name: "rivet_cloud", value: token, url: base }]);
         const page = await ctx.newPage();
         page.on("pageerror", (e) => failures.push(tag + ": page error " + e.message));
-        const click = async (sel) => {
+        // Waits up to "wait" ms for the element, as lists load after the view draws.
+        const click = async (sel, wait = 0) => {
           const el = page.locator(sel).first();
+          if (wait) await el.waitFor({ state: "visible", timeout: wait }).catch(() => {});
           if (!(await el.count()) || !(await el.isVisible())) return false;
           await el.click();
           await page.waitForTimeout(400);
@@ -156,7 +167,7 @@ async function main() {
           for (const [name, sel, only] of openers) {
             if (only && only !== size) continue;
             await tab(id);
-            if (await click(sel)) await check(page, tag + " " + id + " " + name);
+            if (await click(sel, 5000)) await check(page, tag + " " + id + " " + name);
             else failures.push(tag + " " + id + ": nothing to open for " + name + " (" + sel + ")");
           }
         }

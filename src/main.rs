@@ -18,7 +18,6 @@ mod http;
 mod integrations;
 mod look;
 mod mcp;
-mod merge;
 mod notes;
 mod people;
 mod push;

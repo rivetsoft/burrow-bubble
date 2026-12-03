@@ -87,7 +87,7 @@ function mpBar(r) {
 function mpPop(r, c) {
   return (
     '<div class="mp-pop" role="dialog" aria-label="Models"><div class="mp-list">' +
-    '<div class="mp-head">' + I("search", "sm") + '<input id="rv-mp-q" placeholder="Search models" aria-label="Search models" autocomplete="off" value="' + esc(MP.q) + '">' +
+    '<div class="mp-head">' + searchBox("rv-mp-q", "Search models", MP.q) +
     '<button class="mp-by" data-act="mp-flat" aria-pressed="' + !MP.flat + '" title="Group the models under their provider">By provider</button></div>' +
     '<div class="mp-items">' + mpItems(c) + "</div></div>" +
     '<div class="mp-side">' + mpSide(c) + "</div></div>"
