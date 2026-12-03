@@ -23,9 +23,12 @@ const RV = {
   archived: false, // the archived Rivets' list is open
   query: "", // the search in the conversation's header
   edit: null, // the open Rivet's details as typed: { id, name, title, soul }
+  inline: "", // the name or the title, while it's edited in place
+  soul: false, // the Soul editor is open
+  advanced: false, // Advanced is unfolded
   error: "",
-  timer: 0,
-  mem: {}, // whose -> { items, used, max, add, error }
+  mem: {}, // whose -> { items, used, max, readers, add, error }
+  shared: false, // the Memory view shows the shared memory rather than the conversation's own
   open: {}, // folded lines that are open, by conv key + index and kind
   react: "", // the line whose reactions are being picked, by conv key + index
   filter: "", // the board's conversation, or every one
@@ -38,6 +41,8 @@ const fitsDetails = () => matchMedia("(min-width: 1240px)").matches;
 const openRivet = () => rivets().find((r) => r.conv === S.conv);
 const openRoom = () => ((S.ov && S.ov.rooms) || []).find((r) => r.conv === S.conv);
 const whoseOf = () => (openRivet() ? "rivet:" + openRivet().id : openRoom() ? "room:" + openRoom().id : null);
+// The memory the Memory view shows: the conversation's own, or the shared one.
+const memWhose = () => (RV.shared && whoseOf() ? "shared" : whoseOf());
 const detailsRivet = () => {
   const r = openRivet();
   return r && !r.archived ? r : null;
@@ -471,19 +476,29 @@ function rvBoard() {
 // --- Memory ------------------------------------------------------------------------------------
 
 function rvMemory() {
-  const whose = whoseOf();
+  const whose = memWhose();
+  const shared = whose === "shared";
   const m = RV.mem[whose];
   const r = openRivet();
   const name = r ? r.name : openRoom().name;
+  const tab = (on, text, title) => '<button type="button" data-act="rv-mem-tab" data-shared="' + (text === "Shared" ? 1 : 0) + '" aria-pressed="' + on + '" title="' + title + '">' + esc(text) + "</button>";
   let h = '<div class="scroll" id="rv-mem"><div class="rv-mem">';
-  h += "<h2>" + (r ? esc(name) + "'s memory" : "Room memory") + '</h2><p class="muted">' + (r ? esc(name) + " reads this before every answer, pinned and newest lines first." : "Every Rivet in the room reads this before it answers there, pinned and newest lines first.") + "</p>";
+  h += '<div class="seg rv-mem-tabs" role="group" aria-label="Which memory">' + tab(!shared, r ? name : "Room", "This conversation's own memory") + tab(shared, "Shared", "The memory your Rivets share") + "</div>";
+  const [title, hint] = shared
+    ? ["Shared memory", "The Rivets you choose read this before every answer, for what all of them should know."]
+    : r
+      ? [name + "'s memory", name + " reads this before every answer, pinned and newest lines first."]
+      : ["Room memory", "Every Rivet in the room reads this before it answers there, pinned and newest lines first."];
+  h += "<h2>" + esc(title) + '</h2><p class="muted">' + esc(hint) + "</p>";
   if (!m) {
     if (!RV.loading[whose]) loadMemory(whose);
     return h + '<div class="empty"><div class="spin"></div></div></div></div>';
   }
+  const ro = !computer() || (!shared && r && r.archived);
+  if (shared) h += rvReaders(m, ro);
   h += '<p class="muted small tnum">' + (m.used / 1024).toFixed(1) + " KB of " + Math.round(m.max / 1024) + " KB</p>";
-  const ro = !computer() || (r && r.archived);
-  if (!m.items.length) h += '<p class="muted">Nothing remembered yet. ' + (ro ? "" : "Add a line here, or " + (r ? esc(name) : "a Rivet in it") + " adds one while it works.") + "</p>";
+  const writer = shared ? "a Rivet that reads it" : r ? esc(name) : "a Rivet in it";
+  if (!m.items.length) h += '<p class="muted">Nothing remembered yet. ' + (ro ? "" : "Add a line here, or " + writer + " adds one while it works.") + "</p>";
   const order = m.items.map((it, i) => i).filter((i) => m.items[i].pinned).concat(m.items.map((it, i) => i).filter((i) => !m.items[i].pinned).reverse());
   order.forEach((i, n) => {
     const it = m.items[i];
@@ -499,6 +514,28 @@ function rvMemory() {
   return h + "</div></div>";
 }
 
+// Who reads the shared memory: every Rivet, or the ones chosen, as on a computer.
+function rvReaders(m, ro) {
+  const chosen = Array.isArray(m.readers);
+  const off = ro ? " disabled" : "";
+  const radio = (value, text) => '<label class="check"><input type="radio" name="rv-readers" value="' + value + '"' + ((value === "chosen") === chosen ? " checked" : "") + off + "> " + text + "</label>";
+  let h = '<div class="field rv-readers"><span>Who reads it</span>' + radio("all", "Every Rivet, and new ones") + radio("chosen", "Chosen Rivets");
+  if (chosen) {
+    h += '<div class="rv-members">';
+    for (const x of rivets().filter((x) => !x.archived)) h += '<label class="rv-member"><input type="checkbox" class="rv-reader" data-rivet="' + esc(x.id) + '"' + (m.readers.includes(x.id) ? " checked" : "") + off + "> " + esc(x.name) + "</label>";
+    h += "</div>";
+  }
+  return h + "</div>";
+}
+
+// Turns reading the shared memory on or off for one Rivet; turning one off while every Rivet
+// reads it keeps it for the others there are now.
+function setReader(m, id, on) {
+  const ids = rivets().filter((x) => !x.archived).map((x) => x.id);
+  const now = Array.isArray(m.readers) ? m.readers.slice() : ids;
+  return on ? (now.includes(id) ? now : now.concat([id])) : now.filter((x) => x !== id);
+}
+
 async function loadMemory(whose) {
   RV.loading[whose] = 1;
   try {
@@ -512,14 +549,16 @@ async function loadMemory(whose) {
 }
 
 // Writes the lines back as the memory file's own text, then reads what the server kept.
-async function putMemory(whose, items) {
+async function putMemory(whose, items, readers) {
   const m = RV.mem[whose];
   const part = (pinned, head) => {
     const here = items.filter((it) => it.pinned === pinned);
     return here.length ? "## " + head + "\n" + here.map((it) => "- " + it.text.replace(/\s+/g, " ").trim()).join("\n") + "\n" : "";
   };
   try {
-    await api("PUT", "/api/v1/riveting/memory/" + encodeURIComponent(whose), { text: part(true, "Pinned") + part(false, "Remembered") });
+    const body = { text: part(true, "Pinned") + part(false, "Remembered") };
+    if (readers !== undefined) body.readers = readers;
+    await api("PUT", "/api/v1/riveting/memory/" + encodeURIComponent(whose), body);
     m.error = "";
     await loadMemory(whose);
   } catch (e) {
@@ -531,39 +570,100 @@ async function putMemory(whose, items) {
 // --- The details sidebar ----------------------------------------------------------------------
 
 function rvDetails(r) {
-  if (!RV.edit || RV.edit.id !== r.id) RV.edit = { id: r.id, name: r.name, title: r.title || "", soul: r.soul || "" }, (RV.error = "");
-  const ro = computer() ? "" : " disabled";
+  if (!RV.edit || RV.edit.id !== r.id) (RV.edit = { id: r.id, name: r.name, title: r.title || "", soul: r.soul || "" }), (RV.error = ""), (RV.inline = ""), (RV.soul = false);
+  const can = computer();
+  const ro = can ? "" : " disabled";
   const color = (r.face && r.face.color) || FACE_COLORS[0];
-  let models = '<option value="">' + "Default provider</option>";
-  const engines = (S.ov && S.ov.engines) || [];
-  const known = [""];
-  for (const [id, label, list] of MODELS()) {
-    const e = engines.find((x) => x.id === id);
-    const note = e && !e.installed ? " (not installed)" : e && !e.signed_in ? " (not signed in)" : "";
-    models += '<optgroup label="' + label + note + '"><option value="' + id + '">' + label + ", its default model</option>" + list.map((m) => '<option value="' + id + ":" + m.id + '">' + esc(m.name) + "</option>").join("") + "</optgroup>";
-    known.push(id, ...list.map((m) => id + ":" + m.id));
-  }
-  // The model picker under the message field sets the reasoning level; this list leaves it out.
-  const f = mpParse(r.model);
-  const base = f.effort ? mpSetting(f.p, f.model, "") : r.model || "";
-  if (!known.includes(base)) models += '<option value="' + esc(base) + '">' + esc(base) + "</option>";
-  models = models.replace('value="' + esc(base) + '"', 'value="' + esc(base) + '" selected');
-  const replies = REPLIES.map(([v, label]) => '<option value="' + v + '"' + ((r.replies || "") === v ? " selected" : "") + ">" + label + "</option>").join("");
   const swatches = FACE_COLORS.map((c) => '<button class="rv-swatch" data-act="rv-color" data-color="' + c + '" aria-label="Color ' + c + '" aria-pressed="' + (c === color.toLowerCase()) + '"' + ro + "></button>").join("");
+  // The name and the title are edited where they show: a click turns either into a field.
+  const inline = (key, cls, text, empty, label, max) => {
+    if (RV.inline === key) return '<input class="rv-inline-input ' + cls + '" id="rv-' + key + '" maxlength="' + max + '" aria-label="' + label + '" placeholder="' + empty + '" value="' + esc(RV.edit[key]) + '">';
+    if (!can) return text ? '<div class="' + cls + '">' + esc(text) + "</div>" : "";
+    return '<button class="rv-inline ' + cls + (text ? "" : " empty") + '" data-act="rv-inline" data-key="' + key + '" title="' + label + '">' + '<span class="ell">' + esc(text || empty) + "</span>" + I("edit", "sm rv-pen") + "</button>";
+  };
+  const soul = (r.soul || "").split("\n").find((l) => l.trim()) || "";
+  const prop = (act, label, value, open) => '<button class="rv-prop" data-act="' + act + '"' + (open != null ? ' aria-haspopup="' + open + '"' : "") + ro + '><span class="rv-prop-k">' + label + '</span><span class="rv-prop-v ell">' + value + "</span>" + (can ? I("down", "sm") : "") + "</button>";
   return (
     '<aside class="pane side rv-details" aria-label="' + esc(r.name) + '\'s details"><div class="scroll" id="rv-details"><div class="rv-dbody">' +
-    '<div class="rv-me">' + face(r) + '<div class="ttl">' + esc(r.name) + "</div>" + (r.title ? '<div class="muted">' + esc(r.title) + "</div>" : "") + '<div class="rv-swatches" role="group" aria-label="Color">' + swatches + "</div></div>" +
-    '<label class="field"><span>Name</span><input class="input" id="rv-name" placeholder="What you call this Rivet" value="' + esc(RV.edit.name) + '"' + ro + "></label>" +
-    '<label class="field"><span>Title</span><input class="input" id="rv-title" placeholder="What this Rivet does" value="' + esc(RV.edit.title) + '"' + ro + "></label>" +
-    '<label class="field"><span>Provider</span><select class="input" id="rv-model"' + ro + ">" + models + "</select></label>" +
-    '<label class="field"><span>Replies</span><select class="input" id="rv-replies"' + ro + ">" + replies + "</select></label>" +
+    '<div class="rv-me">' + face(r) + inline("name", "ttl", r.name, "Name", "Rename", 40) + inline("title", "muted", r.title || "", "Add a title", "Change the title", 60) + '<div class="rv-swatches" role="group" aria-label="Color">' + swatches + "</div></div>" +
     (RV.error ? '<p class="err" role="alert">' + esc(RV.error) + "</p>" : "") +
-    '<label class="field"><span>Soul</span><textarea class="input" id="rv-soul" rows="6" placeholder="How this Rivet thinks and talks"' + ro + ">" + esc(RV.edit.soul) + '</textarea><span class="hint">This Rivet reads it, with its title, before every answer.</span></label>' +
-    (computer()
-      ? '<div class="field"><span>Archive</span><p class="hint">' + esc(r.name) + ' leaves the sidebar. Its chat and memory are kept, and you can restore it.</p><button class="btn dangertext" data-act="rv-archive">Archive Rivet…</button></div>'
-      : '<p class="hint">Change this Rivet from a paired computer.</p>') +
+    '<div class="rv-props">' +
+    prop("rv-provider", "Provider", esc(rvModelName(r.model)), "menu") +
+    prop("rv-replies", "Replies", esc((REPLIES.find(([v]) => v === (r.replies || "")) || REPLIES[0])[1]), "menu") +
+    '<div class="rv-soul-at">' + prop("rv-soul", "Soul", soul ? esc(soul) : '<span class="muted">Not set</span>', "dialog") + (RV.soul && can ? rvSoulPop() : "") + "</div>" +
+    "</div>" +
+    (can ? rvAdvanced(r) : '<p class="hint">Change this Rivet from a paired computer.</p>') +
     "</div></div></aside>"
   );
+}
+
+// The Rivet's provider and model as its row says it: the default, a provider, or a model.
+function rvModelName(setting) {
+  const f = mpParse(setting);
+  if (!f.p) return "Default provider";
+  const e = MODELS().find(([id]) => id === f.p);
+  if (!e) return setting;
+  const m = f.model && e[2].find((x) => x.id === f.model);
+  return m ? m.name : f.model || e[1];
+}
+
+// The Soul row's editor, over the details in a wide window and as a sheet on a narrow one.
+function rvSoulPop() {
+  return (
+    '<div class="rv-pop-back" data-act="rv-soul-back"></div><div class="rv-pop" role="dialog" aria-label="Soul">' +
+    '<div class="rv-pop-hd">Soul</div><textarea class="input" id="rv-soul" rows="8" placeholder="How this Rivet thinks and talks">' + esc(RV.edit.soul) + "</textarea>" +
+    '<p class="hint">This Rivet reads it, with its title, before every answer.</p>' +
+    '<div class="row rv-pop-acts"><button class="btn ghost" data-act="rv-soul-cancel">Cancel</button><button class="btn accent" data-act="rv-soul-save">Save</button></div></div>'
+  );
+}
+
+// Advanced, folded at the bottom: the danger zone, one box of actions that can't be taken back
+// lightly, each with what it does and its button. More go in it as items of their own.
+function rvAdvanced(r) {
+  const items = [["Archive this Rivet", esc(r.name) + " leaves the sidebar. Its chat and memory are kept, and you can restore it.", "rv-archive", "Archive Rivet…"]];
+  return (
+    '<div class="rv-adv"><button class="rv-fold" data-act="rv-advanced" aria-expanded="' + !!RV.advanced + '">' + I(RV.advanced ? "down" : "next", "sm") + "Advanced</button>" +
+    (RV.advanced ? '<div class="rv-danger" role="group" aria-label="Danger zone">' + items.map(([t, what, act, b]) => '<div class="rv-danger-item"><div class="rv-danger-t">' + t + '</div><p class="hint">' + what + '</p><button class="btn danger-line" data-act="' + act + '">' + b + "</button></div>").join("") + "</div>" : "") +
+    "</div>"
+  );
+}
+
+// The Provider row's menu: the default, then each provider with its own default and its models.
+function providerMenu(el, r) {
+  const f = mpParse(r.model);
+  const base = f.effort ? mpSetting(f.p, f.model, "") : r.model || "";
+  const engines = (S.ov && S.ov.engines) || [];
+  const pick = (model) => ({ go: () => saveRivet(r.id, { model }) });
+  const items = [{ text: "Default provider", checked: base === "", ...pick("") }];
+  for (const [id, label, list] of MODELS()) {
+    const e = engines.find((x) => x.id === id);
+    const note = e && !e.installed ? ", not installed" : e && !e.signed_in ? ", not signed in" : "";
+    items.push("-", { label: label + note }, { text: label + "'s default model", checked: base === id, ...pick(id) });
+    for (const m of list) items.push({ text: m.name, checked: base === id + ":" + m.id, ...pick(id + ":" + m.id) });
+  }
+  const b = el.getBoundingClientRect();
+  rvMenu(b.right - 240, b.bottom + 4, items);
+}
+
+function repliesMenu(el, r) {
+  const b = el.getBoundingClientRect();
+  rvMenu(b.right - 200, b.bottom + 4, REPLIES.map(([v, label]) => ({ text: label, checked: (r.replies || "") === v, go: () => saveRivet(r.id, { replies: v }) })));
+}
+
+// Ends the name or title being edited in place: kept when saved, else put back.
+function endInline(save) {
+  const key = RV.inline;
+  const r = detailsRivet();
+  if (!key || !r) return;
+  RV.inline = "";
+  const text = RV.edit[key].trim();
+  const was = key === "name" ? r.name : r.title || "";
+  RV.edit[key] = was;
+  if (save && text !== was && (text || key === "title")) {
+    RV.edit[key] = text;
+    saveRivet(r.id, { [key]: text });
+  }
+  draw();
 }
 
 async function saveRivet(id, change) {
@@ -712,7 +812,7 @@ async function rvClick(act, el) {
     RV.view = el.dataset.view;
     draw();
     if (RV.view === "board") await loadBoard().then(draw, (e) => toast(e.message));
-    if (RV.view === "memory") loadMemory(whoseOf());
+    if (RV.view === "memory") loadMemory(memWhose());
     if (RV.view === "chat" && S.conv) await loadConv(S.conv).then(draw, () => {});
     return;
   }
@@ -727,6 +827,33 @@ async function rvClick(act, el) {
   });
   if (act === "rv-details") return (RV.details = !RV.details), remember(DETAILS, RV.details), draw();
   if (act === "rv-archive" && r) return archiveRivet(r);
+  if (act === "rv-inline" && r) {
+    RV.inline = el.dataset.key;
+    RV.edit[RV.inline] = RV.inline === "name" ? r.name : r.title || "";
+    draw();
+    const field = $("#rv-" + RV.inline);
+    if (field) field.focus(), field.select();
+    return;
+  }
+  if (act === "rv-provider" && r) return providerMenu(el, r);
+  if (act === "rv-replies" && r) return repliesMenu(el, r);
+  if (act === "rv-soul" && r) {
+    RV.edit.soul = r.soul || "";
+    RV.soul = true;
+    draw();
+    const field = $("#rv-soul");
+    if (field) field.focus();
+    return;
+  }
+  // A click beside the Soul editor closes it only when nothing typed would be lost.
+  if (act === "rv-soul-back" && r && RV.edit.soul !== (r.soul || "")) return;
+  if ((act === "rv-soul-cancel" || act === "rv-soul-back") && r) return (RV.soul = false), (RV.edit.soul = r.soul || ""), draw();
+  if (act === "rv-soul-save" && r) {
+    RV.soul = false;
+    draw();
+    return saveRivet(r.id, { soul: RV.edit.soul });
+  }
+  if (act === "rv-advanced") return (RV.advanced = !RV.advanced), draw();
   if (act === "rv-restore" && r) return saveRivet(r.id, { archived: false });
   if (act === "rv-delete" && r) return deleteRivet(r);
   if (act === "rv-color" && r) return saveRivet(r.id, { face: { color: el.dataset.color } });
@@ -739,7 +866,12 @@ async function rvClick(act, el) {
     return api("POST", conversationPath(S.conv) + "/lines/" + i + "/reactions", { emoji: el.dataset.emoji }).catch((e) => toast(e.message));
   }
   if (act === "rv-undo") return api("POST", conversationPath(S.conv) + "/lines/" + i + "/undo-note").catch((e) => toast(e.message));
-  const whose = whoseOf();
+  if (act === "rv-mem-tab") {
+    RV.shared = el.dataset.shared === "1";
+    draw();
+    return loadMemory(memWhose());
+  }
+  const whose = memWhose();
   const m = whose && RV.mem[whose];
   if (!m) return;
   if (act === "rv-pin") return putMemory(whose, m.items.map((it, j) => (j === i ? { text: it.text, pinned: !it.pinned } : it)));
@@ -752,26 +884,22 @@ rvRoot.addEventListener("input", (e) => {
     RV.query = t.value;
     return draw();
   }
-  if (t.id === "rv-mem-add") return (RV.mem[whoseOf()].add = t.value);
-  if (t.id.startsWith("rv-mem-") && t.dataset.i != null) return (RV.mem[whoseOf()].drafts[t.dataset.i] = t.value);
+  if (t.id === "rv-mem-add") return (RV.mem[memWhose()].add = t.value);
+  if (t.id.startsWith("rv-mem-") && t.dataset.i != null) return (RV.mem[memWhose()].drafts[t.dataset.i] = t.value);
   if (t.id === "rv-token") return (RV.token = t.value);
   if (t.id === "say" && S.wide) return mentions(t);
-  if (!RV.edit || !["rv-name", "rv-title", "rv-soul"].includes(t.id)) return;
-  const key = t.id.slice(3);
-  RV.edit[key] = t.value;
-  clearTimeout(RV.timer);
-  const id = RV.edit.id;
-  RV.timer = setTimeout(() => saveRivet(id, { [key]: RV.edit[key] }), 600);
+  // The name, the title and the soul are kept as typed until they're saved.
+  if (RV.edit && ["rv-name", "rv-title", "rv-soul"].includes(t.id)) RV.edit[t.id.slice(3)] = t.value;
 });
 
 rvRoot.addEventListener("change", (e) => {
   const t = e.target;
-  const r = detailsRivet();
-  if (t.id === "rv-model" && r) return saveRivet(r.id, { model: t.value });
-  if (t.id === "rv-replies" && r) return saveRivet(r.id, { replies: t.value });
   if (t.id === "rv-filter") return (RV.filter = t.value), draw();
+  const sm = RV.mem.shared;
+  if (t.name === "rv-readers" && sm) return putMemory("shared", sm.items, t.value === "chosen" ? rivets().filter((x) => !x.archived).map((x) => x.id) : null);
+  if (t.classList.contains("rv-reader") && sm) return putMemory("shared", sm.items, setReader(sm, t.dataset.rivet, t.checked));
   if (t.id && t.id.startsWith("rv-mem-") && t.dataset.i != null) {
-    const whose = whoseOf();
+    const whose = memWhose();
     const m = RV.mem[whose];
     const text = t.value.replace(/\s+/g, " ").trim();
     const i = +t.dataset.i;
@@ -783,7 +911,7 @@ rvRoot.addEventListener("change", (e) => {
 rvRoot.addEventListener("submit", (e) => {
   if (e.target.id === "rv-mem-form") {
     e.preventDefault();
-    const whose = whoseOf();
+    const whose = memWhose();
     const m = RV.mem[whose];
     const text = (m.add || "").replace(/\s+/g, " ").trim();
     if (!text) return;
@@ -844,6 +972,24 @@ rvRoot.addEventListener("click", (e) => {
   const b = e.target.closest(".rv-mentions button");
   const t = $("#say");
   if (b && t) complete(t, b.dataset.name);
+});
+
+// The name or title edited in place: Enter keeps it, Escape puts it back, and so does leaving
+// the field, which keeps it. The Soul editor closes on Escape without saving.
+rvRoot.addEventListener("keydown", (e) => {
+  const id = e.target.id;
+  if ((id === "rv-name" || id === "rv-title") && (e.key === "Enter" || e.key === "Escape")) return e.preventDefault(), endInline(e.key === "Enter");
+  if (id === "rv-soul" && e.key === "Escape" && RV.soul) {
+    const r = detailsRivet();
+    RV.soul = false;
+    if (r) RV.edit.soul = r.soul || "";
+    return draw();
+  }
+  if (id === "rv-soul" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) return e.preventDefault(), rvClick("rv-soul-save", e.target);
+});
+rvRoot.addEventListener("focusout", (e) => {
+  // A field taken away by a redraw isn't being left.
+  if ((e.target.id === "rv-name" || e.target.id === "rv-title") && RV.inline && e.target.isConnected) endInline(true);
 });
 
 rvRoot.addEventListener("keydown", (e) => {

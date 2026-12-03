@@ -1,0 +1,1 @@
+- The Memory view has a Shared tab beside the conversation's own memory, as on a computer: edit what your Rivets share, and choose which Rivets read it.

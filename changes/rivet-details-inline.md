@@ -1,0 +1,2 @@
+- In the web app, a Rivet's details are tidier. Click its name or title to edit it in place: Enter or clicking away saves, and Esc puts it back. Provider and Replies are compact rows that open a menu, and Soul shows its first line and opens an editor with Save and Cancel.
+- Archiving a Rivet is under Advanced at the bottom of its details, in a red box that says what happens before you archive it.
