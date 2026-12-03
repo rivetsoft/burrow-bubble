@@ -401,6 +401,7 @@ impl Cloud {
         tx.execute("DELETE FROM shares WHERE by_person = ?1", [id])?;
         tx.execute("UPDATE people SET left_at = ?1, delete_at = ?2 WHERE id = ?3", params![now, now + FROZEN_FOR, id])?;
         tx.commit()?;
+        self.shares_ended.send_replace(());
         Ok(instance)
     }
 

@@ -433,41 +433,82 @@ function inviteRow(v, title) {
   return row("link", title || (v.share ? "Invite to a share" : "Invite") + (v.name ? " for " + v.name : ""), null, "Made by " + v.by + " · works for " + (hours < 48 ? hours + (hours === 1 ? " more hour" : " more hours") : Math.round(hours / 24) + " more days"), btn("Cancel Invite", "ghost", () => act(() => api("DELETE", "/api/v1/invites/" + v.id))));
 }
 
-// Shares: a vault given to someone else to read or change, and what others share with this person.
-const ACCESS_WORDS = { read: "can read", edit: "can read and change" };
+// Shares: a vault or a room given to someone else to read or change, and what others share with
+// this person.
+const ACCESS_WORDS = { vault: { read: "can read", edit: "can read and change" }, room: { read: "can read", edit: "can read and write" } };
+// What a share is called in a list: a vault by its name, a room by the name it has now.
+const shareName = (s) => s.name || s.thing;
+const shareIcon = (s) => (s.kind === "room" ? "chat" : "folder");
+// The providers a room's Rivets answer on, as words ("Claude and Grok"), or "" when one of them
+// uses the default provider, which this page can't name.
+function roomProviders(room, rivets) {
+  const names = [];
+  for (const id of [room.lead].concat(room.members || [])) {
+    const r = rivets.find((x) => x.id === id);
+    if (!r) continue;
+    const name = PROVIDER_NAMES[(r.model || "").split(":")[0]];
+    if (!name) return "";
+    if (!names.includes(name)) names.push(name);
+  }
+  return names.join(" and ");
+}
 PAGES.shares = async (box) => {
   const me = S.me;
   const got = await api("GET", "/api/v1/shares");
-  const vaults = got.can_share ? (await api("GET", "/api/v1/notes")).vaults : [];
+  const vaults = got.can_share ? (await api("GET", "/api/v1/notes")).vaults.filter((v) => !v.memories) : [];
+  const riveting = got.can_share ? await api("GET", "/api/v1/riveting").catch(() => ({ rooms: [], rivets: [] })) : { rooms: [], rivets: [] };
+  const rooms = riveting.rooms || [];
   const rows = [];
-  for (const s of got.with_me) rows.push(row("folder", s.thing, null, "Shared with you by " + s.by + " · you " + ACCESS_WORDS[s.access], btn("Leave", "ghost", () => act(() => api("DELETE", "/api/v1/shares/" + s.id)))));
+  for (const s of got.with_me) rows.push(row(shareIcon(s), shareName(s), null, "Shared with you by " + s.by + " · you " + ACCESS_WORDS[s.kind][s.access], btn("Leave", "ghost", () => act(() => api("DELETE", "/api/v1/shares/" + s.id)))));
   for (const s of got.mine) {
     const other = s.access === "read" ? "edit" : "read";
-    rows.push(row("folder", s.thing, null, "Shared with " + s.person.name + " · they " + ACCESS_WORDS[s.access], [btn(other === "edit" ? "Let Them Change It" : "Make It Read Only", "ghost", () => act(() => api("PATCH", "/api/v1/shares/" + s.id, { access: other }))), btn("Stop Sharing", "ghost", () => act(() => api("DELETE", "/api/v1/shares/" + s.id)))]));
+    const widen = s.kind === "room" ? "Let Them Write" : "Let Them Change It";
+    rows.push(row(shareIcon(s), shareName(s), null, "Shared with " + s.person.name + " · they " + ACCESS_WORDS[s.kind][s.access], [btn(other === "edit" ? widen : "Make It Read Only", "ghost", () => act(() => api("PATCH", "/api/v1/shares/" + s.id, { access: other }))), btn("Stop Sharing", "ghost", () => act(() => api("DELETE", "/api/v1/shares/" + s.id)))]));
   }
-  for (const v of got.invites) rows.push(inviteRow(Object.assign({}, v, { by: me.person.name }), "Invite to " + v.share.thing + (v.name ? " for " + v.name : "")));
+  for (const v of got.invites) rows.push(inviteRow(Object.assign({}, v, { by: me.person.name }), "Invite to " + shareName(v.share) + (v.name ? " for " + v.name : "")));
   const text = got.can_share
-    ? vaults.length ? "Share a Notes vault with someone, to read or to change. Stop sharing and their access ends at once." : "Turn on sync for a vault in Rivet Notes, and you can share it from here."
-    : rows.length ? "What people share with you. Rivet Notes shows each vault under Shared with me." : "Nothing is shared with you yet. Ask someone on this server to share a vault with you.";
-  box.append(intro("", text, got.can_share && vaults.length ? btn("", "", () => ((P.form = "sh"), (P.made = null), showPage()), { html: I("plus") + "Share a Vault" }) : null));
-  if (P.form === "sh") {
-    const vault = h("select", { class: "input" }, vaults.map((v) => new Option(v.name, v.name)));
-    const access = h("select", { class: "input" }, [new Option("Read it", "read"), new Option("Read and change it", "edit")]);
-    const who = h("select", { class: "input" }, [...got.people.map((p) => new Option(p.name, p.id)), new Option("Someone new, with an invite", "")]);
+    ? vaults.length || rooms.length ? "Share a Notes vault or a room of Rivets with someone. Stop sharing and their access ends at once." : "Turn on sync for a vault in Rivet Notes, or make a room in Rivets, and you can share it from here."
+    : rows.length ? "What people share with you. Notes and Rivets show each under Shared with me." : "Nothing is shared with you yet. Ask someone on this server to share a vault or a room with you.";
+  const open = (form) => () => ((P.form = form), (P.made = null), showPage());
+  box.append(intro("", text, got.can_share ? [vaults.length ? btn("", "", open("sh"), { html: I("plus") + "Share a Vault" }) : null, rooms.length ? btn("", "", open("shr"), { html: I("plus") + "Share a Room" }) : null] : null));
+  const who = () => h("select", { class: "input" }, [...got.people.map((p) => new Option(p.name, p.id)), new Option("Someone new, with an invite", "")]);
+  const invite = (who) => {
     const name = input({ placeholder: "Sam" });
     const days = input({ type: "number", min: "1", max: "7", value: "1" });
     const fresh = h("div", { class: "stack" }, [h("div", { class: "two" }, [field("Who it's for", name), field("Days the invite works, 1 to 7", days)]), h("p", { class: "hint", text: "They join as a guest, with no Rivet Cloud of their own." })]);
     fresh.hidden = who.value !== "";
     who.addEventListener("change", () => (fresh.hidden = who.value !== ""));
-    box.append(form("Share a vault", "They see this vault and nothing else of yours: not your Rivets, chats or provider sign-ins. It stays in your Rivet Cloud and counts toward your storage.", [h("div", { class: "two" }, [field("Vault", vault), field("They can", access)]), field("With", who), fresh], "Share", async () => {
-      const what = { kind: "vault", thing: vault.value, access: access.value };
+    const send = async (what) => {
       if (who.value) return api("POST", "/api/v1/shares", Object.assign(what, { person: who.value }));
       const v = await api("POST", "/api/v1/shares", Object.assign(what, { name: name.value, hours: Math.min(7, Math.max(1, parseInt(days.value, 10) || 1)) * 24 }));
       P.made = { kind: "sh", v };
-    }));
+    };
+    return { fresh, send };
+  };
+  if (P.form === "shr") {
+    const room = h("select", { class: "input" }, rooms.map((r) => new Option(r.name, r.id)));
+    const access = h("select", { class: "input" }, [new Option("Read it", "read"), new Option("Read and write in it", "edit")]);
+    const with_ = who();
+    const { fresh, send } = invite(with_);
+    // Who pays (design 5.6): said before the share is made, for the room chosen.
+    const pays = h("p", { class: "hint pays" });
+    const say = () => {
+      const chosen = rooms.find((r) => r.id === room.value) || {};
+      pays.textContent = "Rivets in this room answer on your " + (roomProviders(chosen, riveting.rivets || []) || "provider") + " sign-ins, so everyone you share it with uses your subscription when they write here.";
+    };
+    room.addEventListener("change", say);
+    say();
+    box.append(form("Share a room", "They see this room and nothing else of yours: not your other chats, your Rivets' memory or your provider sign-ins.", [h("div", { class: "two" }, [field("Room", room), field("They can", access)]), pays, field("With", with_), fresh], "Share", () => send({ kind: "room", thing: room.value, access: access.value })));
   }
-  if (P.made && P.made.kind === "sh") box.append(inviteMade(P.made.v, "Share", "Invite to " + P.made.v.share.thing + (P.made.v.name ? " for " + P.made.v.name : "")));
-  box.append(list(rows));
+  if (P.form === "sh") {
+    const vault = h("select", { class: "input" }, vaults.map((v) => new Option(v.name, v.name)));
+    const access = h("select", { class: "input" }, [new Option("Read it", "read"), new Option("Read and change it", "edit")]);
+    const with_ = who();
+    const { fresh, send } = invite(with_);
+    box.append(form("Share a vault", "They see this vault and nothing else of yours: not your Rivets, chats or provider sign-ins. It stays in your Rivet Cloud and counts toward your storage.", [h("div", { class: "two" }, [field("Vault", vault), field("They can", access)]), field("With", with_), fresh], "Share", () => send({ kind: "vault", thing: vault.value, access: access.value })));
+  }
+  if (P.made && P.made.kind === "sh") box.append(inviteMade(P.made.v, "Share", "Invite to " + shareName(P.made.v.share) + (P.made.v.name ? " for " + P.made.v.name : "")));
+  if (rows.length) box.append(list(rows));
 };
 
 // Providers: the claude, codex and grok commands the Rivets answer through. The owner installs

@@ -1,5 +1,5 @@
-//! Shares: one thing in someone's instance, so far a Notes vault, given to one other person to
-//! read or to edit.
+//! Shares: one thing in someone's instance, so far a Notes vault or a Riveting room, given to one
+//! other person to read or to edit.
 //!
 //! The thing stays in the sharer's instance. A share is a row (thing, person, access) checked on
 //! every request that reaches the thing through it, so ending a share ends the access at once
@@ -17,16 +17,26 @@ use axum::routing::{delete, get};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
-/// What can be shared so far. Rooms, calendars, address books and bookmarks groups follow.
-const KINDS: [&str; 1] = ["vault"];
+/// What can be shared so far. Calendars, address books and bookmarks groups follow.
+const KINDS: [&str; 2] = ["vault", "room"];
 
 /// A share someone was given: where the thing is, what it is, whether they may change it, and
-/// who gave it.
+/// who gave it, by name and by id.
 pub struct Grant {
     pub instance: String,
     pub thing: String,
     pub edit: bool,
     pub by: String,
+    pub sharer: String,
+}
+
+/// A Riveting room's name, read from its file in an instance; None when there's no such room.
+pub(crate) fn room_name(data: &std::path::Path, instance: &str, id: &str) -> Option<String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return None;
+    }
+    let text = std::fs::read_to_string(crate::store::instance_dir(data, instance).join("riveting").join("rooms").join(id)).ok()?;
+    Some(rivet_team::store::parse_room(id, &text).name)
 }
 
 fn access_ok(access: &str) -> Result<(), Error> {
@@ -38,11 +48,18 @@ impl Cloud {
     /// share included, is not found.
     pub fn granted(&self, by: &Session, id: &str, kind: &str) -> Result<Grant, Error> {
         self.db()
-            .query_row("SELECT s.instance, s.thing, s.access, p.name FROM shares s JOIN people p ON p.id = s.by_person WHERE s.id = ?1 AND s.person = ?2 AND s.kind = ?3", params![id, by.person, kind], |r| {
-                Ok(Grant { instance: r.get(0)?, thing: r.get(1)?, edit: r.get::<_, String>(2)? == "edit", by: r.get(3)? })
+            .query_row("SELECT s.instance, s.thing, s.access, p.name, p.id FROM shares s JOIN people p ON p.id = s.by_person WHERE s.id = ?1 AND s.person = ?2 AND s.kind = ?3", params![id, by.person, kind], |r| {
+                Ok(Grant { instance: r.get(0)?, thing: r.get(1)?, edit: r.get::<_, String>(2)? == "edit", by: r.get(3)?, sharer: r.get(4)? })
             })
             .optional()?
             .ok_or(Error::NotFound)
+    }
+
+    /// The rooms shared with this person, each with its share's id.
+    pub fn rooms_shared_with(&self, by: &Session) -> Result<Vec<(String, Grant)>, Error> {
+        let mut stmt = self.db().prepare("SELECT s.id, s.instance, s.thing, s.access, p.name, p.id FROM shares s JOIN people p ON p.id = s.by_person WHERE s.person = ?1 AND s.kind = 'room' ORDER BY p.name COLLATE NOCASE, s.created")?;
+        let rows = stmt.query_map([&by.person], |r| Ok((r.get(0)?, Grant { instance: r.get(1)?, thing: r.get(2)?, edit: r.get::<_, String>(3)? == "edit", by: r.get(4)?, sharer: r.get(5)? })))?.collect::<Result<_, _>>()?;
+        Ok(rows)
     }
 
     /// Checks that a thing can be shared from a person's instance and gives where it is, its
@@ -50,12 +67,16 @@ impl Cloud {
     pub(crate) fn shareable(&self, person: &str, share: &Value) -> Result<(String, String, String, String), Error> {
         let (kind, thing, access) = (share["kind"].as_str().unwrap_or_default(), share["thing"].as_str().unwrap_or_default(), share["access"].as_str().unwrap_or_default());
         if !KINDS.contains(&kind) {
-            return Err(Error::BadRequest("Only Notes vaults can be shared so far.".into()));
+            return Err(Error::BadRequest("Only Notes vaults and Riveting rooms can be shared so far.".into()));
         }
         access_ok(access)?;
         let instance: Option<Option<String>> = self.db().query_row("SELECT instance FROM people WHERE id = ?1 AND left_at IS NULL", [person], |r| r.get(0)).optional()?;
         let instance = instance.flatten().ok_or_else(|| Error::Forbidden("Only someone with their own Rivet Cloud on this server can share things.".into()))?;
-        crate::notes::has_vault(self.db(), &instance, thing).map_err(|_| Error::NotFound)?;
+        if kind == "room" {
+            room_name(&self.data, &instance, thing).ok_or(Error::NotFound)?;
+        } else {
+            crate::notes::has_vault(self.db(), &instance, thing).map_err(|_| Error::NotFound)?;
+        }
         Ok((instance, kind.to_string(), thing.to_string(), access.to_string()))
     }
 
@@ -63,13 +84,22 @@ impl Cloud {
     /// open, and who on the server they can share with.
     pub fn shares(&self, by: &Session, now: i64) -> Result<Value, Error> {
         let db = self.db();
-        let mut stmt = db.prepare("SELECT s.id, s.kind, s.thing, s.access, s.created, p.id, p.name FROM shares s JOIN people p ON p.id = s.person WHERE s.by_person = ?1 ORDER BY s.thing COLLATE NOCASE, p.name COLLATE NOCASE")?;
+        // What a share is called: a vault by its name, a room by the name it has now.
+        let name = |instance: &str, kind: &str, thing: &str| if kind == "room" { room_name(&self.data, instance, thing).unwrap_or_else(|| thing.to_string()) } else { thing.to_string() };
+        let mut stmt = db.prepare("SELECT s.id, s.kind, s.thing, s.access, s.created, p.id, p.name, s.instance FROM shares s JOIN people p ON p.id = s.person WHERE s.by_person = ?1 ORDER BY s.thing COLLATE NOCASE, p.name COLLATE NOCASE")?;
         let mine: Vec<Value> = stmt
-            .query_map([&by.person], |r| Ok(json!({ "id": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "thing": r.get::<_, String>(2)?, "access": r.get::<_, String>(3)?, "created": r.get::<_, i64>(4)?, "person": { "id": r.get::<_, String>(5)?, "name": r.get::<_, String>(6)? } })))?
+            .query_map([&by.person], |r| {
+                let (kind, thing) = (r.get::<_, String>(1)?, r.get::<_, String>(2)?);
+                Ok(json!({ "id": r.get::<_, String>(0)?, "name": name(&r.get::<_, String>(7)?, &kind, &thing), "kind": kind, "thing": thing, "access": r.get::<_, String>(3)?, "created": r.get::<_, i64>(4)?, "person": { "id": r.get::<_, String>(5)?, "name": r.get::<_, String>(6)? } }))
+            })?
             .collect::<Result<_, _>>()?;
-        let mut stmt = db.prepare("SELECT s.id, s.kind, s.thing, s.access, s.created, p.name FROM shares s JOIN people p ON p.id = s.by_person WHERE s.person = ?1 ORDER BY s.thing COLLATE NOCASE, p.name COLLATE NOCASE")?;
-        let with_me: Vec<Value> =
-            stmt.query_map([&by.person], |r| Ok(json!({ "id": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "thing": r.get::<_, String>(2)?, "access": r.get::<_, String>(3)?, "created": r.get::<_, i64>(4)?, "by": r.get::<_, String>(5)? })))?.collect::<Result<_, _>>()?;
+        let mut stmt = db.prepare("SELECT s.id, s.kind, s.thing, s.access, s.created, p.name, s.instance FROM shares s JOIN people p ON p.id = s.by_person WHERE s.person = ?1 ORDER BY s.thing COLLATE NOCASE, p.name COLLATE NOCASE")?;
+        let with_me: Vec<Value> = stmt
+            .query_map([&by.person], |r| {
+                let (kind, thing) = (r.get::<_, String>(1)?, r.get::<_, String>(2)?);
+                Ok(json!({ "id": r.get::<_, String>(0)?, "name": name(&r.get::<_, String>(6)?, &kind, &thing), "kind": kind, "thing": thing, "access": r.get::<_, String>(3)?, "created": r.get::<_, i64>(4)?, "by": r.get::<_, String>(5)? }))
+            })?
+            .collect::<Result<_, _>>()?;
         let mut stmt = db.prepare("SELECT id, name, share, created, expires FROM invites WHERE by_person = ?1 AND share IS NOT NULL AND expires > ?2 ORDER BY created DESC, id")?;
         let invites: Vec<Value> = stmt
             .query_map(params![by.person, now], |r| {
@@ -102,7 +132,8 @@ impl Cloud {
         )?;
         let id: String = self.db().query_row("SELECT id FROM shares WHERE instance = ?1 AND kind = ?2 AND thing = ?3 AND person = ?4", params![instance, kind, thing, person], |r| r.get(0))?;
         self.audit(now, Some(&by.person), Some(&by.device), &format!("shared a {kind} to {access}"), person);
-        Ok(json!({ "id": id, "kind": kind, "thing": thing, "access": access, "person": { "id": person, "name": name } }))
+        let shown = if kind == "room" { room_name(&self.data, &instance, &thing).unwrap_or_default() } else { thing.clone() };
+        Ok(json!({ "id": id, "kind": kind, "thing": thing, "name": shown, "access": access, "person": { "id": person, "name": name } }))
     }
 
     /// An invite to a share, for someone not on the server yet. Joining with it makes them a
@@ -111,8 +142,11 @@ impl Cloud {
         if by.scope != Scope::Full {
             return Err(Error::Forbidden("Share things from a computer.".into()));
         }
-        let (_, kind, thing, access) = self.shareable(&by.person, share)?;
-        let share = json!({ "kind": kind, "thing": thing, "access": access });
+        let (instance, kind, thing, access) = self.shareable(&by.person, share)?;
+        let mut share = json!({ "kind": kind, "thing": thing, "access": access });
+        if kind == "room" {
+            share["name"] = json!(room_name(&self.data, &instance, &thing).unwrap_or_default());
+        }
         let (mut made, code, secret) = self.make_invite(by, name, hours, "{}", Some(&share.to_string()), now)?;
         made["share"] = share;
         Ok((made, code, secret))
@@ -134,6 +168,7 @@ impl Cloud {
         let row: Option<(String, String)> = self.db().query_row("SELECT by_person, person FROM shares WHERE id = ?1 AND (by_person = ?2 OR person = ?2)", params![id, by.person], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         let (sharer, person) = row.ok_or(Error::NotFound)?;
         self.db().execute("DELETE FROM shares WHERE id = ?1", [id])?;
+        self.shares_ended.send_replace(());
         if sharer == by.person {
             self.audit(now, Some(&by.person), Some(&by.device), "stopped sharing", &person);
         } else {
@@ -286,7 +321,8 @@ mod tests {
         call(&addr, "POST", "/api/v1/notes", &[("Authorization", &aaron)], Some(json!({ "name": "Recipes" })));
         let share = |by: &str, body: Value| call(&addr, "POST", "/api/v1/shares", &[("Authorization", by)], Some(body)).0;
         assert_eq!(share(&aaron, json!({ "kind": "vault", "thing": "Nope", "access": "read", "name": "x" })), 404);
-        assert_eq!(share(&aaron, json!({ "kind": "room", "thing": "Recipes", "access": "read", "name": "x" })), 400);
+        assert_eq!(share(&aaron, json!({ "kind": "calendar", "thing": "Recipes", "access": "read", "name": "x" })), 400);
+        assert_eq!(share(&aaron, json!({ "kind": "room", "thing": "Recipes", "access": "read", "name": "x" })), 404);
         assert_eq!(share(&aaron, json!({ "kind": "vault", "thing": "Recipes", "access": "own", "name": "x" })), 400);
 
         // A teammate can share their own vault, and only theirs.

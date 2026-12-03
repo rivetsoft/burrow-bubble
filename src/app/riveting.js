@@ -56,11 +56,12 @@ function rivetingScreen() {
 // --- The left column ---------------------------------------------------------------------------
 
 function rvSide() {
-  const views = [["chat", "chat", "Chat", !!S.conv], ["board", "board", "Board", true], ["memory", "brain", "Memory", !!whoseOf()]];
+  const views = [["chat", "chat", "Chat", !!S.conv], ["board", "board", "Board", !guest()], ["memory", "brain", "Memory", !!whoseOf()]];
   let h = '<aside class="pane side rv-side"><nav class="rv-views" aria-label="Views">';
   for (const [id, icon, label, on] of views) h += '<button class="btn ghost icon" data-act="rv-view" data-view="' + id + '" title="' + label + '" aria-label="' + label + '"' + (on ? "" : " disabled") + ' aria-current="' + (RV.view === id) + '">' + I(icon) + "</button>";
   h += '</nav><div class="scroll" id="roster">';
   if (!S.ov) return h + '<div class="empty"><div class="spin"></div></div></div></aside>';
+  if (guest()) return h + (S.shared.length ? rvShared() : '<p class="rv-none">Rooms people share with you show here.</p>') + "</div></aside>";
   if (S.ov.none) return h + '<p class="muted pad">' + esc(S.ov.none) + "</p></div></aside>";
   const shown = rivets().filter((x) => !x.archived);
   h += rvHeading("Rivets", 0, computer() ? ["rv-add", "Add a Rivet", true] : null, shown.length ? ["rv-section-new", "New Section", true, "folder-new"] : null);
@@ -78,7 +79,15 @@ function rvSide() {
     h += '<button class="rv-fold" data-act="rv-archived" aria-expanded="' + RV.archived + '">' + I(RV.archived ? "down" : "next", "sm") + "Archived (" + archived.length + ")</button>";
     if (RV.archived) for (const x of archived) h += rvRow(x.conv, [x], x.name, x.title, null, false, true);
   }
-  return h + '<div class="gap"></div></div>' + rvFoot() + "</aside>";
+  return h + rvShared() + '<div class="gap"></div></div>' + rvFoot() + "</aside>";
+}
+
+// The rooms people share with this person, each with who shared it.
+function rvShared() {
+  if (!S.shared.length) return "";
+  let h = rvHeading("Shared with me", 2, null);
+  for (const room of S.shared) h += rvRow(room.conv, room.members || [], room.name, sharedSub(room), room);
+  return h;
 }
 
 function rvHeading(text, n, add, more) {
@@ -329,11 +338,13 @@ function rvMain() {
 function rvHeader(search) {
   const r = openRivet();
   const room = openRoom();
+  const shared = sharedRoom(S.conv);
   const c = S.convs[S.conv];
-  const title = r ? r.name : room ? room.name : (c && c.title) || "Side conversation";
+  const title = r ? r.name : room ? room.name : shared ? shared.name : (c && c.title) || "Side conversation";
   const lead = room && room.lead ? rivetBy(room.lead) : null;
-  const sub = r ? r.title : room ? (lead ? "Led by " + lead.name : (room.members || []).map(nameOf).join(", ")) : "Between two Rivets";
-  const faces = r ? face(r) : room ? '<span class="faces">' + (room.members || []).map(rivetBy).filter(Boolean).slice(0, 4).map((m) => face(m, true)).join("") + "</span>" : "";
+  const sub = r ? r.title : room ? (lead ? "Led by " + lead.name : (room.members || []).map(nameOf).join(", ")) : shared ? "Shared by " + shared.by + (shared.lead ? " · led by " + shared.lead : "") : "Between two Rivets";
+  const members = room ? (room.members || []).map(rivetBy).filter(Boolean) : shared ? shared.members || [] : [];
+  const faces = r ? face(r) : members.length ? '<span class="faces">' + members.slice(0, 4).map((m) => face(m, true)).join("") + "</span>" : "";
   let tools = "";
   if (search) tools += '<label class="rv-search">' + I("search", "sm") + '<input class="input" id="rv-search" type="search" placeholder="Search this chat" aria-label="Search this chat" value="' + esc(RV.query) + '"></label>';
   if (room && computer()) tools += '<button class="btn ghost icon" data-act="rv-room-settings" title="Room Settings" aria-label="Room Settings">' + I("cog") + "</button>";
@@ -349,7 +360,7 @@ function rvChat() {
   const r = openRivet();
   const room = openRoom();
   const c = S.convs[key];
-  const side = !r && !room;
+  const side = !r && !room && !sharedRoom(key);
   const working = busy(key) || (c && Object.values(c.lines).some((l) => l.state === "working"));
   let h = '<div class="scroll" id="chat"><div class="conv rv-conv">';
   const q = RV.query.trim().toLowerCase();
@@ -382,7 +393,7 @@ function rvLine(key, i, l, follows) {
     return '<div class="note' + (l.noted && l.noted.undone ? " undone" : "") + '">' + I("info", "sm") + esc(l.text) + undo + "</div>";
   }
   if (l.aside) return rvAside(key, i, l);
-  const me = mine(l);
+  const me = mine(l, key);
   let body;
   if (l.state === "working" && !l.text) body = '<span class="working"><span class="dots"><i></i><i></i><i></i></span></span>';
   else body = rich(l.text) + (l.state === "working" ? '<span class="caret"></span>' : "");
@@ -394,12 +405,12 @@ function rvLine(key, i, l, follows) {
     thought = '<button class="rv-fold small" data-act="rv-fold" data-key="r:' + esc(id) + '" aria-expanded="' + !!open + '">' + I(open ? "down" : "next", "sm") + label + "</button>" + (open ? '<div class="rv-reason">' + esc(l.reasoning.trim()) + "</div>" : "");
   }
   const files = filesHtml(key, l.files);
-  const reacts = (l.reactions || []).map((x) => '<button class="rv-react" data-act="rv-react-toggle" data-i="' + i + '" data-emoji="' + esc(x) + '" title="Take it off">' + esc(x) + "</button>").join("");
-  const add = key.startsWith("side:") ? "" : '<button class="rv-react add" data-act="rv-react" data-i="' + i + '" title="React" aria-label="React">' + I("smile", "sm") + "</button>";
+  const reacts = (l.reactions || []).map((x) => key.startsWith("share:") ? '<span class="rv-react">' + esc(x) + "</span>" : '<button class="rv-react" data-act="rv-react-toggle" data-i="' + i + '" data-emoji="' + esc(x) + '" title="Take it off">' + esc(x) + "</button>").join("");
+  const add = key.startsWith("side:") || key.startsWith("share:") ? "" : '<button class="rv-react add" data-act="rv-react" data-i="' + i + '" title="React" aria-label="React">' + I("smile", "sm") + "</button>";
   const picker = RV.react === id ? '<div class="rv-picker" role="group" aria-label="Reactions">' + REACTIONS.map(([e, name]) => '<button data-act="rv-react-toggle" data-i="' + i + '" data-emoji="' + e + '" title="' + name + '" aria-label="' + name + '">' + e + "</button>").join("") + "</div>" : "";
   const foot = '<div class="reacts rv-reacts">' + reacts + add + "</div>" + picker;
   if (me) return '<div class="ln me' + (l.state === "failed" ? " failed" : "") + '"><div class="body">' + (l.text || l.state !== "said" ? '<div class="bub">' + body + "</div>" : "") + files + foot + '<span class="muted small">' + when(l.at) + "</span></div></div>";
-  const r = rivetBy(l.speaker);
+  const r = speaker(key, l.speaker);
   const head = follows ? "" : '<div class="who">' + esc(l.speaker) + '<span class="muted">' + when(l.at) + "</span></div>";
   return '<div class="ln them rv-them' + (follows ? " follows" : "") + (l.state === "failed" ? " failed" : "") + '">' + (follows ? '<span class="face s ghost"></span>' : face(r, true)) + '<div class="body">' + head + thought + '<div class="bub">' + body + "</div>" + files + foot + "</div></div>";
 }
