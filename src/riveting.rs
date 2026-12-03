@@ -2214,6 +2214,11 @@ pub(crate) mod tests {
         let folded = json!({ "pinned": [kai], "sections": [{ "id": "dev", "name": "Dev", "rivets": [nova, ada], "collapsed": false }] });
         assert_eq!(call(&addr, "PUT", "/api/v1/riveting/layout", &[("Authorization", phone.as_str())], Some(folded.clone())).0, 204, "a phone lays out its own list too");
         assert_eq!(overview()["layout"], folded);
+        let teams = json!({ "pinned": [kai], "sections": [{ "id": "dev", "name": "Dev", "rivets": [nova, ada], "collapsed": false, "lead": ada }, { "id": "ops", "name": "Ops", "rivets": [], "lead": kai }], "overall": nova });
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/layout", &[("Authorization", phone.as_str())], Some(teams)).0, 204);
+        let kept = overview()["layout"].clone();
+        assert_eq!((&kept["sections"][0]["lead"], &kept["overall"]), (&json!(ada), &json!(nova)), "teams and their leads follow too");
+        assert!(kept["sections"][1].get("lead").is_none(), "a lead that isn't on its team is dropped");
 
         let (_, _, files) = call(&addr, "GET", "/api/v1/riveting/export", &a, None);
         assert!(files["files"].as_array().unwrap().iter().any(|f| f["path"] == "layout"), "the layout moves with the Rivets");

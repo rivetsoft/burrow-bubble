@@ -757,7 +757,7 @@ function roster() {
     const ask = askFor(r);
     return (
       '<button class="item" data-act="open" data-conv="' + esc(r.conv) + '" data-group="' + esc(group) + '" data-i="' + i + '" data-rivet="' + esc(r.id) + '" aria-current="' + (S.wide && S.conv === r.conv) + '">' + face(r) +
-      '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(r.name) + (r.title ? ' <span class="sub">' + esc(r.title) + "</span>" : "") + '</span><span class="sub tnum">' + when(r.last && r.last.at) + "</span></span>" +
+      '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(r.name) + (rvTag(r.id) ? ' <span class="rv-tag">' + rvTag(r.id) + "</span>" : "") + (r.title ? ' <span class="sub">' + esc(r.title) + "</span>" : "") + '</span><span class="sub tnum">' + when(r.last && r.last.at) + "</span></span>" +
       '<span class="row"><span class="sub ell grow">' + lastLine(r) + "</span>" + (ask ? '<span class="chip warn">Needs you</span>' : "") + "</span></span></button>"
     );
   });

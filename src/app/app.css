@@ -933,6 +933,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .edbar button:active { background: var(--btn); }
 body.editing .tabs { display: none; }
 
+.rv-tag { display: inline-block; font-size: 11px; line-height: 16px; padding: 0 6px; margin-left: 4px; border: var(--line-w) solid var(--line); border-radius: 8px; color: var(--weak); font-weight: 400; vertical-align: 1px; }
 /* Contacts: a row per contact with its initials, the contact's page and the form that changes it. */
 .ct-av { width: 40px; height: 40px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--tint); color: var(--link); font-weight: 600; font-size: 15px; }
 .ct-av.big { width: 76px; height: 76px; font-size: 28px; }

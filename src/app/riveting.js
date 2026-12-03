@@ -106,7 +106,7 @@ function rvRow(conv, people, name, title, it, ask, dim, place) {
   const drag = place ? ' draggable="true" data-group="' + esc(place[0]) + '" data-i="' + place[1] + '" data-rivet="' + esc(place[2]) + '"' : "";
   return (
     '<button class="item rv-row' + (dim ? " dim" : "") + '" data-act="open" data-conv="' + esc(conv) + '"' + drag + ' aria-current="' + (S.conv === conv && RV.view !== "board") + '">' + faces +
-    '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(name) + (title ? ' <span class="sub">' + esc(title) + "</span>" : "") + "</span>" + (it ? '<span class="sub tnum">' + when(it.last && it.last.at) + "</span>" : "") + "</span>" +
+    '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(name) + (place && rvTag(place[2]) ? ' <span class="rv-tag">' + rvTag(place[2]) + "</span>" : "") + (title ? ' <span class="sub">' + esc(title) + "</span>" : "") + "</span>" + (it ? '<span class="sub tnum">' + when(it.last && it.last.at) + "</span>" : "") + "</span>" +
     (it ? '<span class="row"><span class="sub ell grow">' + lastLine(it) + "</span>" + (ask ? '<span class="chip warn">Needs you</span>' : "") + "</span>" : "") + "</span></button>"
   );
 }
@@ -124,6 +124,15 @@ function rvFoot() {
 // this page and a phone show the same one. Each change sends the whole layout.
 
 const layoutNow = () => (S.ov && S.ov.layout) || { pinned: [], sections: [] };
+
+// Teams: a section with a lead that is still in it and not archived. One Rivet may lead them all.
+const liveRivet = (id) => rivets().some((x) => x.id === id && !x.archived);
+const teamLead = (s) => (s.lead && s.rivets.includes(s.lead) && liveRivet(s.lead) ? s.lead : null);
+function rvTag(id) {
+  const L = layoutNow();
+  if (L.overall === id && liveRivet(id)) return "Leads all";
+  return L.sections.some((s) => teamLead(s) === id) ? "Lead" : "";
+}
 
 // The Rivets that show, in the layout's groups: pinned, each section, then the rest.
 function rvGroups() {
@@ -145,7 +154,7 @@ function rvGrouped(row) {
   if (g.pinned.length) h += '<div class="rv-group" data-group="pinned">Pinned</div>' + g.pinned.map((x, i) => row(x, "pinned", i)).join("");
   for (const { s, rivets: list } of g.sections) {
     const count = s.collapsed && list.length ? " (" + list.length + ")" : "";
-    h += '<button class="rv-fold rv-section" data-act="rv-collapse" data-section="' + esc(s.id) + '" data-group="s:' + esc(s.id) + '" aria-expanded="' + !s.collapsed + '" title="' + (s.collapsed ? "Show its Rivets" : "Hide its Rivets") + '">' + I(s.collapsed ? "next" : "down", "sm") + esc(s.name) + count + "</button>";
+    h += '<button class="rv-fold rv-section" data-act="rv-collapse" data-section="' + esc(s.id) + '" data-group="s:' + esc(s.id) + '" aria-expanded="' + !s.collapsed + '" title="' + (s.collapsed ? "Show its Rivets" : "Hide its Rivets") + '">' + I(s.collapsed ? "next" : "down", "sm") + esc(s.name + (teamLead(s) ? ", led by " + nameOf(teamLead(s)) : "")) + count + "</button>";
     if (s.collapsed) continue;
     if (!list.length) h += '<p class="rv-none">Drag a Rivet here, or right-click one and pick a section.</p>';
     h += list.map((x, i) => row(x, "s:" + s.id, i)).join("");
@@ -227,6 +236,8 @@ function rivetMenu(id) {
   for (const s of L.sections) items.push({ text: s.name, checked: s.id === current && !pinned, go: () => changeLayout((L) => putIn(L, id, s.id)) });
   if (current) items.push({ text: "No Section", go: () => changeLayout((L) => putIn(L, id, null)) });
   items.push({ text: "New Section…", go: () => sectionWindow(null, id) });
+  const leads = L.overall === id;
+  items.push("-", { text: leads ? "Stop Leading Every Team" : "Lead Every Team", off: !leads && !L.sections.some(teamLead), go: () => changeLayout((L) => void (L.overall = leads ? null : id)) });
   return items;
 }
 
@@ -234,10 +245,17 @@ function sectionMenu(sid) {
   const L = layoutNow();
   const i = L.sections.findIndex((s) => s.id === sid);
   const swap = (j) => changeLayout((L) => void L.sections.splice(j, 0, L.sections.splice(i, 1)[0]));
+  const s = L.sections[i];
+  const lead = teamLead(s);
+  const setLead = (id) => changeLayout((L) => void (L.sections[i].lead = id));
+  const leads = [{ label: "Lead" }, ...s.rivets.filter(liveRivet).map((id) => ({ text: nameOf(id), checked: id === lead, go: () => setLead(id) }))];
+  if (lead) leads.push({ text: "No Lead", go: () => setLead(null) });
   return [
     { text: "Rename…", go: () => sectionWindow(L.sections[i]) },
     { text: "Move Up", off: i === 0, go: () => swap(i - 1) },
     { text: "Move Down", off: i === L.sections.length - 1, go: () => swap(i + 1) },
+    "-",
+    ...leads,
     "-",
     { text: "Delete Section", go: () => changeLayout((L) => void L.sections.splice(i, 1)) },
   ];
