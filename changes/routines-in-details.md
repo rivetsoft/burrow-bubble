@@ -1,0 +1,1 @@
+- **A Rivet's routines are in its details**, on a wide screen and in the details on a phone. Each one shows with its schedule and next run, and a switch that pauses it. Tap one to see its runs. On a paired computer you can also edit them and add one. See All Routines opens every Rivet's routines and webhooks.
