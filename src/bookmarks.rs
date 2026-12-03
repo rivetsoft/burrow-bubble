@@ -86,8 +86,8 @@ fn lent(cloud: &Cloud, who: &Session) -> Result<Vec<(String, Grant, Group)>, Err
     Ok(out)
 }
 
-fn group_json(g: &Group) -> Value {
-    json!({ "id": g.id, "name": g.name, "icon": g.icon, "links": g.links.iter().map(|l| json!({ "id": l.id, "name": l.name, "title": l.title(), "url": l.url, "note": l.note, "host": l.host(), "tags": l.tags, "favorite": l.favorite })).collect::<Vec<_>>() })
+fn group_json(g: &Group, ai: bool) -> Value {
+    json!({ "id": g.id, "name": g.name, "icon": g.icon, "ai": ai, "links": g.links.iter().map(|l| json!({ "id": l.id, "name": l.name, "title": l.title(), "url": l.url, "note": l.note, "host": l.host(), "tags": l.tags, "favorite": l.favorite })).collect::<Vec<_>>() })
 }
 
 fn latest_clock(db: &Connection, instance: &str) -> Result<String, Error> {
@@ -119,7 +119,7 @@ fn changes_in(body: &Value) -> Result<Vec<Change>, Error> {
 
 /// Keeps the changes newer than what an instance has, and writes its file again. Gives how many
 /// were kept.
-fn take(cloud: &Cloud, instance: &str, changes: &[Change]) -> Result<usize, Error> {
+pub(crate) fn take(cloud: &Cloud, instance: &str, changes: &[Change]) -> Result<usize, Error> {
     let db = cloud.db();
     let tx = db.unchecked_transaction()?;
     let mut next = version(db, instance)? + 1;
@@ -215,11 +215,11 @@ async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>,
     let db = cloud.db();
     let mut shared = Vec::new();
     for (id, g, group) in lent(&cloud, &who)? {
-        shared.push(json!({ "share": id, "by": g.by, "access": if g.edit { "edit" } else { "read" }, "clock": latest_clock(db, &g.instance)?, "group": group_json(&group) }));
+        shared.push(json!({ "share": id, "by": g.by, "access": if g.edit { "edit" } else { "read" }, "clock": latest_clock(db, &g.instance)?, "group": group_json(&group, crate::ai::allowed(db, &cloud.data, &g.instance, "bookmarks", &group.id)) }));
     }
     // A guest has no bookmarks of their own, only the groups shared with them.
     let Some(instance) = &who.instance else { return Ok(Json(json!({ "groups": [], "version": 0, "clock": "", "shared": shared }))) };
-    let groups: Vec<Value> = book(db, instance)?.groups.iter().map(group_json).collect();
+    let groups: Vec<Value> = book(db, instance)?.groups.iter().map(|g| group_json(g, crate::ai::allowed(db, &cloud.data, instance, "bookmarks", &g.id))).collect();
     Ok(Json(json!({ "groups": groups, "version": version(db, instance)?, "clock": latest_clock(db, instance)?, "shared": shared })))
 }
 

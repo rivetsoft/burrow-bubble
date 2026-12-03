@@ -6,6 +6,7 @@
 //! as a module beside `auth` with its routes in `http`.
 
 mod agents;
+mod ai;
 mod app;
 mod auth;
 mod bookmarks;

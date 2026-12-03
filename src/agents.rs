@@ -1,5 +1,5 @@
-//! AI agents: who may use the MCP endpoint (/mcp) and with what rights. Off for each person
-//! until they turn on "Let AI agents use my data". An agent signs in with OAuth, as MCP's
+//! AI agents: who may use the MCP endpoint (/mcp) and with what rights. What an agent reaches is
+//! also only what the person lets AI read (ai.rs), the same switches their Rivets follow. An agent signs in with OAuth, as MCP's
 //! authorization spec has it (this server is its own small OAuth provider: metadata, client
 //! registration, an approval page in a paired browser, and the code exchanged with PKCE), or
 //! with a token the person makes by hand, shown once.
@@ -15,7 +15,7 @@ use axum::body::Bytes;
 use axum::extract::{Json, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, post};
 use ring::digest::{SHA256, digest};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -38,7 +38,6 @@ pub fn routes() -> Router<App> {
         .route("/oauth/token", post(exchange).options(preflight))
         .route("/api/v1/agents", get(list).post(make))
         .route("/api/v1/agents/{id}", delete(forget))
-        .route("/api/v1/agents/access", put(set_access))
         .route("/api/v1/agents/request", post(request))
         .route("/api/v1/agents/approve", post(approve))
 }
@@ -179,10 +178,6 @@ fn computer(app: &App, headers: &HeaderMap) -> Result<Session, Error> {
     Ok(who)
 }
 
-fn is_on(cloud: &Cloud, person: &str) -> Result<bool, Error> {
-    Ok(cloud.db().query_row("SELECT 1 FROM agent_access WHERE person = ?1", [person], |_| Ok(())).optional()?.is_some())
-}
-
 fn rights_of(body: &Value) -> Result<Vec<String>, Error> {
     let rights: Vec<String> = body["rights"].as_array().into_iter().flatten().filter_map(|r| r.as_str().map(str::to_string)).collect();
     if rights.iter().any(|r| !RIGHTS.contains(&r.as_str())) {
@@ -197,7 +192,11 @@ async fn request(State(app): State<App>, headers: HeaderMap, Json(body): Json<Va
     let cloud = lock_cloud(&app.cloud);
     let ask = ask_of(&cloud, &form(body["query"].as_str().unwrap_or_default())).map_err(Error::BadRequest)?;
     let host = ask.redirect.split("://").nth(1).and_then(|r| r.split(['/', '?']).next()).unwrap_or_default().to_string();
-    Ok(Json(json!({ "name": ask.name, "returns_to": host, "asked": ask.rights, "on": is_on(&cloud, &who.person)? })))
+    let readable = match &who.instance {
+        Some(i) => crate::ai::answer(&cloud, i)?["items"]["notes"].as_array().into_iter().flatten().filter(|v| v["ai"] == true && v["memories"] != true).count(),
+        None => 0,
+    };
+    Ok(Json(json!({ "name": ask.name, "returns_to": host, "asked": ask.rights, "readable": readable })))
 }
 
 /// The person approves (with the rights they ticked) or declines; the answer is where the
@@ -215,9 +214,6 @@ async fn approve(State(app): State<App>, headers: HeaderMap, Json(body): Json<Va
             answer.push(("state", &state));
         }
         return Ok(Json(json!({ "go": back_to(&ask.redirect, &answer) })));
-    }
-    if !is_on(&cloud, &who.person)? {
-        return Err(Error::Forbidden("Turn on Let AI agents use my data first.".into()));
     }
     let code = cloud.token();
     cloud.db().execute("INSERT INTO oauth_codes (digest, client, person, rights, redirect, challenge, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![hash(&code), ask.client, who.person, rights.join(" "), ask.redirect, ask.challenge, now() + CODE_SECONDS])?;
@@ -284,7 +280,7 @@ async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>,
     let agents: Vec<Value> = stmt
         .query_map([&who.person], |r| Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "rights": r.get::<_, String>(2)?.split_whitespace().collect::<Vec<_>>(), "made": r.get::<_, String>(3)?, "created": r.get::<_, i64>(4)?, "last_used": r.get::<_, i64>(5)? })))?
         .collect::<Result<_, _>>()?;
-    Ok(Json(json!({ "on": is_on(&cloud, &who.person)?, "agents": agents, "rights": RIGHTS })))
+    Ok(Json(json!({ "agents": agents, "rights": RIGHTS })))
 }
 
 /// A token made by hand, for an agent that can't sign in (a script, or a header in Claude Code).
@@ -296,9 +292,6 @@ async fn make(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value
     }
     let name = clean_name(body["name"].as_str().unwrap_or_default(), "The agent's name")?;
     let cloud = lock_cloud(&app.cloud);
-    if !is_on(&cloud, &who.person)? {
-        return Err(Error::Forbidden("Turn on Let AI agents use my data first.".into()));
-    }
     let (id, token) = add_agent(&cloud, &who.person, &name, &rights, "hand", now())?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "name": name, "rights": rights, "token": token, "url": format!("{}/mcp", origin(&headers)) }))).into_response())
 }
@@ -313,24 +306,10 @@ async fn forget(State(app): State<App>, headers: HeaderMap, Path(id): Path<Strin
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Turns "Let AI agents use my data" on or off. Off keeps the agents' tokens, but /mcp turns
-/// every one of them away until it's on again.
-async fn set_access(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
-    let who = computer(&app, &headers)?;
-    let on = body["on"].as_bool().ok_or_else(|| Error::BadRequest("Say on or off.".into()))?;
-    let cloud = lock_cloud(&app.cloud);
-    if on {
-        cloud.db().execute("INSERT OR IGNORE INTO agent_access (person, since) VALUES (?1, ?2)", params![who.person, now()])?;
-    } else {
-        cloud.db().execute("DELETE FROM agent_access WHERE person = ?1", [&who.person])?;
-    }
-    cloud.audit(now(), Some(&who.person), Some(&who.device), if on { "let AI agents in" } else { "shut AI agents out" }, "");
-    Ok(Json(json!({ "on": on })))
-}
-
 /// An agent signed in with its token, and what it may do.
 pub struct Agent {
     pub id: String,
+    pub name: String,
     pub instance: String,
     pub rights: Vec<String>,
 }
@@ -341,16 +320,12 @@ impl Agent {
     }
 }
 
-/// The agent a bearer token belongs to. Err(None) when the token isn't an agent's; Err(Some)
-/// when its person has agents turned off.
-pub fn agent_of(cloud: &Cloud, token: &str) -> Result<Agent, Option<String>> {
-    let found: Option<(String, String, String, Option<String>)> = cloud.db().query_row("SELECT a.id, a.rights, a.person, p.instance FROM agents a JOIN people p ON p.id = a.person WHERE a.digest = ?1", [hash(token)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().ok().flatten();
-    let (id, rights, person, instance) = found.ok_or(None)?;
-    if !is_on(cloud, &person).unwrap_or(false) {
-        return Err(Some("AI agents are turned off for this person. Turn on Let AI agents use my data in Rivet Cloud's Preferences, on the AI agents page.".into()));
-    }
+/// The agent a bearer token belongs to, or None when the token isn't an agent's.
+pub fn agent_of(cloud: &Cloud, token: &str) -> Option<Agent> {
+    let (id, name, rights, instance): (String, String, String, Option<String>) =
+        cloud.db().query_row("SELECT a.id, a.name, a.rights, p.instance FROM agents a JOIN people p ON p.id = a.person WHERE a.digest = ?1", [hash(token)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().ok().flatten()?;
     let _ = cloud.db().execute("UPDATE agents SET last_used = ?1 WHERE id = ?2", params![now(), id]);
-    Ok(Agent { id, instance: instance.ok_or(None)?, rights: rights.split_whitespace().map(str::to_string).collect() })
+    Some(Agent { id, name, instance: instance?, rights: rights.split_whitespace().map(str::to_string).collect() })
 }
 
 #[cfg(test)]

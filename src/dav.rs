@@ -247,7 +247,8 @@ fn refused(e: Error) -> Response {
 }
 
 fn multistatus(inner: &str, extra: &str) -> Response {
-    let body = format!(r#"<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:card="urn:ietf:params:xml:ns:carddav" xmlns:cs="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/">{inner}{extra}</d:multistatus>"#);
+    let body =
+        format!(r#"<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:card="urn:ietf:params:xml:ns:carddav" xmlns:cs="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/" xmlns:r="{SYNC}">{inner}{extra}</d:multistatus>"#);
     (StatusCode::MULTI_STATUS, [(header::CONTENT_TYPE, "application/xml; charset=utf-8")], body).into_response()
 }
 
@@ -541,6 +542,13 @@ impl Dav<'_> {
             ("supported-calendar-component-set", Collection(Kind::Calendars, _)) => r#"<c:supported-calendar-component-set><c:comp name="VEVENT"/><c:comp name="VTODO"/></c:supported-calendar-component-set>"#.into(),
             ("supported-address-data", Collection(Kind::Contacts, _)) => r#"<card:supported-address-data><card:address-data-type content-type="text/vcard" version="3.0"/><card:address-data-type content-type="text/vcard" version="4.0"/></card:supported-address-data>"#.into(),
             ("calendar-color", Collection(Kind::Calendars, c)) => format!("<a:calendar-color>{}</a:calendar-color>", xml::escape(&self.meta(Kind::Calendars, c, "color")?)),
+            // Whether AI may read it (ai.rs), so Rivet Calendar can show it. It's changed through
+            // Rivet Cloud's API from a computer, never by PROPPATCH.
+            ("ai-access", Collection(k, c)) => {
+                let place = self.place(*k, c).ok()?;
+                let on = crate::ai::allowed(self.db, &self.data, place.instance, k.share_kind(), &place.key[k.dir().len() + 1..]);
+                format!("<r:ai-access>{}</r:ai-access>", if on { "on" } else { "off" })
+            }
             ("getctag", Collection(k, c)) => format!("<cs:getctag>{SYNC}{}</cs:getctag>", self.version(*k, c)),
             ("sync-token", Collection(k, c)) => format!("<d:sync-token>{SYNC}{}</d:sync-token>", self.version(*k, c)),
             ("getetag", Item(..)) => format!("<d:getetag>{}</d:getetag>", xml::escape(etag?)),
