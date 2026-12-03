@@ -604,7 +604,7 @@ function rvDetails(r) {
   const prop = (act, label, value, open) => '<button class="rv-prop" data-act="' + act + '"' + (open != null ? ' aria-haspopup="' + open + '"' : "") + ro + '><span class="rv-prop-k">' + label + '</span><span class="rv-prop-v ell">' + value + "</span>" + (can ? I("down", "sm") : "") + "</button>";
   return (
     '<aside class="pane side rv-details" aria-label="' + esc(r.name) + '\'s details"><div class="scroll" id="rv-details"><div class="rv-dbody">' +
-    '<div class="rv-me">' + face(r) + inline("name", "ttl", r.name, "Name", "Rename", 40) + inline("title", "muted", r.title || "", "Add a title", "Change the title", 60) + '<div class="rv-swatches" role="group" aria-label="Color">' + swatches + "</div></div>" +
+    '<div class="rv-me">' + (can ? '<button class="rv-face" data-act="rv-face" aria-haspopup="menu" title="Change the face" aria-label="Change the face">' + face(r) + "</button>" : face(r)) + inline("name", "ttl", r.name, "Name", "Rename", 40) + inline("title", "muted", r.title || "", "Add a title", "Change the title", 60) + (r.face && r.face.picture ? "" : '<div class="rv-swatches" role="group" aria-label="Color">' + swatches + "</div>") + "</div>" +
     (RV.error ? '<p class="err" role="alert">' + esc(RV.error) + "</p>" : "") +
     '<div class="rv-props">' +
     prop("rv-provider", "Provider", esc(rvModelName(r.model)), "menu") +
@@ -683,6 +683,50 @@ function endInline(save) {
     saveRivet(r.id, { [key]: text });
   }
   draw();
+}
+
+// A click on the face: a picture in place of the drawing, or the drawing back.
+function faceMenu(el, r) {
+  const b = el.getBoundingClientRect();
+  const items = [{ text: "Choose a Picture…", go: () => choosePicture(r.id) }];
+  if (r.face && r.face.picture) items.push({ text: "Use the Drawing", go: () => putFace(r.id, null) });
+  rvMenu(b.left, b.bottom + 4, items);
+}
+
+// The picture is cut to its middle square and made 256 pixels wide here, as the window does,
+// so only a small PNG is sent.
+function choosePicture(id) {
+  const input = h("input", { type: "file", accept: "image/*", hidden: true });
+  input.onchange = async () => {
+    const file = input.files[0];
+    input.remove();
+    if (!file) return;
+    try {
+      const img = await createImageBitmap(file);
+      const side = Math.min(img.width, img.height);
+      const out = Math.min(256, side);
+      const canvas = h("canvas", { width: out, height: out });
+      canvas.getContext("2d").drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, out, out);
+      putFace(id, await new Promise((done) => canvas.toBlob(done, "image/png")));
+    } catch (e) {
+      RV.error = "That picture couldn't be read. Pick a PNG, JPEG or WebP picture.";
+      draw();
+    }
+  };
+  input.addEventListener("cancel", () => input.remove());
+  document.body.append(input);
+  input.click();
+}
+
+async function putFace(id, png) {
+  try {
+    const res = await fetch("/api/v1/riveting/rivets/" + encodeURIComponent(id) + "/face", { method: png ? "PUT" : "DELETE", credentials: "same-origin", body: png || undefined });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "The face couldn't be changed (" + res.status + ").");
+    RV.error = "";
+  } catch (e) {
+    RV.error = e.message;
+    draw();
+  }
 }
 
 async function saveRivet(id, change) {
@@ -877,6 +921,7 @@ async function rvClick(act, el) {
   if (act === "rv-restore" && r) return saveRivet(r.id, { archived: false });
   if (act === "rv-delete" && r) return deleteRivet(r);
   if (act === "rv-color" && r) return saveRivet(r.id, { face: { color: el.dataset.color } });
+  if (act === "rv-face" && r) return faceMenu(el, r);
   if (act === "rv-fold") return (RV.open[el.dataset.key] = !RV.open[el.dataset.key]), draw();
   const i = +el.dataset.i;
   if (act === "rv-react") return (RV.react = RV.react === S.conv + ":" + i ? "" : S.conv + ":" + i), draw();

@@ -534,6 +534,9 @@ const speaker = (key, name) => (sharedRoom(key) ? (sharedRoom(key).members || []
 const busy = (conv) => (S.ov && S.ov.busy || []).includes(conv);
 
 function face(r, small) {
+  // A picture face, by its stamp, so a new one is fetched and the old one stays cached.
+  const pic = r && r.id && r.face && /^[0-9a-f]{16}$/.test(r.face.picture || "");
+  if (pic) return '<span class="face pic' + (small ? " s" : "") + '"><img src="/api/v1/riveting/rivets/' + encodeURIComponent(r.id) + "/face?v=" + r.face.picture + '" alt=""></span>';
   const color = r && r.face && /^#[0-9a-f]{6}$/i.test(r.face.color) ? r.face.color.slice(1).toLowerCase() : "e9dee5";
   return '<span class="face' + (small ? " s" : "") + '"><img src="faces/' + color + '.svg" alt=""></span>';
 }

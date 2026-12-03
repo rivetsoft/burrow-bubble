@@ -1,0 +1,1 @@
+- A Rivet's picture face shows in the phone and web app, and you can choose one there too: click the face in the Rivet's details. A face chosen on one device shows on the others.
