@@ -755,6 +755,7 @@ function viewKey() {
   if (S.tab === "contacts" && CT.edit) return "k:" + (CT.edit.item || "new");
   if (S.tab === "contacts") return "t:contacts/" + (CT.open || "");
   if (S.tab === "todos") return "d:" + tdVault();
+  if (S.tab === "notes" && cfOpen()) return "x:" + CF.open.vault + "/" + CF.open.copy;
   if (S.tab === "notes" && S.note) return "n:" + S.note.vault + "/" + S.note.path + "|" + (S.vault || "");
   if (S.tab === "notes") return "t:notes/" + (S.vault || "") + (S.vault && !S.wide ? "/" + ftPlace().folder : "");
   return "t:" + S.tab;
@@ -857,7 +858,7 @@ function appScreen() {
   if (S.tab === "contacts") return contactsScreen();
   if (S.tab === "todos") return todosScreen();
   if (S.tab === "notes") {
-    const note = S.note ? edScreen() : null;
+    const note = cfScreen() || (S.note ? edScreen() : null);
     if (!S.vault) return S.wide ? '<div class="split"><section class="pane">' + noVaults() + "</section></div>" : noVaults();
     if (!S.wide) return note || noteList();
     return '<div class="split"><aside class="pane side">' + noteList() + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", "It opens here, to read or to change.")) + "</section></div>";
@@ -1142,6 +1143,7 @@ async function loadNotes() {
     const q = S.noteQuery.trim();
     const got = await api("GET", vaultUrl(S.vault) + "/notes" + (q ? "?q=" + encodeURIComponent(q) : ""));
     if (!q) S.notes.lists[S.vault] = got.notes;
+    if (!q) await cfLoad(S.vault).catch(() => {});
     S.notes.attachments = Object.assign(S.notes.attachments || {}, { [S.vault]: got.attachments != null ? got.attachments : "Attachments" });
     const open = S.note && S.note.vault === S.vault && got.notes.find((x) => x.path === S.note.path);
     if (open && open.version > ED.base && ED.key === S.vault + "/" + open.path) edReload(false);
@@ -1280,7 +1282,7 @@ function noteRows(notes) {
     const folder = n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : "";
     const line = [folder, n.snippet].filter(Boolean).join(" · ") || (tags ? "" : "Empty");
     const open = S.wide && S.note && S.note.vault === S.vault && S.note.path === n.path;
-    h += '<button class="nrow" data-act="note" data-path="' + esc(n.path) + '" aria-current="' + Boolean(open) + '">' + I("note", "sm") + '<span class="nbody"><span class="nline"><span class="ttl ell">' + esc(n.title) + "</span>" + (n.open_tasks ? '<span class="ntasks" title="' + (n.open_tasks === 1 ? "1 open todo" : n.open_tasks + " open todos") + '">' + I("check", "sm") + n.open_tasks + "</span>" : "") + '</span><span class="sub ell">' + (tags ? '<span class="ntag">' + esc(tags) + "</span> " : "") + esc(line) + "</span></span></button>";
+    h += '<button class="nrow" data-act="note" data-path="' + esc(n.path) + '" aria-current="' + Boolean(open) + '">' + I("note", "sm") + '<span class="nbody"><span class="nline"><span class="ttl ell">' + esc(n.title) + "</span>" + (n.open_tasks ? '<span class="ntasks" title="' + (n.open_tasks === 1 ? "1 open todo" : n.open_tasks + " open todos") + '">' + I("check", "sm") + n.open_tasks + "</span>" : "") + cfMark(n.path) + '</span><span class="sub ell">' + (tags ? '<span class="ntag">' + esc(tags) + "</span> " : "") + esc(cfSub(n.path) || line) + "</span></span></button>";
   }
   return h + '</div><div class="gap"></div>';
 }
@@ -1296,7 +1298,7 @@ function noteList() {
     '<header class="top">' + vaultPicker() + add + "</header>" +
     offlineBanner() + waiting +
     '<div class="search">' + searchBox("note-q", "Search notes", S.noteQuery) + "</div>" +
-    (query || S.wide ? "" : ftTrail()) + ftHere() +
+    (query || S.wide ? "" : ftTrail()) + ftHere() + cfLine() +
     '<div class="scroll" id="notes">' + (top ? todosEntry() : "") + rows + "</div>"
   );
 }
@@ -1804,6 +1806,7 @@ app.addEventListener("click", async (e) => {
   if (act.startsWith("rv-")) return rvClick(act, el);
   if (act.startsWith("td-") || act.startsWith("tf-")) return tdClick(act, el);
   if (act.startsWith("ft-")) return ftClick(act, el);
+  if (act.startsWith("cf-")) return cfClick(act, el);
   if (act.startsWith("ct-")) return ctClick(act, el);
   if (act.startsWith("mp-")) return mpClick(act, el);
   if (act.startsWith("rt-")) return rtClick(act, el);
@@ -1865,11 +1868,6 @@ app.addEventListener("click", async (e) => {
     return loadNotes().then(draw, () => draw());
   }
   if (act === "note-new") return newNote();
-  if (act === "ed-copy" && ED.copy) {
-    const copy = ED.copy;
-    ED.copy = "";
-    return openNote(S.note.vault, copy);
-  }
   if (act === "mark-new" || act === "mark-edit") return openMark(act === "mark-edit" ? el.dataset.id : "");
   if (act === "mark-cancel") {
     S.markEdit = null;
