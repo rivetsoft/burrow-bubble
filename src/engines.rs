@@ -73,6 +73,11 @@ impl Engines {
         Engines { tools, installing: Mutex::new(BTreeSet::new()), signing: Mutex::new(HashMap::new()), listeners: Mutex::new(Vec::new()) }
     }
 
+    /// The folder the engines are installed in, which a confined engine still reads.
+    pub fn folder(&self) -> &Path {
+        &self.tools
+    }
+
     pub fn listen(&self, events: &Arc<Events>) {
         lock(&self.listeners).push(Arc::downgrade(events));
     }

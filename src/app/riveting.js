@@ -603,10 +603,14 @@ function rvDetails(r) {
   );
 }
 
-// The Rivet's provider and model as its row says it: the default, a provider, or a model.
+// The Rivet's provider and model as its row says it: the default and what it comes to, a
+// provider, or a model. A Rivet with no provider answers on the first one installed on the server.
 function rvModelName(setting) {
   const f = mpParse(setting);
-  if (!f.p) return "Default provider";
+  if (!f.p) {
+    const d = ((S.ov && S.ov.engines) || []).find((e) => e.installed);
+    return d ? "Default (" + d.name + ")" : "Default provider";
+  }
   const e = MODELS().find(([id]) => id === f.p);
   if (!e) return setting;
   const m = f.model && e[2].find((x) => x.id === f.model);
@@ -640,7 +644,7 @@ function providerMenu(el, r) {
   const base = f.effort ? mpSetting(f.p, f.model, "") : r.model || "";
   const engines = (S.ov && S.ov.engines) || [];
   const pick = (model) => ({ go: () => saveRivet(r.id, { model }) });
-  const items = [{ text: "Default provider", checked: base === "", ...pick("") }];
+  const items = [{ text: rvModelName(""), checked: base === "", ...pick("") }];
   for (const [id, label, list] of MODELS()) {
     const e = engines.find((x) => x.id === id);
     const note = e && !e.installed ? ", not installed" : e && !e.signed_in ? ", not signed in" : "";
