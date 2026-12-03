@@ -261,6 +261,7 @@ mod tests {
             ("POST", "/api/v1/riveting/engines/claude/install", None),
             ("POST", "/api/v1/riveting/rivets", Some(json!({ "name": "Kai" }))),
             ("PATCH", "/api/v1/riveting/rivets/nova", Some(json!({ "name": "Nova Ray" }))),
+            ("PATCH", "/api/v1/riveting/rivets/nova", Some(json!({ "may": { "own": true } }))),
             ("POST", "/api/v1/riveting/rivets/nova/token", Some(json!({ "token": "x" }))),
             ("POST", "/api/v1/pairings", Some(json!({ "kind": "phone" }))),
             ("GET", "/api/v1/riveting/export", None),

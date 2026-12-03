@@ -1,0 +1,2 @@
+- Rivets on the server can ask to change a Rivet's name, title or face. The card shows on every device, your phone included, and Apply Change or Undo on one shows on the rest.
+- A Rivet's two change switches, set from a paired computer, sync like its other settings.

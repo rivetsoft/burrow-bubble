@@ -378,6 +378,10 @@ function onEvent(ev) {
       for (const o of ev.offers || []) if (!(ov.offers || []).some((x) => x.id === o.id)) toast(nameOf(o.from) + " suggested a new Rivet.");
       ov.offers = ev.offers || [];
       break;
+    case "changes":
+      for (const c of ev.changes || []) if (c.state === "waiting" && !(ov.changes || []).some((x) => x.id === c.id)) toast(nameOf(c.from) + " wants to " + c.asks + ".");
+      ov.changes = ev.changes || [];
+      break;
     case "rivets":
       ov.rivets = ev.rivets;
       break;
@@ -711,9 +715,12 @@ function offlineBanner() {
   return S.online ? "" : '<div class="banner" role="status">' + I("off") + "<div class=\"grow\">Rivet Cloud isn't reachable. This shows the last you saw, and sending is off until it answers.</div></div>";
 }
 
-const asking = () => rivets().filter((r) => askFor(r)).length + offersIn().length;
+const asking = () => rivets().filter((r) => askFor(r)).length + offersIn().length + changesIn().length;
 // New Rivets a Rivet suggested, waiting for the person: all of them, or one conversation's.
 const offersIn = (key) => ((S.ov && S.ov.offers) || []).filter((o) => !key || o.conv === key);
+// Rivets' changes to Rivets waiting as cards: all of them, or one conversation's.
+const changesIn = (key) => ((S.ov && S.ov.changes) || []).filter((c) => c.state === "waiting" && (!key || c.conv === key));
+const changeOf = (id) => ((S.ov && S.ov.changes) || []).find((c) => c.id === id);
 
 // The wide window's apps, down its left edge, with Preferences at the foot.
 function ribbon() {
@@ -1350,6 +1357,7 @@ function chatPane() {
   if (ask) h += askCard(r, ask);
   h += rtProposalsIn(key);
   h += offersIn(key).map(offerCard).join("");
+  h += changesIn(key).map(changeCard).join("");
   h += "</div></div>";
   return h + composer(key, side, working, r);
 }
@@ -1378,6 +1386,39 @@ function offerCard(o) {
   );
 }
 
+// A Rivet as it is, or as a change would make it: its face, name and title. A new picture is the
+// one kept with the card until it's applied.
+function lookHtml(c, look, label) {
+  const parts = ["name", "title"].filter((k) => c.before[k] !== c.after[k]);
+  const newPic = look === c.after && look.face.picture && look.face.picture !== c.before.face.picture;
+  const pic = /^[0-9a-f]{16}$/.test(look.face.picture || "") ? (newPic ? "/api/v1/riveting/changes/" + encodeURIComponent(c.id) + "/face" : "/api/v1/riveting/rivets/" + encodeURIComponent(c.rivet) + "/face") + "?v=" + look.face.picture : "";
+  const color = /^#[0-9a-f]{6}$/i.test(look.face.color || "") ? look.face.color.slice(1).toLowerCase() : "e9dee5";
+  const img = pic ? '<span class="face pic"><img src="' + pic + '" alt=""></span>' : '<span class="face"><img src="faces/' + color + '.svg" alt=""></span>';
+  const hl = (k) => (look === c.after && parts.includes(k) ? " on" : "");
+  return '<div class="ch-look" role="group" aria-label="' + label + ": " + esc(look.name) + ", " + esc(look.title) + '">' + img + '<div class="ch-words"><span class="muted small">' + label + '</span><span class="ch-name' + hl("name") + '">' + esc(look.name) + '</span><span class="ch-title' + hl("title") + '">' + esc(look.title) + "</span></div></div>";
+}
+
+// A Rivet asking to change a Rivet's name, title or face. Only Apply Change, here or on any
+// other device, makes it.
+function changeCard(c) {
+  const b = (apply, label, cls) => '<button class="btn small ' + cls + '" data-act="change" data-id="' + esc(c.id) + '" data-apply="' + apply + '">' + label + "</button>";
+  return (
+    '<div class="card pad rv-ask" role="status"><div class="row"><span class="chip">' + I("edit", "sm") + "Change " + esc(c.before.name) + "?</span></div>" +
+    "<p><strong>" + esc(nameOf(c.from) + " wants to " + c.asks) + "</strong></p>" +
+    (c.why ? "<p><em>“" + esc(c.why) + "”</em></p>" : "") +
+    '<div class="ch-pair">' + lookHtml(c, c.before, "Now") + '<span class="ch-arrow" aria-hidden="true">→</span>' + lookHtml(c, c.after, "After") + "</div>" +
+    '<div class="row int-acts">' + b(true, "Apply Change", "accent") + b(false, "No Thanks", "") + "</div></div>"
+  );
+}
+
+// A conversation's own line saying a Rivet's change was made, with Undo while it can be undone.
+function changeNote(i, l) {
+  const c = changeOf(l.change);
+  const undone = c && c.state === "undone";
+  const undo = c && c.state === "applied" ? '<button class="btn ghost" data-act="change-undo" data-id="' + esc(c.id) + '">Undo</button>' : "";
+  return '<div class="note' + (undone ? " undone" : "") + '">' + I("info", "sm") + esc(l.text) + undo + "</div>";
+}
+
 function askCard(r, ask) {
   if (ask.kind === "integration") return integrationCard(ask);
   const words = ask.kind === "token" ? "Answer it in Riveting on a paired computer. A phone can't give providers keys." : "Fix it in Riveting on a paired computer.";
@@ -1391,6 +1432,7 @@ function lineHtml(key, i, l) {
     const open = S.aside[key + ":" + i];
     return '<div class="aside"><button data-act="aside" data-conv="' + esc(l.aside.conv) + '">' + I("people", "sm") + esc(l.text || l.speaker + " talked to another Rivet") + I("down", "sm") + "</button>" + (open ? '<div class="inner">' + esc(l.text) + "</div>" : "") + "</div>";
   }
+  if (l.state === "note" && l.change) return changeNote(i, l);
   if (l.state === "note") {
     const noted = l.noted;
     return '<div class="note' + (noted && noted.undone ? " undone" : "") + '">' + I("info", "sm") + esc(l.text) + "</div>";
@@ -1725,6 +1767,15 @@ app.addEventListener("click", async (e) => {
         if (S.ov) S.ov.offers = (S.ov.offers || []).filter((o) => o.id !== id);
         draw();
       });
+    return;
+  }
+  if (act === "change" || act === "change-undo") {
+    const id = el.dataset.id;
+    el.setAttribute("aria-busy", "true");
+    const path = "/api/v1/riveting/changes/" + encodeURIComponent(id) + (act === "change-undo" ? "/undo" : "");
+    api("POST", path, act === "change" ? { apply: el.dataset.apply === "true" } : undefined)
+      .catch((e) => toast(e.message))
+      .finally(draw);
     return;
   }
   if (act === "int-answer") {

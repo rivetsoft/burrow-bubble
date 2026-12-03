@@ -419,6 +419,7 @@ function rvChat() {
   if (ask) h += rvAsk(r, ask);
   h += rtProposalsIn(key);
   h += offersIn(key).map(offerCard).join("");
+  h += changesIn(key).map(changeCard).join("");
   h += "</div></div>";
   return h + '<div class="rv-compose"><div class="rv-mentions" hidden></div>' + composer(key, side, working, r) + "</div>";
 }
@@ -430,6 +431,7 @@ function rvLine(key, i, l, follows) {
   const id = key + ":" + i;
   if (l.state === "note" && l.run) return rtRunLine(i, l);
   if (l.aside) return rvAside(key, i, l);
+  if (l.state === "note" && l.change) return changeNote(i, l);
   if (l.state === "note") {
     const undo = l.noted && !l.noted.undone && computer() ? '<button class="btn ghost" data-act="rv-undo" data-i="' + i + '">Undo</button>' : "";
     return '<div class="note' + (l.noted && l.noted.undone ? " undone" : "") + '">' + I("info", "sm") + esc(l.text) + undo + "</div>";
@@ -689,8 +691,17 @@ function rvSoulPop() {
 // lightly, each with what it does and its button. More go in it as items of their own.
 function rvAdvanced(r) {
   const items = [["Archive this Rivet", esc(r.name) + " leaves the sidebar. Its chat and memory are kept, and you can restore it.", "rv-archive", "Archive Rivet…"]];
+  // What this Rivet's changes to Rivets' names, titles and faces may do without a card. Only the
+  // person turns these on, from a paired computer.
+  const may = r.may || {};
+  const box = (key, label) => '<label class="rv-may"><input type="checkbox" class="rv-may-box" data-key="' + key + '"' + (may[key] ? " checked" : "") + "> " + label + "</label>";
+  const team = (((S.ov && S.ov.layout) || {}).sections || []).some((s) => s.lead && s.rivets.includes(s.lead) && s.rivets.includes(r.id)) && ((S.ov && S.ov.layout) || {}).overall !== r.id;
+  const switches =
+    '<div class="rv-mays">' + box("own", "Can change its own name, title and face") + box("others", "Can change other Rivets' name, title and face") +
+    '<p class="hint">When off, each change waits in the chat as a card for you.' + (team ? " On a team, it changes only its own team's Rivets." : "") + "</p></div>";
   return (
     '<div class="rv-adv"><button class="rv-fold" data-act="rv-advanced" aria-expanded="' + !!RV.advanced + '">' + I(RV.advanced ? "down" : "next", "sm") + "Advanced</button>" +
+    (RV.advanced ? switches : "") +
     (RV.advanced ? '<div class="rv-danger" role="group" aria-label="Danger zone">' + items.map(([t, what, act, b]) => '<div class="rv-danger-item"><div class="rv-danger-t">' + t + '</div><p class="hint">' + what + '</p><button class="btn danger-line" data-act="' + act + '">' + b + "</button></div>").join("") + "</div>" : "") +
     "</div>"
   );
@@ -1018,6 +1029,8 @@ rvRoot.addEventListener("change", (e) => {
   const sm = RV.mem.shared;
   if (t.name === "rv-readers" && sm) return putMemory("shared", sm.items, t.value === "chosen" ? rivets().filter((x) => !x.archived).map((x) => x.id) : null);
   if (t.classList.contains("rv-reader") && sm) return putMemory("shared", sm.items, setReader(sm, t.dataset.rivet, t.checked));
+  const r = detailsRivet();
+  if (t.classList.contains("rv-may-box") && r) return saveRivet(r.id, { may: { [t.dataset.key]: t.checked } });
   if (t.id && t.id.startsWith("rv-mem-") && t.dataset.i != null) {
     const whose = memWhose();
     const m = RV.mem[whose];
