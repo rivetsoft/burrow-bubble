@@ -364,6 +364,10 @@ function onEvent(ev) {
     case "refused":
       toast(ev.name + " asked to run something on the server, and Rivet Cloud refused.");
       break;
+    case "offers":
+      for (const o of ev.offers || []) if (!(ov.offers || []).some((x) => x.id === o.id)) toast(nameOf(o.from) + " suggested a new Rivet.");
+      ov.offers = ev.offers || [];
+      break;
     case "rivets":
       ov.rivets = ev.rivets;
       break;
@@ -690,7 +694,9 @@ function offlineBanner() {
   return S.online ? "" : '<div class="banner" role="status">' + I("off") + "<div class=\"grow\">Rivet Cloud isn't reachable. This shows the last you saw, and sending is off until it answers.</div></div>";
 }
 
-const asking = () => rivets().filter((r) => askFor(r)).length;
+const asking = () => rivets().filter((r) => askFor(r)).length + offersIn().length;
+// New Rivets a Rivet suggested, waiting for the person: all of them, or one conversation's.
+const offersIn = (key) => ((S.ov && S.ov.offers) || []).filter((o) => !key || o.conv === key);
 
 // The wide window's apps, down its left edge, with Preferences at the foot.
 function ribbon() {
@@ -1261,6 +1267,7 @@ function chatPane() {
   }
   const ask = r && askFor(r);
   if (ask) h += askCard(r, ask);
+  h += offersIn(key).map(offerCard).join("");
   h += "</div></div>";
   return h + composer(key, side, working, r);
 }
@@ -1274,6 +1281,21 @@ function integrationCard(ask) {
   return '<div class="card pad rv-ask" role="status"><div class="row"><span class="chip warn">' + I("lock", "sm") + 'Allow a change?</span></div><div class="row int-who">' + intTileHtml(ask.tile) + "<p>" + esc(ask.sentence) + "</p></div>" + (ask.detail ? '<p class="muted small"><code>' + esc(ask.detail) + "</code></p>" : "") + '<div class="row int-acts">' + buttons + "</div></div>";
 }
 
+// A Rivet suggesting a new Rivet. Only Make Rivet, here or on any other device, makes it.
+function offerCard(o) {
+  const from = nameOf(o.from);
+  const b = (make, label, cls) => '<button class="btn small ' + cls + '" data-act="offer" data-id="' + esc(o.id) + '" data-make="' + make + '">' + label + "</button>";
+  return (
+    '<div class="card pad rv-ask" role="status"><div class="row"><span class="chip">' + I("people", "sm") + "Make a new Rivet?</span></div>" +
+    "<p><strong>" + esc(from + " suggests " + o.name + ", " + o.title) + "</strong></p>" +
+    (o.why ? "<p><em>“" + esc(o.why) + "”</em></p>" : "") +
+    (o.soul ? '<p class="small">Soul: ' + esc(o.soul) + "</p>" : "") +
+    '<p class="muted small">' + (o.model ? "Answers with " + esc(o.model) + "." : "Answers with the default model.") + "</p>" +
+    (o.first ? '<p class="muted small">Once it\'s made, ' + esc(from) + " asks it: “" + esc(o.first) + "”</p>" : "") +
+    '<div class="row int-acts">' + b(true, "Make Rivet", "accent") + b(false, "No Thanks", "") + "</div></div>"
+  );
+}
+
 function askCard(r, ask) {
   if (ask.kind === "integration") return integrationCard(ask);
   const words = ask.kind === "token" ? "Answer it in Riveting on a paired computer. A phone can't give providers keys." : "Fix it in Riveting on a paired computer.";
@@ -1282,13 +1304,13 @@ function askCard(r, ask) {
 
 function lineHtml(key, i, l) {
   const me = mine(l, key);
-  if (l.state === "note") {
-    const noted = l.noted;
-    return '<div class="note' + (noted && noted.undone ? " undone" : "") + '">' + I("info", "sm") + esc(l.text) + "</div>";
-  }
   if (l.aside) {
     const open = S.aside[key + ":" + i];
     return '<div class="aside"><button data-act="aside" data-conv="' + esc(l.aside.conv) + '">' + I("people", "sm") + esc(l.text || l.speaker + " talked to another Rivet") + I("down", "sm") + "</button>" + (open ? '<div class="inner">' + esc(l.text) + "</div>" : "") + "</div>";
+  }
+  if (l.state === "note") {
+    const noted = l.noted;
+    return '<div class="note' + (noted && noted.undone ? " undone" : "") + '">' + I("info", "sm") + esc(l.text) + "</div>";
   }
   let body;
   if (l.state === "working" && !l.text) body = '<span class="working"><span class="dots"><i></i><i></i><i></i></span></span>';
@@ -1598,6 +1620,17 @@ app.addEventListener("click", async (e) => {
   if (act === "stop") return stopConv();
   if (act === "retry") return boot();
   if (act === "aside") return openConv(el.dataset.conv);
+  if (act === "offer") {
+    const id = el.dataset.id;
+    el.setAttribute("aria-busy", "true");
+    api("POST", "/api/v1/riveting/offers/" + encodeURIComponent(id), { make: el.dataset.make === "true" })
+      .catch((e) => (e.status === 409 || e.status === 400) && toast(e.message))
+      .finally(() => {
+        if (S.ov) S.ov.offers = (S.ov.offers || []).filter((o) => o.id !== id);
+        draw();
+      });
+    return;
+  }
   if (act === "int-answer") {
     const id = el.dataset.id;
     el.setAttribute("aria-busy", "true");

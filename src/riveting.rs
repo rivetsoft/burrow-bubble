@@ -37,7 +37,7 @@ const MOVE_LIMIT: usize = 100 * 1024 * 1024;
 
 /// What Move and Bring Back carry: Riveting's files, without each Rivet's engine folder, which
 /// is that engine's own and is made again where the Rivet runs.
-const MOVED: &[&str] = &["rivets.conf", "computers.conf", "chats", "rooms", "sides", "tasks", "seen", "layout", "memory", "files", "rivets"];
+const MOVED: &[&str] = &["rivets.conf", "computers.conf", "chats", "rooms", "sides", "tasks", "seen", "layout", "memory", "files", "rivets", "offers"];
 
 /// Events kept for a client that reconnects.
 const KEPT: usize = 1000;
@@ -485,6 +485,14 @@ impl Place {
                 Notice::Refused(name, detail) => json!({ "type": "refused", "name": name, "detail": detail }),
                 // The phone app has no integration card yet; it hears that one was asked for.
                 Notice::Integration(rivet, conv, p) => json!({ "type": "integration", "rivet": rivet, "conv": conv.key(), "name": p.name, "why": p.why }),
+                // A card on every device until it's answered on one, with a notification.
+                Notice::Offer(rivet, conv, id) => {
+                    let name = self.desk.rivet(&rivet).map(|r| r.name.clone()).unwrap_or_else(|| rivet.clone());
+                    let new = self.desk.offers.iter().find(|o| o.id == id).map(|o| o.new.name.clone()).unwrap_or_default();
+                    (self.alert)(name, format!("Needs you: make a new Rivet, {new}?"), conv.key(), format!("offer-{id}"), true);
+                    self.save();
+                    json!({ "type": "offers", "offers": self.offers() })
+                }
             };
             self.events.send(event);
         }
@@ -543,7 +551,12 @@ impl Place {
             })
             .collect();
         let rooms: Vec<Value> = self.desk.rooms.iter().map(|r| json!({ "id": r.id, "name": r.name, "members": r.members, "lead": r.lead, "conv": Conv::Room(r.id.clone()).key(), "lines": r.lines.len(), "last": last(&r.lines) })).collect();
-        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "rivets": rivets, "rooms": rooms, "layout": self.desk.layout.json(), "busy": self.busy, "asks": self.asks.values().collect::<Vec<_>>() })
+        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "rivets": rivets, "rooms": rooms, "layout": self.desk.layout.json(), "busy": self.busy, "asks": self.asks.values().collect::<Vec<_>>(), "offers": self.offers() })
+    }
+
+    /// The new Rivets suggested and waiting for the person, as the phone and the window show them.
+    fn offers(&self) -> Value {
+        json!(self.desk.offers.iter().map(|o| json!({ "id": o.id, "from": o.from, "conv": o.conv, "name": o.new.name, "title": o.new.title, "soul": o.new.soul, "model": o.new.model, "first": o.first, "why": o.why })).collect::<Vec<_>>())
     }
 
     fn board(&self) -> Value {
@@ -731,6 +744,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/riveting", get(overview))
         .route("/api/v1/riveting/rivets", post(add_rivet))
         .route("/api/v1/riveting/rooms", post(add_room))
+        .route("/api/v1/riveting/offers/{id}", post(answer_offer))
         .route("/api/v1/riveting/rivets/{id}", patch(edit_rivet).delete(delete_rivet))
         .route("/api/v1/riveting/rooms/{id}", patch(edit_room).delete(delete_room))
         .route("/api/v1/riveting/memory/{whose}", get(get_memory).put(put_memory))
@@ -792,6 +806,40 @@ async fn add_rivet(State(app): State<App>, headers: HeaderMap, Json(body): Json<
         })
         .await?;
     Ok((StatusCode::CREATED, Json(v)).into_response())
+}
+
+/// The person's answer to a Rivet's suggestion, from any device: `make` true adds the Rivet,
+/// within the person's limit, and the Rivet who suggested it asks it what it wanted first.
+async fn answer_offer(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let (s, i) = instance(&app, &headers).await?;
+    full(&s, "make a Rivet")?;
+    let make = body["make"] == true;
+    let (most, owner) = {
+        let c = lock_cloud(&app.cloud);
+        (c.limits_of(&s.person)?.rivets, c.owner_name()?)
+    };
+    i.call(move |p, pick| {
+        let o = p.desk.offers.iter().find(|o| o.id == id).cloned().ok_or(Error::NotFound)?;
+        if make
+            && let Some(most) = most
+            && p.desk.visible().count() >= most
+        {
+            return Err(Error::Conflict(format!("You can have {most} Rivets on this server. Archive one first, or ask {owner} for more.")));
+        }
+        let made = p.desk.answer_offer(&id, make).map_err(Error::Conflict)?;
+        if let Some(new) = &made {
+            p.team.introduce(&mut p.desk, &o.from, new, &o.first, pick);
+        }
+        p.save();
+        let v = p.overview();
+        if made.is_some() {
+            p.events.send(json!({ "type": "rivets", "rivets": v["rivets"] }));
+        }
+        p.events.send(json!({ "type": "offers", "offers": v["offers"] }));
+        Ok(Value::Null)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn add_room(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
@@ -1692,6 +1740,28 @@ pub(crate) mod tests {
         assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/rivets/{id}/token"), &a, Some(json!({ "token": "" }))).0, 204);
         until(&mut live, |e| e["type"] == "answered" && e["rivet"] == id.as_str());
         assert_eq!(call(&addr, "GET", "/api/v1/riveting", &a, None).2["asks"], json!([]));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_suggested_rivet_waits_on_every_device_and_only_the_person_makes_it() {
+        let (addr, code, data) = start_in("riveting-offer");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        fake_claude(&data, "Reviews need someone.\n```rivet\nname: Juno\ntitle: Reviews\nwhy: Nobody reads reviews.\n```");
+        let nova = rivet(&addr, &auth, "Nova");
+        let mut events = follow(&addr, &auth, None);
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/chat:{nova}/messages"), &a, Some(json!({ "text": "Who reads reviews?" }))).0, 202);
+        let seen = until(&mut events, |e| e["type"] == "offers");
+        assert_eq!(seen.last().unwrap().1["offers"][0]["name"], "Juno");
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
+        assert_eq!((overview["rivets"].as_array().unwrap().len(), &overview["offers"][0]["why"]), (1, &json!("Nobody reads reviews.")), "nothing is made until the person says so");
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/offers/juno", &a, Some(json!({ "make": true }))).0, 204);
+        until(&mut events, |e| e["type"] == "offers" && e["offers"] == json!([]));
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
+        assert_eq!(overview["rivets"][1]["name"], "Juno");
+        assert_eq!(overview["offers"], json!([]));
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/offers/juno", &a, Some(json!({ "make": true }))).0, 404, "a card is answered once");
         let _ = std::fs::remove_dir_all(&data);
     }
 
