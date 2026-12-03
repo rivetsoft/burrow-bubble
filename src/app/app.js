@@ -61,6 +61,11 @@ const ICONS = {
   pic: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 16l5-5 4 4 3-3 5 5"/><circle cx="15.5" cy="9" r="1.3"/>',
   undo: '<path d="M9 7L4.5 11.5 9 16"/><path d="M4.5 11.5H14a5.5 5.5 0 010 11h-2" transform="translate(0 -3)"/>',
   redo: '<path d="M15 7l4.5 4.5L15 16"/><path d="M19.5 11.5H10a5.5 5.5 0 000 11h2" transform="translate(0 -3)"/>',
+  "arrow-up": '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  "arrow-down": '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  indent: '<path d="M4 5.5h16M11.5 12H20M4 18.5h16M4 9.5l3.5 2.5L4 14.5"/>',
+  outdent: '<path d="M4 5.5h16M11.5 12H20M4 18.5h16M7.5 9.5L4 12l3.5 2.5"/>',
+  grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="2.6"/>',
   next: '<path d="M9 5l7 7-7 7"/>',
   brain: '<path d="M9 4.5a3 3 0 00-3 3 3 3 0 00-1.5 5.6A3 3 0 008 17.5a2.5 2.5 0 004 1V5.5a2.5 2.5 0 00-3-1z"/><path d="M15 4.5a3 3 0 013 3 3 3 0 011.5 5.6 3 3 0 01-3.5 4.4 2.5 2.5 0 01-4 1"/>',
   search: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',
@@ -1442,7 +1447,7 @@ function changeNote(i, l) {
 function askCard(r, ask) {
   if (ask.kind === "integration") return integrationCard(ask);
   const words = ask.kind === "token" ? "Answer it in Riveting on a paired computer. A phone can't give providers keys." : "Fix it in Riveting on a paired computer.";
-  return '<div class="card pad" role="status"><div class="row"><span class="chip warn">' + I("lock", "sm") + 'Needs you</span><span class="grow"></span><button class="btn ghost small" data-act="dismiss" data-rivet="' + esc(r.id) + '">Dismiss</button></div><p>' + esc(ask.sentence) + '</p><p class="muted small">' + words + "</p></div>";
+  return '<div class="card pad waits" role="status"><div class="row"><span class="chip warn">' + I("lock", "sm") + 'Needs you</span><span class="grow"></span><button class="btn ghost small" data-act="dismiss" data-rivet="' + esc(r.id) + '">Dismiss</button></div><p>' + esc(ask.sentence) + '</p><p class="muted small">' + words + "</p></div>";
 }
 
 function lineHtml(key, i, l) {
@@ -1742,7 +1747,9 @@ app.addEventListener("click", async (e) => {
   }
   if (act === "note") {
     S.noteFrom = null;
-    return openNote(S.vault, el.dataset.path);
+    // With a mouse the note opens ready to type in. With touch that would raise the keyboard over a
+    // note someone may only want to read, so the pencil or a tap in the text starts it.
+    return openNote(S.vault, el.dataset.path).then(() => !edTouch() && !ED.focused && S.note && S.note.path === el.dataset.path && edWrite());
   }
   if (act === "vault-new") return newVault();
   if (act === "push-on" || act === "push-off") return setPush(act === "push-on");

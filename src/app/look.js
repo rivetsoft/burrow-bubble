@@ -25,7 +25,7 @@ const RivetLook = (function () {
   // As rivet-look's palette::mix and palette::luminance.
   const mix = (a, b, t) => "#" + rgb(a).map((x, i) => Math.min(255, Math.max(0, Math.round(x + (rgb(b)[i] - x) * t))).toString(16).padStart(2, "0")).join("");
   const luminance = (c) => (0.2126 * rgb(c)[0] + 0.7152 * rgb(c)[1] + 0.0722 * rgb(c)[2]) / 255;
-  const NAMES = ["--view", "--chrome", "--pop", "--faint", "--field", "--bubble", "--surface", "--fg", "--strong", "--weak", "--line", "--btn", "--btn-h", "--sel", "--tint", "--accent", "--on-accent", "--link", "--outline", "--hard", "--shadow", "--pink", "--blue", "--yellow"];
+  const NAMES = ["--view", "--chrome", "--pop", "--faint", "--field", "--bubble", "--surface", "--fg", "--strong", "--weak", "--line", "--btn", "--btn-h", "--sel", "--tint", "--accent", "--on-accent", "--link", "--outline", "--ink-line", "--ink-hard", "--hard", "--shadow", "--pink", "--blue", "--yellow"];
   // Each look's view color, which an accent's selection is mixed with.
   const VIEW = { "modern dark": "#242424", "modern light": "#ffffff", "retro dark": "#24121b", "retro light": "#f7f2f4" };
 
@@ -50,11 +50,11 @@ const RivetLook = (function () {
       "--line": mix(bg, fg, 0.14),
       "--btn": mix(bg, fg, 0.11),
       "--btn-h": mix(bg, fg, 0.18),
-      "--outline": retro ? (dark ? mix(bg, fg, 0.45) : fg) : mix(bg, fg, 0.14),
+      "--outline": retro ? mix(bg, fg, dark ? 0.2 : 0.24) : mix(bg, fg, 0.14),
       "--blue": keyword,
       "--yellow": type,
     };
-    if (retro) Object.assign(v, { "--hard": hard, "--shadow": "6px 6px 0 " + hard });
+    if (retro) Object.assign(v, { "--ink-line": dark ? mix(bg, fg, 0.45) : fg, "--ink-hard": hard });
     return [v, fn, bg];
   }
 

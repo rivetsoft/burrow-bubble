@@ -511,98 +511,6 @@ function edTick(l) {
   edSave();
 }
 
-// --- Markdown formatting -------------------------------------------------------------------------
-// Wraps the selection (or the word at the cursor) in marks, or takes them off; makes links; turns
-// lines into lists, tasks or quotes and back. Gives the text and the new selection.
-
-function mdFormat(t, a, b, kind) {
-  if (a > b) [a, b] = [b, a];
-  const word = (c) => /[\p{L}\p{N}_'-]/u.test(c || "");
-  const wordAt = (at) => {
-    let x = at, y = at;
-    while (x > 0 && word(t[x - 1])) x--;
-    while (y < t.length && word(t[y])) y++;
-    return x < y ? [x, y] : null;
-  };
-  if (kind === "bold" || kind === "italic" || kind === "strike" || kind === "code") {
-    const m = { bold: "**", italic: "*", strike: "~~", code: "\x60" }[kind];
-    const n = m.length;
-    if (a === b) {
-      const w = wordAt(a);
-      if (!w) return [t.slice(0, a) + m + m + t.slice(a), a + n, a + n];
-      [a, b] = w;
-    }
-    while (a < b && /\s/.test(t[a])) a++;
-    while (b > a && /\s/.test(t[b - 1])) b--;
-    const run = (at, back) => {
-      let k = 0;
-      if (back) while (at - k > 0 && t[at - k - 1] === m[0]) k++;
-      else while (at + k < t.length && t[at + k] === m[0]) k++;
-      return k;
-    };
-    const has = (k) => (m === "*" ? k === 1 || k === 3 : m === "**" ? k === 2 || k === 3 : k >= n);
-    const before = run(a, true), after = run(b, false);
-    if (before === after && before >= n && has(before)) return [t.slice(0, a - n) + t.slice(a, b) + t.slice(b + n), a - n, b - n];
-    const inner = t.slice(a, b);
-    let ib = 0, ia = 0;
-    while (ib < inner.length && inner[ib] === m[0]) ib++;
-    while (ia < inner.length && inner[inner.length - 1 - ia] === m[0]) ia++;
-    if (inner.length >= 2 * n && ib === ia && has(ib)) return [t.slice(0, a) + inner.slice(n, inner.length - n) + t.slice(b), a, b - 2 * n];
-    return [t.slice(0, a) + m + inner + m + t.slice(b), a + n, b + n];
-  }
-  if (kind === "link") {
-    if (a === b) {
-      let x = a, y = a;
-      while (x > 0 && !/\s/.test(t[x - 1])) x--;
-      while (y < t.length && !/\s/.test(t[y])) y++;
-      const w = x < y && t.slice(x, y).includes("://") ? [x, y] : wordAt(a);
-      if (w) [a, b] = w;
-    }
-    const picked = t.slice(a, b);
-    if (picked.includes("://")) return [t.slice(0, a) + "[](" + picked + ")" + t.slice(b), a + 1, a + 1];
-    const at = picked ? a + picked.length + 3 : a + 1;
-    return [t.slice(0, a) + "[" + picked + "]()" + t.slice(b), at, at];
-  }
-  // Whole lines: bullets, tasks, numbers, quotes, headings and ticking.
-  const ls = t.lastIndexOf("\n", a - 1) + 1;
-  let le = t.indexOf("\n", b);
-  if (le < 0) le = t.length;
-  const lines = t.slice(ls, le).split("\n");
-  const marker = (l) => {
-    const ind = /^[ \t]*/.exec(l)[0].length;
-    const r = l.slice(ind);
-    let m;
-    if ((m = /^[-*+] \[[ xX\/]\] /.exec(r))) return [ind, m[0].length, "task"];
-    if ((m = /^[-*+] /.exec(r))) return [ind, 2, "bullet"];
-    if ((m = /^\d+[.)] /.exec(r))) return [ind, m[0].length, "number"];
-    if ((m = /^> ?/.exec(r))) return [ind, m[0].length, "quote"];
-    return [ind, 0, ""];
-  };
-  const all = lines.every((l) => !l.trim() || marker(l)[2] === kind);
-  let shiftA = 0, shiftB = 0, pos = ls;
-  const out = lines.map((l, k) => {
-    const [ind, len, what] = marker(l);
-    let rem = 0, ins = "";
-    if (kind === "tick") {
-      const m = /^([ \t]*[-*+] \[)([ xX\/])\]/.exec(l);
-      if (m) return m[1] + (m[2] === "x" || m[2] === "X" ? " " : "x") + l.slice(m[0].length - 1);
-      return l;
-    }
-    if (!l.trim() && lines.length > 1) return l;
-    if (all) (rem = len), (ins = "");
-    else {
-      rem = what ? len : 0;
-      ins = kind === "bullet" ? "- " : kind === "task" ? "- [ ] " : kind === "number" ? k + 1 + ". " : "> ";
-    }
-    const startAt = pos + ind;
-    if (a >= startAt) shiftA += ins.length - Math.min(rem, a - startAt);
-    if (b >= startAt) shiftB += ins.length - Math.min(rem, b - startAt);
-    pos += l.length + 1;
-    return l.slice(0, ind) + ins + l.slice(ind + rem);
-  });
-  return [t.slice(0, ls) + out.join("\n") + t.slice(le), Math.max(ls, a + shiftA), Math.max(ls, b + shiftB)];
-}
-
 // --- Saving ------------------------------------------------------------------------------------
 
 function edChanged() {
@@ -857,18 +765,40 @@ function edProps() {
 
 // --- Suggestions: [[notes]] and #tags as they're typed ---------------------------------------
 
-function edPopShow(input, items, rect) {
+// The list under the cursor: suggestions, or the slash menu's blocks (opts.blocks), which shows
+// each block's mark, name and hint as Rivet Notes does and sits on the keyboard with touch.
+// opts.hide runs when Esc hides it; opts.stick keeps it open while the cursor stays there.
+function edPopShow(input, items, rect, opts = {}) {
   edPopHide();
   if (!items.length) return;
   const el = document.createElement("div");
-  el.className = "edpop";
-  el.setAttribute("role", "listbox");
+  el.className = "edpop" + (opts.blocks ? " blocks" : "");
+  const cap = (words) => {
+    const c = document.createElement("div");
+    c.className = "edpop-cap";
+    c.textContent = words;
+    el.append(c);
+  };
+  if (opts.blocks) cap("Blocks");
+  const list = document.createElement("div");
+  list.className = "edpop-list";
+  list.setAttribute("role", "listbox");
+  if (opts.blocks) list.setAttribute("aria-label", "Blocks");
+  el.append(list);
   items.forEach((it, i) => {
     const b = document.createElement("button");
     b.type = "button";
     b.setAttribute("role", "option");
     b.setAttribute("aria-selected", String(i === 0));
-    b.textContent = it.label;
+    if (it.mark != null) {
+      for (const [cls, words] of [["btile", it.mark], ["bname", it.label], ["bhint", it.hint]]) {
+        const s = document.createElement("span");
+        s.className = cls;
+        s.textContent = words;
+        b.append(s);
+      }
+      b.addEventListener("pointermove", () => ED.pop && ED.pop.at !== i && edPopPick(i));
+    } else b.textContent = it.label;
     if (it.sub) {
       const s = document.createElement("span");
       s.className = "sub";
@@ -880,14 +810,31 @@ function edPopShow(input, items, rect) {
       edPopHide();
       it.pick();
     };
-    el.append(b);
+    list.append(b);
   });
+  if (opts.blocks && !edTouch()) cap("Enter to add  ·  Esc to hide");
   document.body.append(el);
-  const below = rect.bottom + 6, h = el.offsetHeight, vv = window.visualViewport;
-  const room = (vv ? vv.height + vv.offsetTop : innerHeight) - below;
-  el.style.setProperty("top", (room < h && rect.top > h ? rect.top - h - 6 : below) + "px");
-  el.style.setProperty("left", Math.max(8, Math.min(rect.left, innerWidth - el.offsetWidth - 8)) + "px");
-  ED.pop = { el, items, at: 0, input };
+  const vv = window.visualViewport;
+  if (opts.blocks && edTouch()) {
+    // Over the formatting bar, which sits on the keyboard.
+    const bar = document.getElementById("ed-bar");
+    el.classList.add("sheet");
+    el.style.setProperty("bottom", (vv ? Math.max(0, innerHeight - vv.height - vv.offsetTop) : 0) + (bar && !bar.hidden ? bar.offsetHeight : 0) + 6 + "px");
+  } else {
+    const below = rect.bottom + 6, h = el.offsetHeight;
+    const room = (vv ? vv.height + vv.offsetTop : innerHeight) - below;
+    el.style.setProperty("top", (room < h && rect.top > h ? rect.top - h - 6 : below) + "px");
+    el.style.setProperty("left", Math.max(8, Math.min(rect.left, innerWidth - el.offsetWidth - 8)) + "px");
+  }
+  ED.pop = { el, list, items, at: 0, input, hide: opts.hide, stick: opts.stick };
+}
+
+// Marks one of the list's rows as the one Enter takes.
+function edPopPick(i) {
+  const p = ED.pop;
+  p.at = i;
+  [...p.list.children].forEach((b, k) => b.setAttribute("aria-selected", String(k === i)));
+  p.list.children[i].scrollIntoView({ block: "nearest" });
 }
 
 function edPopHide(input) {
@@ -901,14 +848,15 @@ function edPopKey(e) {
   const p = ED.pop;
   if (!p) return false;
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-    p.at = (p.at + (e.key === "ArrowDown" ? 1 : p.items.length - 1)) % p.items.length;
-    [...p.el.children].forEach((b, i) => b.setAttribute("aria-selected", String(i === p.at)));
+    edPopPick((p.at + (e.key === "ArrowDown" ? 1 : p.items.length - 1)) % p.items.length);
   } else if (e.key === "Enter" || e.key === "Tab") {
     const it = p.items[p.at];
     edPopHide();
     it.pick();
-  } else if (e.key === "Escape") edPopHide();
-  else return false;
+  } else if (e.key === "Escape") {
+    if (p.hide) p.hide();
+    edPopHide();
+  } else return false;
   e.preventDefault();
   return true;
 }
@@ -917,9 +865,10 @@ function edSuggest() {
   if (!ED.root || !ED.focused || !S.note) return edPopHide(ED.root);
   const s = edGetSel();
   if (!s || !s.collapsed) return edPopHide(ED.root);
+  const at = edAbs(s.l1, s.o1);
+  if (ED.pop && ED.pop.stick === at) return;
   const before = ED.lines[s.l1].slice(0, s.o1);
-  const r = getSelection().getRangeAt(0).getBoundingClientRect();
-  const rect = r.height ? r : ED.root.children[s.l1].getBoundingClientRect();
+  const rect = edCaretRect(s);
   let m;
   if ((m = /\[\[([^\[\]|#]*)$/.exec(before))) {
     const q = m[1].toLowerCase();
@@ -941,7 +890,150 @@ function edSuggest() {
     const got = edVaultTags().filter((t) => t.toLowerCase().startsWith(q) && t.toLowerCase() !== q).slice(0, 8);
     return edPopShow(ED.root, got.map((t) => ({ label: "#" + t, pick: () => edReplace(s.l1, s.o1 - m[1].length, s.l1, s.o1, t + " ", "edit") })), rect);
   }
+  // The slash menu: "/" at the start of a line or after a space, narrowed by what's typed after it.
+  const slash = mdSlashTyping(ED.lines.join("\n"), at);
+  if (!slash) ED.slashHide = null;
+  else if (ED.slashHide !== slash[0]) return edPopShow(ED.root, edBlockItems(slash[1], slash[0], at), rect, { blocks: true, hide: () => (ED.slashHide = slash[0]) });
   edPopHide(ED.root);
+}
+
+function edCaretRect(s) {
+  const r = getSelection().getRangeAt(0).getBoundingClientRect();
+  return r.height ? r : ED.root.children[s.l1].getBoundingClientRect();
+}
+
+// --- Blocks --------------------------------------------------------------------------------------
+
+// Super todos are offered where the Todos app is on, and carry the vault's first todo tag.
+const edSuperTodos = () => appsShown().some((a) => a.id === "todos");
+const edTodoTag = () => todoTags()[0] || "task";
+
+// The slash menu's rows for what's typed, each putting its block in from start to end.
+function edBlockItems(query, start, end) {
+  return mdSlashMatches(query, edSuperTodos()).map((i) => ({ label: i.label, mark: i.mark, hint: i.hint, pick: () => edSlash(start, end, i.kind) }));
+}
+
+// Puts a block in where the "/words" from start to end are (or at the cursor, when they're the same).
+function edSlash(start, end, kind) {
+  edSnap("edit");
+  const d = new Date();
+  const today = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  const [text, cur] = mdSlashApply(ED.lines.join("\n"), start, end, kind, edTodoTag(), today);
+  ED.lines = text.split("\n");
+  ED.slashHide = null;
+  edPaint();
+  const p = edAt(cur);
+  edSetSel(p.l, p.o);
+  edActive();
+  edChanged();
+  edSuggest();
+}
+
+// Add Block on the bar: the slash menu at the cursor, with no "/" typed.
+function edBlocksMenu() {
+  if (ED.pop && ED.pop.stick != null) return edPopHide();
+  const s = edGetSel();
+  if (!s) return;
+  if (!s.collapsed) edSetSel(s.l2, s.o2);
+  const at = edAbs(s.l2, s.o2);
+  edPopShow(ED.root, edBlockItems("", at, at), edCaretRect(s), { blocks: true, stick: at });
+}
+
+// Shift+Ctrl+T: the line at the cursor becomes a super todo.
+function edSuper() {
+  const s = edGetSel();
+  if (!s || !edSuperTodos()) return;
+  const line = mdSuperTodo(ED.lines[s.l1], edTodoTag());
+  if (line === ED.lines[s.l1]) return;
+  edSnap("edit");
+  ED.lines[s.l1] = line;
+  edPaintLine(s.l1);
+  // The cursor goes after its words, before the tags; with no words yet, at the line's end.
+  const it = mdTodo(line);
+  edSetSel(s.l1, it.words.length ? it.indent.length + 6 + it.words.join(" ").length : line.length);
+  edActive();
+  edChanged();
+}
+
+// Moves lines a to b to just before line gap, as dragging the handle does in Rivet Notes.
+function edMoveTo(a, b, gap, keep) {
+  const first = ED.lines[a];
+  const text = mdMoveBlock(ED.lines.join("\n"), a, b, gap);
+  if (text == null) return;
+  edSnap("edit");
+  ED.lines = text.split("\n");
+  edPaint();
+  let at = gap > b ? gap - (b - a + 1) : gap;
+  if (ED.lines[at] !== first) at--;
+  if (ED.focused) edSetSel(at + keep.l, keep.o);
+  edActive();
+  edChanged();
+}
+
+// Move Up and Move Down: the block at the cursor goes past the block beside it.
+function edMove(dir) {
+  const s = edGetSel();
+  if (!s) return;
+  const body = ED.lines.join("\n");
+  const [a, b] = mdBlockAt(body, s.l1);
+  const gap = mdMoveGap(body, a, b, dir);
+  if (gap != null) edMoveTo(a, b, gap, { l: 0, o: s.o1 });
+}
+
+// The line at a height on the page, or the nearest one.
+function edLineAt(y) {
+  const kids = ED.root.children;
+  let lo = 0, hi = kids.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (kids[mid].getBoundingClientRect().bottom <= y) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// The handle in the margin follows the line under the pointer.
+function edGripAt(e) {
+  const grip = document.getElementById("ed-grip");
+  if (!grip || !ED.root) return;
+  const r = ED.root.getBoundingClientRect();
+  if (e.pointerType === "touch" || !e.target.closest || !e.target.closest(".edwrap") || e.clientY < r.top || e.clientY > r.bottom) return void (grip.hidden = true);
+  if (e.target.closest("#ed-grip")) return;
+  const el = ED.root.children[(ED.gripLine = edLineAt(e.clientY))];
+  grip.hidden = false;
+  grip.style.setProperty("top", el.offsetTop + Math.max(0, (Math.min(el.offsetHeight, 44) - 24) / 2) + "px");
+}
+
+// Dragging the handle: the block's lines dim, and a line shows where they'd go.
+function edDragMove(e) {
+  const d = ED.drag, kids = ED.root.children, drop = document.getElementById("ed-drop");
+  if (!d.on && Math.abs(e.clientY - d.y) < 4) return;
+  if (!d.on) {
+    d.on = true;
+    for (let i = d.a; i <= d.b; i++) kids[i].classList.add("moving");
+    document.body.classList.add("ed-dragging");
+  }
+  const n = edLineAt(e.clientY), r = kids[n].getBoundingClientRect();
+  const gap = e.clientY < r.top + r.height / 2 ? n : mdBlockAt(ED.lines.join("\n"), n)[1] + 1;
+  d.gap = gap >= d.a && gap <= d.b + 1 ? null : gap;
+  drop.hidden = d.gap == null;
+  if (d.gap != null) drop.style.setProperty("top", (gap < kids.length ? kids[gap].offsetTop : kids[kids.length - 1].offsetTop + kids[kids.length - 1].offsetHeight) - 1 + "px");
+  const sc = document.getElementById("note"), sr = sc.getBoundingClientRect();
+  if (e.clientY < sr.top + 40) sc.scrollTop -= 14;
+  else if (e.clientY > sr.bottom - 40) sc.scrollTop += 14;
+}
+
+function edDragEnd() {
+  const d = ED.drag;
+  if (!d) return;
+  ED.drag = null;
+  document.body.classList.remove("ed-dragging");
+  const drop = document.getElementById("ed-drop"), grip = document.getElementById("ed-grip");
+  if (drop) drop.hidden = true;
+  if (ED.root) for (const el of ED.root.querySelectorAll(".moving")) el.classList.remove("moving");
+  if (!d.on || d.gap == null) return;
+  if (grip) grip.hidden = true;
+  edMoveTo(d.a, d.b, d.gap, { l: 0, o: 0 });
 }
 
 // --- Links and pictures ----------------------------------------------------------------------
@@ -1020,15 +1112,34 @@ function edScreen() {
   const ro = readOnly(n.vault);
   const back = S.wide ? "" : '<button class="btn ghost icon tall back" data-act="note-back" aria-label="Back">' + I("back") + "</button>";
   const folder = vaultName(n.vault) + (n.path.includes("/") ? " › " + n.path.slice(0, n.path.lastIndexOf("/")) : "");
-  const head = '<header class="top">' + back + '<h1 class="titles"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(folder) + '</span></h1><span class="edstate" id="ed-state" role="status"></span></header>';
+  // With a mouse the formatting bar heads the note, always there. With touch it sits on the keyboard
+  // while writing, and a pencil in the header starts writing.
+  const inline = !edTouch();
+  const write = ro ? '<span class="chip">To read</span>' : inline ? "" : '<button type="button" class="btn ghost icon tall" data-ed="write" aria-label="Edit Note" title="Edit Note">' + I("edit") + "</button>";
+  const head = '<header class="top">' + back + '<h1 class="titles"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(folder) + '</span></h1><span class="edstate" id="ed-state" role="status"></span>' + write + "</header>";
   if (n.text == null) return head + offlineBanner() + '<div class="scroll" id="note"><div class="empty"><div class="spin"></div></div></div>';
   const copy = '<div class="banner info" id="ed-copy" role="status" hidden>' + I("info") + '<div class="grow">Changed here and on another device, so both copies were kept. Keep what you want from each copy, then delete it.</div><button class="btn" data-act="ed-copy">Open the Copy</button></div>';
   const bar = ro
     ? ""
-    : '<div class="edbar" id="ed-bar" role="toolbar" aria-label="Formatting" hidden>' +
-      [["bold", "bold", "Bold"], ["list", "list", "List"], ["task", "task", "Task"], ["link", "link", "Link"], ["pic", "pic", "Picture"], ["undo", "undo", "Undo"], ["redo", "redo", "Redo"]].map(([k, icon, label]) => '<button type="button" data-ed="' + k + '" aria-label="' + label + '" title="' + label + '">' + I(icon) + "</button>").join("") +
+    : '<div class="edbar' + (inline ? " inline" : "") + '" id="ed-bar" role="toolbar" aria-label="Formatting"' + (inline ? "" : " hidden") + ">" +
+      [["blocks", "plus", "Add Block"], ["bold", "bold", "Bold"], ["list", "list", "Bulleted List"], ["task", "task", "Todo List"], ["indent", "indent", "Indent"], ["outdent", "outdent", "Outdent"], ["up", "arrow-up", "Move Up"], ["down", "arrow-down", "Move Down"], ["link", "link", "Link"], ["pic", "pic", "Picture"], ["undo", "undo", "Undo"], ["redo", "redo", "Redo"]].map(([k, icon, label]) => '<button type="button" data-ed="' + k + '" aria-label="' + label + '" title="' + label + '">' + I(icon) + "</button>").join("") +
       '<input type="file" id="ed-file" accept="image/*" multiple hidden></div>';
-  return head + offlineBanner() + copy + '<div class="scroll" id="note"><div class="edwrap"><div class="ed-props" id="ed-props" hidden></div><div class="ed" id="ed" role="textbox" aria-multiline="true" aria-label="' + esc(noteTitle(n)) + '"' + (ro ? "" : ' contenteditable="true" spellcheck="true" autocapitalize="sentences"') + "></div></div><div class=\"gap\"></div></div>" + bar;
+  return head + offlineBanner() + copy + (inline ? bar : "") + '<div class="scroll" id="note"><div class="edwrap"><div class="ed-props" id="ed-props" hidden></div><div class="ed" id="ed" role="textbox" aria-multiline="true" aria-label="' + esc(noteTitle(n)) + '"' + (ro ? "" : ' contenteditable="true" spellcheck="true" autocapitalize="sentences"') + "></div>" + (inline && !ro ? '<div class="ed-grip" id="ed-grip" title="Drag to move" hidden>' + I("grip", "sm") + '</div><div class="ed-drop" id="ed-drop" hidden></div>' : "") + "</div><div class=\"gap\"></div></div>" + (inline ? "" : bar);
+}
+
+// A touch screen, where a keyboard covers part of the page while writing.
+const edTouch = () => matchMedia("(pointer: coarse)").matches;
+
+// Starts writing at the end of the note, without moving the page until something is typed.
+function edWrite() {
+  if (!ED.root || !S.note || readOnly(S.note.vault)) return;
+  const l = ED.lines.length - 1;
+  ED.focused = true;
+  ED.sel = { l1: l, o1: ED.lines[l].length };
+  ED.root.focus({ preventScroll: true });
+  edSetSel(l, ED.lines[l].length);
+  edActive();
+  edBarPlace();
 }
 
 // The note open shows the text just read from the server, unless what's here isn't sent yet.
@@ -1067,6 +1178,9 @@ function edMount() {
   if (!el || !S.note || S.note.text == null) return (ED.root = null);
   edLoad(S.note);
   ED.root = el;
+  ED.drag = ED.gripLine = null;
+  // The todo tag a super todo carries comes with the vault's todos.
+  if (!TD.data && !readOnly(S.note.vault)) loadTodos().catch(() => {});
   edPaint();
   edProps();
   edStatus();
@@ -1078,11 +1192,12 @@ function edMount() {
   } else ED.focused = false;
 }
 
-// Where the formatting bar sits: just above the keyboard on a phone.
+// Where the formatting bar sits with touch: just above the keyboard, while writing.
 function edBarPlace() {
   const bar = document.getElementById("ed-bar");
   if (!bar) return;
-  const show = ED.focused && (!S.wide || matchMedia("(pointer: coarse)").matches);
+  if (bar.classList.contains("inline")) return;
+  const show = ED.focused;
   bar.hidden = !show;
   document.body.classList.toggle("editing", show);
   if (!show) return;
@@ -1092,7 +1207,12 @@ function edBarPlace() {
 }
 
 function edBarAct(k) {
+  if (k === "write") return edWrite();
   if (k === "undo" || k === "redo") return edUndo(k === "redo");
+  if (!ED.focused) edWrite();
+  if (k === "blocks") return edBlocksMenu();
+  if (k === "indent" || k === "outdent") return edIndent(k === "outdent");
+  if (k === "up" || k === "down") return edMove(k === "up" ? -1 : 1);
   if (k === "pic") return document.getElementById("ed-file").click();
   edFormat({ bold: "bold", list: "bullet", task: "task", link: "link" }[k]);
 }
@@ -1131,7 +1251,18 @@ edHost.addEventListener("focusout", (e) => {
   }, 120);
 });
 
+edHost.addEventListener("pointermove", (e) => (ED.drag ? edDragMove(e) : edGripAt(e)));
+edHost.addEventListener("pointerup", edDragEnd);
+edHost.addEventListener("pointercancel", edDragEnd);
+
 edHost.addEventListener("pointerdown", (e) => {
+  const grip = e.target.closest && e.target.closest("#ed-grip");
+  if (grip && ED.root && ED.gripLine != null && ED.gripLine < ED.lines.length) {
+    e.preventDefault();
+    const [a, b] = mdBlockAt(ED.lines.join("\n"), ED.gripLine);
+    ED.drag = { a, b, y: e.clientY, on: false, gap: null };
+    return grip.setPointerCapture(e.pointerId);
+  }
   const b = e.target.closest && e.target.closest("[data-ed]");
   if (b) e.preventDefault();
   const ln = e.target.closest && e.target.closest(".ed > .el");
@@ -1224,6 +1355,10 @@ edHost.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   const by = { b: "bold", i: "italic", e: "code", k: "link" }[k];
   if (by && !e.shiftKey) return e.preventDefault(), edFormat(by);
+  const head = { Digit1: "h1", Digit2: "h2", Digit3: "h3", Digit0: "h0" }[e.code];
+  if (head && !e.shiftKey && !e.altKey) return e.preventDefault(), edFormat(head);
+  if (e.shiftKey && k === "e") return e.preventDefault(), edFormat("codeblock");
+  if (e.shiftKey && k === "t" && edSuperTodos()) return e.preventDefault(), edSuper();
   if (e.shiftKey && (e.code === "Digit8" || e.code === "Digit7" || e.code === "Digit9" || k === "x" || k === "q")) return e.preventDefault(), edFormat({ Digit8: "bullet", Digit7: "number", Digit9: "task" }[e.code] || (k === "x" ? "strike" : "quote"));
   if (k === "enter") return e.preventDefault(), edFormat("tick");
   if (k === "z" || k === "y") return e.preventDefault(), edUndo(k === "y" || e.shiftKey);

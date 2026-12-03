@@ -1,0 +1,2 @@
+- **Retro is calmer.** Borders in Retro are now a thin, quiet line, and the hard shadows are gone from bubbles, fields, panes and rows. The ink outline stays on the buttons you act with, the section stickers and cards waiting on you, so Retro still reads as Retro with less shouting.
+- **Todos in Retro are plainer.** The groups, tags and vault button are plain pills, todo cards keep their colored priority edge without a heavy outline, and only the section labels stay as stickers.
