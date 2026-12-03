@@ -1,34 +1,84 @@
 "use strict";
-// Preferences, behind the cog: the apps that show, devices, people, shares, providers, app
-// passwords, the start page, AI agents, activity, the look and the server. Each page draws itself
-// into #page from the same /api/v1 routes, and draws itself again after each change, from P.
+// Preferences, behind the cog: the look and devices, then your data (the apps that show, app
+// passwords, the start page and shares), then AI (providers, integrations and AI access), then the
+// server (people, activity and about). Each page draws itself into #page from the same /api/v1
+// routes, and draws itself again after each change, from P.
 // The rest of the app redraws around it and leaves it as it is.
 
 // What the open page is in the middle of: a form open, something made and shown once, a
 // question asked before a button acts, a row being changed, and the last error.
 let P = { form: "", made: null, sure: "", edit: "", error: "", pairing: null, fresh: "", auditAll: false };
 
+// The pages, in the sidebar's sections, each with words a search finds it by besides its name.
+// A page someone can't use isn't listed, and a section left with none gets no heading.
+const SECTIONS = [["you", "You"], ["data", "Your data"], ["ai", "AI"], ["server", "Server"]];
+
 function pages() {
   const g = guest(), full = S.me.device.scope === "full";
   return [
-    ["apps", "Apps", "grid", !g],
-    ["devices", "Devices", "computer", true],
-    ["people", "People", "people", true],
-    ["shares", "Shares", "share", true],
-    ["providers", "Providers", "spark", full && !g],
-    ["integrations", "Integrations", "link", !g],
-    ["dav", "Calendars and contacts", "cal", !g || S.lent.includes("calendar") || S.lent.includes("contacts")],
-    ["start", "Start page", "globe", !g],
-    ["agents", "AI access", "key", !g],
-    ["activity", "Activity", "clock", true],
-    ["look", "Look", "palette", true],
-    ["about", "About", "info", true],
+    ["look", "Look", "palette", true, "you", "theme dark light colors palette accent wallpaper retro modern style"],
+    ["devices", "Devices", "computer", true, "you", "pair phone computer browser code sign out forget"],
+    ["apps", "Apps", "grid", !g, "data", "sync notes calendar bookmarks todos rivets show hide"],
+    ["dav", "Calendars and contacts", "cal", !g || S.lent.includes("calendar") || S.lent.includes("contacts"), "data", "caldav carddav app password davx5 thunderbird sync"],
+    ["start", "Start page", "globe", !g, "data", "bookmarks home page browser link"],
+    ["shares", "Shares", "share", true, "data", "share vault room calendar address book bookmark group teammate guest"],
+    ["providers", "Providers", "spark", full && !g, "ai", "claude codex grok install sign in"],
+    ["integrations", "Integrations", "link", !g, "ai", "tools mcp 1password composio activepieces keys"],
+    ["agents", "AI access", "key", !g, "ai", "agents mcp token chatgpt claude rivets read notes calendar bookmarks"],
+    ["people", "People", "people", true, "server", "teammates invite guests owner admin storage limits"],
+    ["activity", "Activity", "clock", true, "server", "audit log history"],
+    ["about", "About", "info", true, "server", "version server"],
   ].filter((p) => p[3]);
 }
 
+// The page Preferences opens on in a wide window: Apps, or Devices for a guest.
+const firstPage = () => (pages().some((p) => p[0] === "apps") ? "apps" : "devices");
+
+// A page the search finds: every word typed starts a word of its name or its other words.
+function pageFound(p, q) {
+  const words = (p[1] + " " + p[5]).toLowerCase().split(/\s+/);
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((t) => words.some((w) => w.startsWith(t)));
+}
+
+// The sidebar: the search, then each section's heading and its pages; what the search doesn't
+// find is hidden rather than left out, so typing never redraws the field.
+function prefsNav(list) {
+  const q = S.prefsQuery || "";
+  const item = (p) => '<button class="item" data-act="page" data-page="' + p[0] + '" aria-current="' + (S.wide && S.page === p[0]) + '"' + (pageFound(p, q) ? "" : " hidden") + ">" + I(p[2]) + '<span class="grow ttl">' + p[1] + "</span></button>";
+  const sections = SECTIONS.map(([id, label]) => {
+    const mine = list.filter((p) => p[4] === id);
+    if (!mine.length) return "";
+    return '<div class="pnav-sec" data-sec="' + id + '"' + (mine.some((p) => pageFound(p, q)) ? "" : " hidden") + '><div class="pnav-hd" role="heading" aria-level="2">' + label + "</div>" + mine.map(item).join("") + "</div>";
+  }).join("");
+  const none = '<p class="pnav-none muted small"' + (list.some((p) => pageFound(p, q)) ? " hidden" : "") + ">No page matches that.</p>";
+  return '<div class="pnav-find"><input class="input" type="search" id="pnav-find" placeholder="Search Preferences" aria-label="Search Preferences" autocomplete="off" value="' + esc(q) + '"></div><nav class="pnav">' + sections + none + "</nav>";
+}
+
+// Typing in the search shows only the pages it finds; Enter opens the first, Escape clears it.
+function filterPages(q) {
+  S.prefsQuery = q;
+  const list = pages();
+  for (const el of document.querySelectorAll(".pnav [data-page]")) el.hidden = !pageFound(list.find((p) => p[0] === el.dataset.page), q);
+  for (const sec of document.querySelectorAll(".pnav-sec")) sec.hidden = !sec.querySelector("[data-page]:not([hidden])");
+  const none = document.querySelector(".pnav-none");
+  if (none) none.hidden = list.some((p) => pageFound(p, q));
+}
+
+document.addEventListener("input", (e) => e.target.id === "pnav-find" && filterPages(e.target.value));
+document.addEventListener("keydown", (e) => {
+  if (e.target.id !== "pnav-find") return;
+  if (e.key === "Escape" && e.target.value) {
+    e.target.value = "";
+    filterPages("");
+  } else if (e.key === "Enter") {
+    const first = document.querySelector(".pnav [data-page]:not([hidden])");
+    if (first) openPage(first.dataset.page);
+  }
+});
+
 function prefsScreen() {
   const list = pages();
-  const nav = '<nav class="pnav">' + list.map(([id, label, icon]) => '<button class="item" data-act="page" data-page="' + id + '" aria-current="' + (S.wide && S.page === id) + '">' + I(icon) + '<span class="grow ttl">' + label + "</span></button>").join("") + "</nav>";
+  const nav = prefsNav(list);
   const page = list.find((p) => p[0] === S.page);
   const body = '<div class="scroll" id="prefs"><div id="page" class="prefs"></div><div class="gap"></div></div>';
   if (S.wide) return '<div class="split"><aside class="pane side">' + bar("Preferences", S.me.person.name) + '<div class="scroll" id="prefs-nav"><div class="gap-s"></div>' + nav + '</div></aside><section class="pane">' + bar(page ? page[1] : "") + offlineBanner() + body + "</section></div>";

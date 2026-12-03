@@ -1,0 +1,1 @@
+- Preferences groups its pages under You, Your data, AI and Server, on a phone too, and a search at the top finds a page by its name or by what's on it.
