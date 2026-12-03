@@ -675,34 +675,34 @@ function integrationRow(x, e, keys) {
 PAGES.integrations = async (box) => {
   const got = await api("GET", "/api/v1/integrations");
   const entries = Object.fromEntries(got.catalog.map((e) => [e.id, e]));
-  box.append(intro("", "What your Rivets on this server can reach: they use each one through their tools, and ask you before a change."));
-  if (got.key_problem) box.append(h("div", { class: "banner", role: "alert" }, [h("span", { html: I("lock") }), h("div", { class: "grow", text: got.key_problem }), full() && got.keys ? sureBtn("forget-keys", "Forget Old Keys", "Forget Every Key", () => api("DELETE", "/api/v1/integration-keys")) : null]));
-  else if (!got.keys) box.append(h("div", { class: "banner", role: "status", html: I("info") + '<div class="grow">This server can\'t keep keys, because its owner hasn\'t set RIVET_CLOUD_SECRET_KEY. Integrations without a key still work.</div>' }));
+  put(box, intro("", "What your Rivets on this server can reach: they use each one through their tools, and ask you before a change."));
+  if (got.key_problem) put(box, h("div", { class: "banner", role: "alert" }, [h("span", { html: I("lock") }), h("div", { class: "grow", text: got.key_problem }), full() && got.keys ? sureBtn("forget-keys", "Forget Old Keys", "Forget Every Key", () => api("DELETE", "/api/v1/integration-keys")) : null]));
+  else if (!got.keys) put(box, h("div", { class: "banner", role: "status", html: I("info") + '<div class="grow">This server can\'t keep keys, because its owner hasn\'t set RIVET_CLOUD_SECRET_KEY. Integrations without a key still work.</div>' }));
   const keyFor = P.form.startsWith("key:") && got.added.find((x) => "key:" + x.id === P.form);
   if (keyFor) {
     const e = entries[keyFor.entry];
     const key = input({ type: "password", placeholder: e.key, required: true });
-    box.append(form(e.key + " for " + keyFor.name, e.key_help, [field(e.key, key, "Saved on your Rivet Cloud server, encrypted. Your Rivets never see it, and it isn't in any chat.")], "Save Key", () => api("PUT", "/api/v1/integrations/" + encodeURIComponent(keyFor.id) + "/secret", { key: key.value })));
+    put(box, form(e.key + " for " + keyFor.name, e.key_help, [field(e.key, key, "Saved on your Rivet Cloud server, encrypted. Your Rivets never see it, and it isn't in any chat.")], "Save Key", () => api("PUT", "/api/v1/integrations/" + encodeURIComponent(keyFor.id) + "/secret", { key: key.value })));
   }
   const adding = P.form.startsWith("add:") && entries[P.form.slice(4)];
   if (adding) {
     const name = input({ placeholder: "Home Assistant", required: true });
     const address = input({ type: "url", placeholder: "https://", required: true });
-    box.append(form("Add " + adding.name, adding.about, [field("Name", name), field("Address", address, "The MCP server's address, starting with https://.")], "Add Integration", async () => {
+    put(box, form("Add " + adding.name, adding.about, [field("Name", name), field("Address", address, "The MCP server's address, starting with https://.")], "Add Integration", async () => {
       const x = await api("POST", "/api/v1/integrations", { entry: adding.id, name: name.value, address: address.value });
       if (adding.key && got.keys) setTimeout(() => ((P.form = "key:" + x.id), showPage()));
     }));
   }
-  if (got.added.length) box.append(heading("Added", 1));
-  box.append(list(got.added.map((x) => integrationRow(x, entries[x.entry], got.keys))));
+  if (got.added.length) put(box, heading("Added", 1));
+  put(box, list(got.added.map((x) => integrationRow(x, entries[x.entry], got.keys))));
   const free = got.catalog.filter((e) => e.here && (e.asks_address || !got.added.some((x) => x.entry === e.id)));
-  if (free.length) box.append(heading("Library", 2));
-  box.append(list(free.map((e) => row("link", e.name, chip(INT_HOW[e.auth] || ""), e.about, full() ? btn("Add", "", () => act(async () => {
+  if (free.length) put(box, heading("Library", 2));
+  put(box, list(free.map((e) => row("link", e.name, chip(INT_HOW[e.auth] || ""), e.about, full() ? btn("Add", "", () => act(async () => {
     if (e.asks_address) return (P.form = "add:" + e.id);
     const x = await api("POST", "/api/v1/integrations", { entry: e.id });
     if (e.key && got.keys) P.form = "key:" + x.id;
   })) : null))));
-  box.append(intro("", full() ? "Integrations you sign in to, such as Google Calendar, are added in Riveting on a computer, and work for the Rivets there." : "Add and change integrations on a computer."));
+  put(box, intro("", full() ? "Integrations you sign in to, such as Google Calendar, are added in Riveting on a computer, and work for the Rivets there." : "Add and change integrations on a computer."));
 };
 
 // Activity: who did what on the server, never what anyone wrote.
