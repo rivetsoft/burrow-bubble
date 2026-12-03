@@ -1,0 +1,1 @@
+- The Integrations page and the card that asks before a change show each service's own mark on its tile, as Riveting does.
