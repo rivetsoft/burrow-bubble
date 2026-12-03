@@ -1,0 +1,3 @@
+- **A note opens ready to type in.** With a mouse, the cursor is already in the note you open and the formatting bar sits over it. On a phone, the pencil in the note's header starts writing, and so does a tap in the text. Before, a note looked like a page to read, with nothing saying it could be changed.
+- **Todo works on an empty line.** The formatting bar's Todo button starts a todo there.
+- **A note shared to read says so.** Its header shows To read.

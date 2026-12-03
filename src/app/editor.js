@@ -578,7 +578,8 @@ function mdFormat(t, a, b, kind) {
     if ((m = /^> ?/.exec(r))) return [ind, m[0].length, "quote"];
     return [ind, 0, ""];
   };
-  const all = lines.every((l) => !l.trim() || marker(l)[2] === kind);
+  // Every line that has words is this kind already, so the marks come off. An empty line takes the mark.
+  const all = lines.some((l) => l.trim()) && lines.every((l) => !l.trim() || marker(l)[2] === kind);
   let shiftA = 0, shiftB = 0, pos = ls;
   const out = lines.map((l, k) => {
     const [ind, len, what] = marker(l);
@@ -1020,15 +1021,34 @@ function edScreen() {
   const ro = readOnly(n.vault);
   const back = S.wide ? "" : '<button class="btn ghost icon tall back" data-act="note-back" aria-label="Back">' + I("back") + "</button>";
   const folder = vaultName(n.vault) + (n.path.includes("/") ? " › " + n.path.slice(0, n.path.lastIndexOf("/")) : "");
-  const head = '<header class="top">' + back + '<h1 class="titles"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(folder) + '</span></h1><span class="edstate" id="ed-state" role="status"></span></header>';
+  // With a mouse the formatting bar heads the note, always there. With touch it sits on the keyboard
+  // while writing, and a pencil in the header starts writing.
+  const inline = !edTouch();
+  const write = ro ? '<span class="chip">To read</span>' : inline ? "" : '<button type="button" class="btn ghost icon tall" data-ed="write" aria-label="Edit Note" title="Edit Note">' + I("edit") + "</button>";
+  const head = '<header class="top">' + back + '<h1 class="titles"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(folder) + '</span></h1><span class="edstate" id="ed-state" role="status"></span>' + write + "</header>";
   if (n.text == null) return head + offlineBanner() + '<div class="scroll" id="note"><div class="empty"><div class="spin"></div></div></div>';
   const copy = '<div class="banner info" id="ed-copy" role="status" hidden>' + I("info") + '<div class="grow">Changed here and on another device, so both copies were kept. Keep what you want from each copy, then delete it.</div><button class="btn" data-act="ed-copy">Open the Copy</button></div>';
   const bar = ro
     ? ""
-    : '<div class="edbar" id="ed-bar" role="toolbar" aria-label="Formatting" hidden>' +
-      [["bold", "bold", "Bold"], ["list", "list", "List"], ["task", "task", "Task"], ["link", "link", "Link"], ["pic", "pic", "Picture"], ["undo", "undo", "Undo"], ["redo", "redo", "Redo"]].map(([k, icon, label]) => '<button type="button" data-ed="' + k + '" aria-label="' + label + '" title="' + label + '">' + I(icon) + "</button>").join("") +
+    : '<div class="edbar' + (inline ? " inline" : "") + '" id="ed-bar" role="toolbar" aria-label="Formatting"' + (inline ? "" : " hidden") + ">" +
+      [["bold", "bold", "Bold"], ["list", "list", "List"], ["task", "task", "Todo"], ["link", "link", "Link"], ["pic", "pic", "Picture"], ["undo", "undo", "Undo"], ["redo", "redo", "Redo"]].map(([k, icon, label]) => '<button type="button" data-ed="' + k + '" aria-label="' + label + '" title="' + label + '">' + I(icon) + "</button>").join("") +
       '<input type="file" id="ed-file" accept="image/*" multiple hidden></div>';
-  return head + offlineBanner() + copy + '<div class="scroll" id="note"><div class="edwrap"><div class="ed-props" id="ed-props" hidden></div><div class="ed" id="ed" role="textbox" aria-multiline="true" aria-label="' + esc(noteTitle(n)) + '"' + (ro ? "" : ' contenteditable="true" spellcheck="true" autocapitalize="sentences"') + "></div></div><div class=\"gap\"></div></div>" + bar;
+  return head + offlineBanner() + copy + (inline ? bar : "") + '<div class="scroll" id="note"><div class="edwrap"><div class="ed-props" id="ed-props" hidden></div><div class="ed" id="ed" role="textbox" aria-multiline="true" aria-label="' + esc(noteTitle(n)) + '"' + (ro ? "" : ' contenteditable="true" spellcheck="true" autocapitalize="sentences"') + "></div></div><div class=\"gap\"></div></div>" + (inline ? "" : bar);
+}
+
+// A touch screen, where a keyboard covers part of the page while writing.
+const edTouch = () => matchMedia("(pointer: coarse)").matches;
+
+// Starts writing at the end of the note, without moving the page until something is typed.
+function edWrite() {
+  if (!ED.root || !S.note || readOnly(S.note.vault)) return;
+  const l = ED.lines.length - 1;
+  ED.focused = true;
+  ED.sel = { l1: l, o1: ED.lines[l].length };
+  ED.root.focus({ preventScroll: true });
+  edSetSel(l, ED.lines[l].length);
+  edActive();
+  edBarPlace();
 }
 
 // The note open shows the text just read from the server, unless what's here isn't sent yet.
@@ -1078,11 +1098,12 @@ function edMount() {
   } else ED.focused = false;
 }
 
-// Where the formatting bar sits: just above the keyboard on a phone.
+// Where the formatting bar sits with touch: just above the keyboard, while writing.
 function edBarPlace() {
   const bar = document.getElementById("ed-bar");
   if (!bar) return;
-  const show = ED.focused && (!S.wide || matchMedia("(pointer: coarse)").matches);
+  if (bar.classList.contains("inline")) return;
+  const show = ED.focused;
   bar.hidden = !show;
   document.body.classList.toggle("editing", show);
   if (!show) return;
@@ -1092,7 +1113,9 @@ function edBarPlace() {
 }
 
 function edBarAct(k) {
+  if (k === "write") return edWrite();
   if (k === "undo" || k === "redo") return edUndo(k === "redo");
+  if (!ED.focused) edWrite();
   if (k === "pic") return document.getElementById("ed-file").click();
   edFormat({ bold: "bold", list: "bullet", task: "task", link: "link" }[k]);
 }
