@@ -437,6 +437,7 @@ function rvDuration(s) {
 // A Rivet's request to the person. A computer can give the key here; a provider that isn't
 // installed or signed in is fixed on the Providers page.
 function rvAsk(r, ask) {
+  if (ask.kind === "integration") return integrationCard(ask);
   let acts = '<button class="btn ghost small" data-act="dismiss" data-rivet="' + esc(r.id) + '">Dismiss</button>';
   let form = "";
   if (computer() && ask.kind === "token") form = '<form class="row rv-token" data-rivet="' + esc(r.id) + '"><input class="input" id="rv-token" type="password" autocomplete="off" placeholder="API key" aria-label="API key" value="' + esc(RV.token || "") + '"><button class="btn accent">Give Key</button></form>';

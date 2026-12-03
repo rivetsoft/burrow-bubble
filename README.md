@@ -387,7 +387,9 @@ The build has the same needs (about 4 GB of RAM, many minutes), so build it some
 the server, then copy the program over. `rivet-cloud --help` lists the commands. `RIVET_CLOUD_DATA`
 and `RIVET_CLOUD_LISTEN` do what `--data` and `--listen` do. `RIVET_CLOUD_ATTACHMENT_MB` sets the
 biggest file a message to a Rivet may carry (25 MB unless you set it; in Coolify, under
-Environment Variables).
+Environment Variables). `RIVET_CLOUD_SECRET_KEY`, at least 16 characters, is the key the server
+encrypts integration keys with; without it, integrations that need a key can't be added. Keep it
+out of the data folder, and keep it the same: a new one can't open the keys already kept.
 
 Behind Caddy or another proxy, add `--trusted-proxies 1` (or `RIVET_CLOUD_TRUSTED_PROXIES=1`) so a
 wrong pairing code locks out the client's address and not the proxy's, which is everyone's. Leave

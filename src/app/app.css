@@ -724,6 +724,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .rv-inner { margin: 4px 0 4px 52px; padding-left: 12px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
 .rv-ask { max-width: 640px; }
 .rv-ask p { margin: 10px 0 0; }
+.rv-ask .int-acts { margin-top: 12px; flex-wrap: wrap; }
 .rv-token { margin-top: 10px; }
 .rv-compose { position: relative; flex: none; }
 .rv-mentions { position: absolute; left: 12px; bottom: calc(100% + 4px); display: flex; flex-direction: column; min-width: 200px; padding: 4px; background: var(--pop); border: var(--line-w) solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow); z-index: 5; }

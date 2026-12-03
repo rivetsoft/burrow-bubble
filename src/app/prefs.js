@@ -16,6 +16,7 @@ function pages() {
     ["people", "People", "people", true],
     ["shares", "Shares", "share", true],
     ["providers", "Providers", "spark", full && !g],
+    ["integrations", "Integrations", "link", !g],
     ["dav", "Calendars and contacts", "cal", !g],
     ["start", "Start page", "globe", !g],
     ["agents", "AI agents", "key", !g],
@@ -605,6 +606,55 @@ PAGES.agents = async (box) => {
   if (P.made && P.made.kind === "ag") box.append(made("Agent token", "For " + P.made.v.name, "Give the agent this address, with the token as a Bearer header. The token is shown this once.", [creds([["Address", P.made.v.url], ["Token", P.made.v.token]])]));
   if (got.agents.length) box.append(heading("Agents let in", 1));
   box.append(revocable(got.agents.map((a) => Object.assign({}, a, { label: a.name, name: a.name + " · " + a.rights.map((r) => (RIGHT_NAMES[r.split(":")[0]] || r) + " " + RIGHT_NAMES[r.split(":")[1]].toLowerCase()).join(", ") })), { key: "ag", icon: "key", button: "Forget Agent", ask: (a) => "Forget " + a.label + "?", then: (a) => a.label + " can't use your data any more, and needs to sign in again.", path: (a) => "/api/v1/agents/" + a.id }));
+};
+
+// Integrations: what the Rivets reach outside Rivet Cloud, from the desktop's own library. A key
+// goes up once and is kept sealed on the server; the page is never sent one back.
+const INT_HOW = { api_key: "API key", none: "No key", oauth: "Sign in", mcp_oauth: "Sign in" };
+
+function integrationRow(x, e, keys) {
+  const needsKey = e && e.key && !e.asks_address && !x.key && !x.key_ref;
+  let sub = x.who === "all" ? "Every Rivet" : x.rivets.length === 1 ? "1 Rivet" : x.rivets.length + " Rivets";
+  if (!x.runs_here) sub = "Added on a computer, and used by Rivets there. It signs in, so it can't run here yet.";
+  else if (needsKey) sub = keys ? "Needs its " + e.key.toLowerCase() + " before a Rivet can use it." : "Needs its " + e.key.toLowerCase() + ", and this server can't keep keys.";
+  const tag = !x.runs_here ? chip("On a computer") : needsKey ? chip("Needs a key", "warn") : null;
+  const acts = [];
+  if (full() && x.runs_here && e && e.key && keys && P.sure !== "int:" + x.id) acts.push(btn(x.key ? "Change Key" : "Add Key", needsKey ? "accent" : "", () => ((P.form = "key:" + x.id), (P.sure = ""), showPage())));
+  if (full()) acts.push(sureBtn("int:" + x.id, "Remove", "Remove " + x.name, () => api("DELETE", "/api/v1/integrations/" + encodeURIComponent(x.id))));
+  const more = full() && x.runs_here && P.sure !== "int:" + x.id ? h("div", { class: "setrow" }, [h("span", { class: "grow sub", text: "Ask me before a change" }), switchBtn(x.changes === "ask", "Ask me before a change", (on) => act(() => api("PATCH", "/api/v1/integrations/" + encodeURIComponent(x.id), { changes: on ? "ask" : "allow" })))]) : null;
+  return row("link", P.sure === "int:" + x.id ? "Remove " + x.name + "?" : x.name, tag, P.sure === "int:" + x.id ? "Your Rivets can't reach it any more, and its key is deleted from this server." : sub, acts, more);
+}
+
+PAGES.integrations = async (box) => {
+  const got = await api("GET", "/api/v1/integrations");
+  const entries = Object.fromEntries(got.catalog.map((e) => [e.id, e]));
+  box.append(intro("", "What your Rivets on this server can reach: they use each one through their tools, and ask you before a change."));
+  if (!got.keys) box.append(h("div", { class: "banner", role: "status", html: I("info") + '<div class="grow">This server can\'t keep keys, because its owner hasn\'t set RIVET_CLOUD_SECRET_KEY. Integrations without a key still work.</div>' }));
+  const keyFor = P.form.startsWith("key:") && got.added.find((x) => "key:" + x.id === P.form);
+  if (keyFor) {
+    const e = entries[keyFor.entry];
+    const key = input({ type: "password", placeholder: e.key, required: true });
+    box.append(form(e.key + " for " + keyFor.name, e.key_help, [field(e.key, key, "Saved on your Rivet Cloud server, encrypted. Your Rivets never see it, and it isn't in any chat.")], "Save Key", () => api("PUT", "/api/v1/integrations/" + encodeURIComponent(keyFor.id) + "/secret", { key: key.value })));
+  }
+  const adding = P.form.startsWith("add:") && entries[P.form.slice(4)];
+  if (adding) {
+    const name = input({ placeholder: "Home Assistant", required: true });
+    const address = input({ type: "url", placeholder: "https://", required: true });
+    box.append(form("Add " + adding.name, adding.about, [field("Name", name), field("Address", address, "The MCP server's address, starting with https://.")], "Add Integration", async () => {
+      const x = await api("POST", "/api/v1/integrations", { entry: adding.id, name: name.value, address: address.value });
+      if (adding.key && got.keys) setTimeout(() => ((P.form = "key:" + x.id), showPage()));
+    }));
+  }
+  if (got.added.length) box.append(heading("Added", 1));
+  box.append(list(got.added.map((x) => integrationRow(x, entries[x.entry], got.keys))));
+  const free = got.catalog.filter((e) => e.here && (e.asks_address || !got.added.some((x) => x.entry === e.id)));
+  if (free.length) box.append(heading("Library", 2));
+  box.append(list(free.map((e) => row("link", e.name, chip(INT_HOW[e.auth] || ""), e.about, full() ? btn("Add", "", () => act(async () => {
+    if (e.asks_address) return (P.form = "add:" + e.id);
+    const x = await api("POST", "/api/v1/integrations", { entry: e.id });
+    if (e.key && got.keys) P.form = "key:" + x.id;
+  })) : null))));
+  box.append(intro("", full() ? "Integrations you sign in to, such as Google Calendar, are added in Riveting on a computer, and work for the Rivets there." : "Add and change integrations on a computer."));
 };
 
 // Activity: who did what on the server, never what anyone wrote.
