@@ -50,8 +50,8 @@ Here now:
 - **Teammates.** See [Teammates](#teammates).
 - **Shares.** See [Shares](#shares).
 
-Not yet, each in its own later version: Rivet computers on the server, and sharing a room, a
-calendar, an address book or a bookmarks group. Calendars and contacts don't have free/busy or invitations
+Not yet, each in its own later version: Rivet computers on the server, and sharing a calendar,
+an address book or a bookmarks group. Calendars and contacts don't have free/busy or invitations
 between people yet.
 
 ## Calendars and contacts
@@ -203,8 +203,9 @@ desktop apps read.
 
 ## Shares
 
-Share a Notes vault with one person, to read or to read and change, without giving them a Rivet
-Cloud of their own. In Preferences, Shares, choose Share a Vault, then someone already
+Share a Notes vault or a room of Rivets with one person, to read or to read and change (for a
+room, to write in it), without giving them a Rivet Cloud of their own. In Preferences, Shares,
+choose Share a Vault or Share a Room, then someone already
 on the server or Someone new, with an invite. An invite works like a teammate's (a link or an
 eight-letter code, once, for 1 to 7 days), and whoever joins with it is a **guest**: their devices,
 what's shared with them and their own activity, nothing else.
@@ -216,9 +217,17 @@ what's shared with them and their own activity, nothing else.
   to Notes keeps a copy that syncs. Shared to read, Notes sends nothing: a note changed there keeps
   the server's copy and saves the change beside it on that computer only. When the share ends,
   sync stops and the copy stays.
-- **What a share never gives.** Anything outside the vault: the sharer's Rivets, chats, other
-  vaults, calendars, bookmarks or provider sign-ins.
+- **A room.** The guest reads it live in Rivets, under Shared with me, with the sharer's lines
+  under the sharer's name. Shared to write, their messages go in under their own name and the
+  room's Rivets answer them. Those answers run on the sharer's provider sign-ins, so they use the
+  sharer's subscription and count against the sharer's limits; the Share a Room form says so before
+  anything is shared, and a room shared to read costs nothing. The room's memory and board aren't
+  shared yet, and Riveting on a computer doesn't list shared rooms yet.
+- **What a share never gives.** Anything outside the vault or the room: the sharer's other rooms,
+  chats with Rivets, side conversations, a Rivet's own memory, Rivet settings, other vaults,
+  calendars, bookmarks or provider sign-ins.
 - **Ending it.** The sharer can change read or edit, or stop sharing; the guest can leave a share.
+  A room's live stream through the share closes the moment the share ends.
   Removing someone ends what they shared and what was shared with them. A guest keeps nothing on
   the server, so removing one, or one leaving, is immediate.
 - **Activity** says who shared with whom, never what.
@@ -283,7 +292,8 @@ Rivets move them, as in Riveting.
 **Preferences** has a page for each part of the server: Apps, Devices, People, Shares, Providers,
 Calendars and contacts, Start page, AI agents, Activity, Look and About. The owner and admins see
 everyone on People with their limits; a teammate sees their own Rivet Cloud. A guest sees only
-Devices, People, Shares, Activity, Look and About, and only Notes among the apps.
+Devices, People, Shares, Activity, Look and About, and only Notes among the apps, with Rivets too
+once a room is shared with them.
 
 **Apps** has a switch for each app. One turned off leaves the ribbon and the tabs on every device
 you use, since the switch is kept with your settings on the server.
@@ -480,10 +490,14 @@ that its own script can't read.
 | `GET /api/v1/me/export` | From a computer: your own things, as a .tar.gz |
 | `POST /api/v1/me/leave` | Leaves the server (not the owner). `{"now": true}` deletes what you kept at once |
 | `GET /api/v1/shares` | `mine` (what you share, with whom), `with_me` (what's shared with you, and by whom), your open `invites` to shares, the `people` you can share with, and `can_share` |
-| `POST /api/v1/shares` | `{"kind": "vault", "thing", "access": "read" or "edit"}` from a computer, with `"person"` (someone on the server) or `"name"` and `"hours"` for an invite, whose `code` and `path` are shown once |
+| `POST /api/v1/shares` | `{"kind": "vault" or "room", "thing" (a vault's name or a room's id), "access": "read" or "edit"}` from a computer, with `"person"` (someone on the server) or `"name"` and `"hours"` for an invite, whose `code` and `path` are shown once |
 | `PATCH /api/v1/shares/ID` | The sharer: `{"access": "read" or "edit"}` |
 | `DELETE /api/v1/shares/ID` | The sharer stops sharing, or the person it's shared with leaves it |
 | `GET /api/v1/shared-notes/ID/changes`, `/notes`, `/file` | A vault shared with you, through its share: the same calls as `/api/v1/notes/VAULT/…`. Shared to read, `PUT` and `DELETE` answer 403 |
+| `GET /api/v1/shared-rooms` | The rooms shared with you: each one's `share`, `conv` (`share:ID`), name, `by`, `access`, its Rivets' names and faces, last line, whether it's `busy`, and the `event` to follow from |
+| `GET /api/v1/shared-rooms/ID/lines` | A shared room's lines, as `/api/v1/riveting/chats/CONV/lines` gives them, with the sharer's lines under the sharer's name |
+| `POST /api/v1/shared-rooms/ID/messages` | `{"text"}` under your name, shared to write only (403 otherwise); the room's Rivets answer on the sharer's sign-ins |
+| `GET /api/v1/shared-rooms/ID/events` | The sharer's event stream with only that room's `line`, `ended`, `count`, `busy` and `idle` events, under `share:ID`. It ends when the share does |
 | `GET /api/v1/audit` | The activity log, newest first: everyone's for the owner and admins, your own otherwise |
 | `DELETE /api/v1/devices/ID` | Forgets a device; a phone may forget only itself |
 | `PATCH /api/v1/devices/ID` | From a computer: renames a device (`name`), or makes a computer a phone (`kind: "phone"`), which narrows its token at once. A phone can't become a computer; pair it again instead. Your last computer can't become a phone |

@@ -108,6 +108,8 @@ function recall(key) {
 const S = {
   me: null, // { person, device }
   ov: null, // the overview: person, rivets, rooms, busy
+  shared: [], // rooms people share with this person: { share, conv, name, by, access, members, last, event }
+  sharedEvents: [], // a stream per shared room
   board: null,
   cal: null, // the next two weeks: { calendars, events }
   convs: {}, // conv key -> { title, count, lines: { index: line }, from }
@@ -225,7 +227,16 @@ async function boot() {
 // the stream missed too much.
 async function refresh() {
   try {
-    const ov = await api("GET", "/api/v1/riveting");
+    S.shared = (await api("GET", "/api/v1/shared-rooms")).rooms;
+    let ov;
+    try {
+      ov = await api("GET", "/api/v1/riveting");
+    } catch (e) {
+      // A guest has no Rivets of their own, only the rooms shared with them.
+      if (e.status !== 403) throw e;
+      ov = { rivets: [], rooms: [], busy: [], none: guest() ? "" : e.message };
+    }
+    for (const r of S.shared) if (r.busy) ov.busy.push(r.conv);
     S.ov = ov;
     S.asks = {};
     for (const a of ov.asks || []) S.asks[a.rivet] = { sentence: a.sentence, kind: a.type === "ask" ? "token" : "missing" };
@@ -235,12 +246,32 @@ async function refresh() {
     if (S.tab === "calendar") await loadCalendar();
     if (S.tab === "bookmarks" || S.waiting.length) await syncMarks().catch((e) => { if (e.status !== 0) throw e; });
     if (S.tab === "notes" || S.notesWaiting.length) await loadNotes().catch((e) => { if (e.status !== 0) throw e; });
-    follow(ov.event);
+    if (ov.event != null) follow(ov.event);
+    followShared();
   } catch (e) {
     if (e.status === 401) return signedOut();
     if (e.status === 403) S.ov = { rivets: [], rooms: [], busy: [], none: e.message };
   }
   draw();
+}
+
+// Each shared room's own stream: its lines and whether it's working. It ends when the share
+// does, and the list is read again.
+function followShared() {
+  for (const es of S.sharedEvents) es.close();
+  S.sharedEvents = S.shared.map((r) => {
+    const es = new EventSource("/api/v1/shared-rooms/" + encodeURIComponent(r.share) + "/events?last=" + encodeURIComponent(r.event));
+    es.onopen = () => setOnline(true);
+    es.onmessage = (m) => {
+      try {
+        onEvent(JSON.parse(m.data));
+      } catch (e) {}
+    };
+    es.onerror = () => {
+      if (es.readyState === EventSource.CLOSED) setTimeout(() => S.sharedEvents.includes(es) && refresh(), 3000);
+    };
+    return es;
+  });
 }
 
 function follow(last) {
@@ -327,16 +358,16 @@ function onEvent(ev) {
 }
 
 function setLast(conv, line) {
-  const it = (S.ov.rivets || []).concat(S.ov.rooms || []).find((x) => x.conv === conv);
+  const it = (S.ov.rivets || []).concat(S.ov.rooms || [], S.shared).find((x) => x.conv === conv);
   if (!it || !line || (!line.text && line.state !== "working")) return;
   const text = line.text.length > 140 ? line.text.slice(0, 139) + "…" : line.text;
   it.last = { speaker: line.speaker, text, at: line.at, state: line.state };
 }
 
 async function loadConv(key) {
-  const head = await api("GET", "/api/v1/riveting/chats/" + encodeURIComponent(key) + "/lines?from=0&limit=1");
+  const head = await api("GET", convPath(key) + "/lines?from=0&limit=1");
   const from = Math.max(0, head.count - 200);
-  const page = from ? await api("GET", "/api/v1/riveting/chats/" + encodeURIComponent(key) + "/lines?from=" + from + "&limit=200") : await api("GET", "/api/v1/riveting/chats/" + encodeURIComponent(key) + "/lines?from=0&limit=200");
+  const page = await api("GET", convPath(key) + "/lines?from=" + from + "&limit=200");
   const lines = {};
   for (const l of page.lines) lines[l.index] = l.line;
   S.convs[key] = { title: page.title, count: page.count, lines, from };
@@ -412,7 +443,7 @@ async function setWeb(key, value) {
 }
 
 const guest = () => S.me && S.me.person.role === "guest";
-const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" : S.web[a.id] !== "off"));
+const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" || (a.id === "rivets" && S.shared.length > 0) : S.web[a.id] !== "off"));
 // The board is part of Rivets: a view in a wide window, a screen of its own on a phone.
 const shown = (id) => id === "prefs" || appsShown().some((a) => a.id === (id === "board" ? "rivets" : id));
 // The app the ribbon and the tabs mark, which is Rivets while its board is open.
@@ -430,6 +461,9 @@ async function firstDevice() {
 function signedOut() {
   if (S.events) S.events.close();
   S.events = null;
+  for (const es of S.sharedEvents) es.close();
+  S.sharedEvents = [];
+  S.shared = [];
   S.me = S.ov = S.marks = null;
   S.waiting = [];
   for (const k of [MARKS, WAITING, CLOCK, NOTES, NOTES_WAITING]) remember(k, null);
@@ -452,8 +486,15 @@ function clearAsk(name) {
   const r = rivetBy(name);
   if (r) delete S.asks[r.id], delete S.asks[r.name];
 }
-// The name the person's own lines carry.
-const mine = (l) => l.speaker === ((S.ov && S.ov.me) || "Rivet");
+// A room shared with this person, by its conversation key ("share:" and the share's id).
+const sharedRoom = (key) => S.shared.find((r) => r.conv === key);
+// Where a conversation is on the server: one of the person's own, or a room shared with them.
+const convPath = (key) => (key.startsWith("share:") ? "/api/v1/shared-rooms/" + encodeURIComponent(key.slice(6)) : "/api/v1/riveting/chats/" + encodeURIComponent(key));
+// The name the person's own lines carry: in a shared room their own name, with "(guest)" after
+// it when the room already has someone by that name.
+const mine = (l, key) => (key && key.startsWith("share:") ? l.speaker === S.me.person.name || l.speaker === S.me.person.name + " (guest)" : l.speaker === ((S.ov && S.ov.me) || "Rivet"));
+// Who said a line, for their face: a Rivet of the person's own, or of a shared room's.
+const speaker = (key, name) => (sharedRoom(key) ? (sharedRoom(key).members || []).find((m) => m.name === name) : rivetBy(name));
 const busy = (conv) => (S.ov && S.ov.busy || []).includes(conv);
 
 function face(r, small) {
@@ -635,18 +676,22 @@ function appScreen() {
     if (!S.wide) return note || noteList();
     return '<div class="split"><aside class="pane side">' + noteList() + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", "It opens here, to read or to change.")) + "</section></div>";
   }
-  const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "", '<button class="btn ghost icon" data-act="tab" data-tab="board" title="Board" aria-label="Board">' + I("board") + "</button>") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
+  const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "", guest() ? "" : '<button class="btn ghost icon" data-act="tab" data-tab="board" title="Board" aria-label="Board">' + I("board") + "</button>") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
   return S.wide ? rivetingScreen() : head;
 }
 function lastLine(it) {
   const l = it.last;
   if (busy(it.conv) || (l && l.state === "working")) return '<span class="working">Working <span class="dots"><i></i><i></i><i></i></span></span>';
   if (!l) return "No messages yet";
-  return esc((mine(l) ? "You: " : it.members ? l.speaker + ": " : "") + l.text.replace(/\s+/g, " "));
+  return esc((mine(l, it.conv) ? "You: " : it.members ? l.speaker + ": " : "") + l.text.replace(/\s+/g, " "));
 }
+
+// What a shared room's row says under its name: who shared it, and the last line.
+const sharedSub = (room) => room.by + (room.access === "edit" ? "" : " · to read");
 
 function roster() {
   if (!S.ov) return '<div class="empty"><div class="spin"></div></div>';
+  if (guest()) return S.shared.length ? sharedRoster() + '<div class="gap"></div>' : '<div class="empty"><div class="big-ic">' + I("people") + '</div><div class="ttl">No rooms yet</div><p class="muted">Rooms people share with you show here.</p></div>';
   if (S.ov.none) return '<div class="empty"><div class="big-ic">' + I("people") + '</div><div class="ttl">No Rivets here</div><p class="muted">' + esc(S.ov.none) + "</p></div>";
   const shown = rivets().filter((r) => !r.archived);
   if (!shown.length) return '<div class="empty"><div class="big-ic">' + I("chat") + '</div><div class="ttl">No Rivets yet</div><p class="muted">Add one in Riveting on a computer, and it shows up here.</p></div>';
@@ -673,7 +718,20 @@ function roster() {
     }
     h += "</div>";
   }
-  return h + '<div class="gap"></div>';
+  return h + sharedRoster() + '<div class="gap"></div>';
+}
+
+// The rooms people share with this person, under Shared with me.
+function sharedRoster() {
+  if (!S.shared.length) return "";
+  let h = '<div class="hd c2"><span class="t">Shared with me</span></div><div class="boxed">';
+  for (const room of S.shared) {
+    h +=
+      '<button class="item" data-act="open" data-conv="' + esc(room.conv) + '" aria-current="' + (S.wide && S.conv === room.conv) + '"><span class="faces">' + ((room.members || []).slice(0, 3).map((m) => face(m, true)).join("") || face(null, true)) + "</span>" +
+      '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(room.name) + ' <span class="sub">' + esc(sharedSub(room)) + '</span></span><span class="sub tnum">' + when(room.last && room.last.at) + "</span></span>" +
+      '<span class="sub ell block">' + lastLine(room) + "</span></span></button>";
+  }
+  return h + "</div>";
 }
 
 // The cards in columns, from one conversation (its key) or from every one.
@@ -1248,11 +1306,12 @@ async function removeMark() {
 function chatPane() {
   const key = S.conv;
   const r = rivets().find((x) => x.conv === key);
-  const room = !r && (S.ov && S.ov.rooms || []).find((x) => x.conv === key);
+  const room = !r && ((S.ov && S.ov.rooms) || []).find((x) => x.conv === key);
+  const shared = sharedRoom(key);
   const c = S.convs[key];
-  const side = !r && !room;
-  const title = r ? r.name : room ? room.name : (c && c.title) || "Side conversation";
-  const sub = r ? r.title : room ? (room.members || []).map(nameOf).join(", ") : "Between two Rivets";
+  const side = !r && !room && !shared;
+  const title = r ? r.name : room ? room.name : shared ? shared.name : (c && c.title) || "Side conversation";
+  const sub = r ? r.title : room ? (room.members || []).map(nameOf).join(", ") : shared ? "Shared by " + shared.by : "Between two Rivets";
   const working = busy(key) || (c && Object.values(c.lines).some((l) => l.state === "working"));
   let h = bar(title, sub) + offlineBanner();
   h = h.replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="back" aria-label="Back">' + I("back") + "</button>" + (r ? face(r, true) : ""));
@@ -1276,7 +1335,7 @@ function askCard(r, ask) {
 }
 
 function lineHtml(key, i, l) {
-  const me = mine(l);
+  const me = mine(l, key);
   if (l.state === "note") {
     const noted = l.noted;
     return '<div class="note' + (noted && noted.undone ? " undone" : "") + '">' + I("info", "sm") + esc(l.text) + "</div>";
@@ -1292,7 +1351,7 @@ function lineHtml(key, i, l) {
   const reacts = (l.reactions || []).length ? '<div class="reacts">' + l.reactions.map((x) => "<span>" + esc(x.emoji || x) + "</span>").join("") + "</div>" : "";
   const files = filesHtml(key, l.files);
   if (me) return '<div class="ln me' + (l.state === "failed" ? " failed" : "") + '"><div class="body">' + (l.text || l.state !== "said" ? '<div class="bub">' + body + "</div>" : "") + files + reacts + '<span class="muted small">' + when(l.at) + "</span></div></div>";
-  const r = rivetBy(l.speaker);
+  const r = speaker(key, l.speaker);
   return '<div class="ln them' + (l.state === "failed" ? " failed" : "") + '">' + face(r, true) + '<div class="body"><div class="who">' + esc(l.speaker) + '<span class="muted">' + when(l.at) + '</span></div><div class="bub">' + body + "</div>" + files + reacts + "</div></div>";
 }
 
@@ -1317,7 +1376,7 @@ function filesHtml(key, files) {
 // server's limit is turned away here, with the limit.
 function addFiles(list) {
   const key = S.conv;
-  if (!key || !list || !list.length) return;
+  if (!key || !list || !list.length || sharedRoom(key)) return;
   const max = (S.ov && S.ov.attachment_max) || 0;
   const q = (S.attach[key] = S.attach[key] || []);
   for (const file of list) {
@@ -1351,14 +1410,16 @@ function queueHtml(key) {
 
 function composer(key, side, working, r) {
   if (side) return '<div class="composer"><div class="off">' + I("lock", "sm") + "Only the two Rivets write here.</div></div>";
+  const shared = sharedRoom(key);
+  if (shared && shared.access !== "edit") return '<div class="composer ro"><p class="ro-note">' + I("lock", "sm") + esc(shared.by) + ' shared this room with you to read.</p><textarea class="input" rows="1" placeholder="Message the room" aria-label="Message" disabled></textarea><button class="btn tall icon accent" aria-label="Send" disabled>' + I("send") + "</button></div>";
   if (r && r.archived) return '<div class="composer"><div class="off">' + I("lock", "sm") + "This Rivet is archived. Restore it to write to it.</div></div>";
   if (!S.online) return '<div class="composer"><div class="off">' + I("off", "sm") + "Sending is off while Rivet Cloud isn't reachable.</div>" + (working ? "" : "") + "</div>";
   const draft = S.drafts[key] || "";
   const ready = draft.trim() || (S.attach[key] || []).length;
-  const button = working && !ready
+  const button = working && !ready && !shared
     ? '<button class="btn tall icon danger" data-act="stop" aria-label="Stop">' + I("stop") + "</button>"
     : '<button class="btn tall icon accent" data-act="send" aria-label="Send"' + (ready && !S.sending ? "" : " disabled") + ">" + I("send") + "</button>";
-  const attach = '<label class="btn tall icon ghost att-add" title="Attach files" aria-label="Attach files">' + I("clip") + '<input type="file" id="attach-input" multiple hidden></label>';
+  const attach = shared ? "" : '<label class="btn tall icon ghost att-add" title="Attach files" aria-label="Attach files">' + I("clip") + '<input type="file" id="attach-input" multiple hidden></label>';
   return '<div class="composer">' + queueHtml(key) + attach + '<textarea class="input" id="say" rows="1" placeholder="' + (r ? "Message " + esc(r.name) : "Message the room") + '" aria-label="Message">' + esc(draft) + "</textarea>" + button + mpBar(r) + "</div>";
 }
 
@@ -1485,7 +1546,7 @@ async function send() {
       if (!res.ok) throw new Failed(res.status, data.error || a.name + " wasn't sent (" + res.status + ").");
       files.push(data.name);
     }
-    await api("POST", "/api/v1/riveting/chats/" + encodeURIComponent(key) + "/messages", { text, files });
+    await api("POST", convPath(key) + "/messages", { text, files });
     S.drafts[key] = "";
     for (const a of q) if (a.url) URL.revokeObjectURL(a.url);
     S.attach[key] = (S.attach[key] || []).filter((a) => !q.includes(a));

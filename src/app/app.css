@@ -251,6 +251,7 @@ a { color: var(--link); }
 .att-file { max-width: 260px; text-decoration: none; height: 28px; }
 .att-file .ell { overflow: hidden; text-overflow: ellipsis; }
 [data-look="retro"] .att-pic { border: 2px solid var(--outline); box-shadow: var(--lift-sm) var(--lift-sm) 0 var(--hard); }
+.composer .ro-note { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--weak); display: flex; gap: 6px; align-items: center; }
 .more { align-self: center; }
 
 /* Cards and the board */
