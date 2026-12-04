@@ -1,0 +1,1 @@
+- A computer on the server is named after its Rivet, so its terminal's prompt reads `rivet@nova` where it showed a long id. A computer made before takes the name the next time it's made again.
