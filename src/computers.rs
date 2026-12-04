@@ -140,7 +140,13 @@ impl Default for Caps {
 
 /// A setting that is a number above zero, when the owner set it.
 fn num(name: &str) -> Option<u32> {
-    std::env::var(name).ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| *n > 0)
+    std::env::var(name).ok().and_then(|v| number(&v))
+}
+
+/// A setting's number. An empty value is a setting nobody set, which is what a compose file
+/// passes for a variable left out, and so is 0 or anything that isn't a number.
+fn number(value: &str) -> Option<u32> {
+    value.trim().parse::<u32>().ok().filter(|n| *n > 0)
 }
 
 /// The memory this machine can still give out, in MB: MemAvailable in /proc/meminfo. None when
@@ -1411,6 +1417,32 @@ mod tests {
         all.end("i1", "ada", false);
         assert!(all.rivet_json("i1", "ada", &on())["failed"].is_null(), "turning it off forgets it");
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// A compose file that gave either setting a default would set it on every server, and the
+    /// server would take that as the owner's choice and never size itself.
+    #[test]
+    fn no_compose_file_sets_how_many_computers_run_or_their_memory_by_default() {
+        let files = [
+            ("compose.yaml", include_str!("../deploy/compose.yaml")),
+            ("compose.computers.yaml", include_str!("../deploy/compose.computers.yaml")),
+            ("compose.local.yaml", include_str!("../deploy/compose.local.yaml")),
+            ("compose.build.yaml", include_str!("../deploy/compose.build.yaml")),
+            ("compose.activepieces.yaml", include_str!("../deploy/compose.activepieces.yaml")),
+            ("compose.activepieces.local.yaml", include_str!("../deploy/compose.activepieces.local.yaml")),
+        ];
+        let mut seen = 0;
+        for (file, text) in files {
+            for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
+                for name in [RUNNING_ENV, MEMORY_ENV] {
+                    let Some((_, value)) = line.split_once(&format!("{name}=")) else { continue };
+                    seen += 1;
+                    assert_eq!(value, format!("${{{name}:-}}"), "{file} passes {name} through with nothing when it isn't set");
+                }
+            }
+        }
+        assert_eq!(seen, 2, "compose.computers.yaml passes both");
+        assert_eq!((number(""), number(" 3 "), number("0"), number("two")), (None, Some(3), None, None), "and the server takes nothing as not set");
     }
 
     #[test]
