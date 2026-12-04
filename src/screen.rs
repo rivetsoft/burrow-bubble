@@ -765,15 +765,13 @@ mod tests {
         use rivet_computer::Provider;
         use rivet_computer::boat::Boat;
         use rivet_computer::fake_boat::FakeBoat;
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("rivet-cloud-screen-boat-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let said = stand_in(&dir);
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         std::fs::create_dir_all(dir.join("home")).unwrap();
         let program = dir.join("bin").join(PROGRAM[0]);
-        std::fs::write(&program, format!("#!/bin/sh\nexec sh '{}'\n", dir.join("view.sh").display())).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        rivet_computer::fake::program(&program, &format!("#!/bin/sh\nexec sh '{}'\n", dir.join("view.sh").display()));
         let pipes = dir.join("home/.cache/rivet-computer/pipes");
         let fake = FakeBoat::start(BOAT_KEY);
         fake.polls(0);
