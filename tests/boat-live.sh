@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # A live check of Rivets' computers at Boat, with your own Boat key. It makes one small computer,
-# runs a command in it, writes a file, stops it, wakes it, reads the file back and removes it,
-# then says how long it ran and what that cost at most: a few minutes of a small computer, under
-# a cent, and two starts, which the plan includes.
+# runs a command in it, follows a program live the way a Rivet's screen is watched there (bytes
+# out over Boat's streamed command, a line in, and the program stopped when it's closed), writes
+# a file, stops it, wakes it, reads the file back and removes it, then says how long it ran and
+# what that cost at most: a few minutes of a small computer, under a cent, and two starts, which
+# the plan includes. Following the program adds well under a minute and no start.
+#
+# The live view at Boat was written from Boat's documentation and checked against a stand-in for
+# its API. This is the check that proves its transport at Boat itself.
 #
 #   apps/rivet-cloud/tests/boat-live.sh ~/boat-key.txt      # the key in a file of its own
 #   BOAT_API_KEY=... apps/rivet-cloud/tests/boat-live.sh    # or in the environment

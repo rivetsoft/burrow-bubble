@@ -1153,7 +1153,7 @@ pub fn serve_tools(args: &[String]) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::http::tests::{bearer, call, start_all};
     use rivet_computer::fake::Fake;
@@ -1514,12 +1514,12 @@ mod tests {
         assert!(fake.computers().is_empty(), "the computer goes with its Rivet");
     }
 
-    const BOAT_KEY: &str = "boat_live_like_0123456789abcdef";
+    pub(crate) const BOAT_KEY: &str = "boat_live_like_0123456789abcdef";
     const SECRET: &str = "a server secret that is long enough";
 
     /// Computers that can only run at Boat, the fake one, as on a server with a secret and no
     /// Podman socket.
-    fn at_boat(data: &Path, fake: &FakeBoat, caps: Caps) -> Arc<Computers> {
+    pub(crate) fn at_boat(data: &Path, fake: &FakeBoat, caps: Caps) -> Arc<Computers> {
         let mut all = Computers::assemble(None, data, caps, None, Some(Sealer::new(SECRET)), None);
         Arc::get_mut(&mut all).unwrap().boat_url = fake.url.clone();
         all
