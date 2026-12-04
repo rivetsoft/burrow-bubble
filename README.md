@@ -805,8 +805,19 @@ and `run_in_terminal`, which runs a command in a Rivet Terminal window on that s
 person watching sees it. A Rivet is told to use the apps' own tools first. Clicks and keys go in
 through the compositor inside the computer, and nothing in it listens on a port.
 
-**A web browser (early).** Each computer from that image has Chromium, Debian's own package, which
-Debian's security updates keep patched as the image is built again. A Rivet uses it through ten
+**Debian's fixes, each week.** GitHub builds the image again once a week with Debian's current
+packages and browser, and publishes it under the same version. The server fetches that image
+again once a day. A computer that's asleep and was made from an older build is made again from
+the newer one the next time it wakes: its home folder stays, and what goes is what a Rivet left
+in `/tmp`, since a Rivet's programs can write nowhere else outside the home folder. A computer
+that's awake is left alone until it has slept. The first wake after a newer build is slower by a
+few seconds, and the server fetches about 190 MB a week for it, the browser's layer; the Rivet
+apps' layer is fetched only when the apps change. In Incus and at Boat the browser is Debian's
+package, installed when the computer is made: in Incus each start looks for Debian's newer one,
+at most once a day and without the start waiting for it; at Boat it's renewed when the computer
+is made again.
+
+**A web browser (early).** Each computer from that image has Chromium, Debian's own package. A Rivet uses it through ten
 tools: `browser_open` opens a page and gives its title, address and text, with a number after each
 link and on each button and field; `browser_read` reads on; `browser_click` and `browser_fill` use
 those numbers; `browser_back`, `browser_tabs`, `browser_switch_tab` and `browser_close_tab` move

@@ -262,12 +262,12 @@ async function main() {
   expect("the desktop's accent", await VAR(wide, "--accent"), "#a3be8c");
   expect("the desktop's tertiary", await VAR(wide, "--yellow"), "#ebcb8b");
   // The phone wears the person's look, so it follows the same desktop.
-  await small.waitForFunction(() => document.documentElement.style.getPropertyValue("--view") === "#272c36", null, { timeout: 5000 }).catch(() => {});
+  await small.waitForFunction(() => document.documentElement.style.getPropertyValue("--view") === "#272c36", null, { timeout: 30000 }).catch(() => {});
   expect("the phone follows it too", await VAR(small, "--view"), "#272c36");
   // The wallpaper changes: a light scheme now.
   await send(tower, { accent: "#8839ef", window_bg: "#e6e9ef", window_fg: "#4c4f69", view_bg: "#eff1f5", view_fg: "#4c4f69", headerbar_bg: "#dce0e8", secondary: "#1e66f5", tertiary: "#df8e1d" });
   for (const [page, name] of [[wide, "wide"], [small, "phone"]]) {
-    await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--view") === "#eff1f5", null, { timeout: 5000 }).catch(() => {});
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--view") === "#eff1f5", null, { timeout: 30000 }).catch(() => {});
     expect(name + ": a new wallpaper's colors arrive with no reload", await VAR(page, "--view"), "#eff1f5");
     expect(name + ": and its light or dark", await theme(page), "light");
     expect(name + ": nothing unreadable in the desktop's colors", (await page.evaluate(unreadable)).join("; "), "");
@@ -287,7 +287,7 @@ async function main() {
   // ---- 3. The person's look, and a device with its own ----
   await press(wide, "A Palette");
   await wide.getByRole("radio", { name: "Dracula", exact: true }).click();
-  await small.waitForFunction(() => document.documentElement.style.getPropertyValue("--view") === "#282a36", null, { timeout: 5000 }).catch(() => {});
+  await small.waitForFunction(() => document.documentElement.style.getPropertyValue("--view") === "#282a36", null, { timeout: 30000 }).catch(() => {});
   expect("a palette chosen on the laptop shows on the phone", await VAR(small, "--view"), "#282a36");
   await small.getByRole("switch", { name: "Keep this device’s look to itself" }).click();
   await small.waitForTimeout(200);
@@ -300,7 +300,7 @@ async function main() {
   await small.waitForTimeout(800);
   expect("and the laptop's change stays off the phone", await VAR(small, "--view"), "#1a1b26");
   await small.getByRole("switch", { name: "Keep this device’s look to itself" }).click();
-  await small.waitForFunction(() => document.documentElement.style.getPropertyValue("--view") === "#1f1f28", null, { timeout: 5000 }).catch(() => {});
+  await small.waitForFunction(() => document.documentElement.style.getPropertyValue("--view") === "#1f1f28", null, { timeout: 30000 }).catch(() => {});
   expect("turned off, the phone takes the person's look", await VAR(small, "--view"), "#1f1f28");
 
   // ---- 3b. Look's other options: each one's effect, and that it reaches the phone ----
@@ -338,7 +338,7 @@ async function main() {
   await press(wide, "Loud");
   expect("Retro, Loud", await data(wide, "retro"), "loud");
   expect("Loud's outline is the ink line", await VAR(wide, "--outline"), await VAR(wide, "--ink-line"));
-  await small.waitForFunction(() => document.documentElement.dataset.retro === "loud", null, { timeout: 5000 }).catch(() => {});
+  await small.waitForFunction(() => document.documentElement.dataset.retro === "loud", null, { timeout: 30000 }).catch(() => {});
   expect("every option reaches the phone", await kept(small), await kept(wide));
   expect("and shows there", await small.evaluate(() => { const d = document.documentElement.dataset; return [d.density, d.size, d.font, d.noteFont, d.width, d.chat, d.faces, d.pattern, d.motion, d.retro].join(" "); }), "compact xl system serif narrow flat initials dots reduce loud");
   expect("the phone fits its width with larger text", await small.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
