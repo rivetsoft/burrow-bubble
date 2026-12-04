@@ -657,6 +657,7 @@ function rvDetails(r, sheet) {
     prop("rv-replies", "Replies", esc((REPLIES.find(([v]) => v === (r.replies || "")) || REPLIES[0])[1]), "menu") +
     (r.computer ? prop("rv-computer", "Computer", r.computer.on ? (r.computer.running ? "Running" : "On") : "Off", "menu") : "") +
     (r.computer && r.computer.on && r.computer.where === "boat" ? '<p class="hint rv-boat">' + esc(boatLine(r.computer)) + "</p>" : "") +
+    (r.computer && r.computer.on ? '<button class="btn rv-watch" data-act="rv-watch">' + I("computer", "sm") + "Watch Screen</button>" : "") +
     '<div class="rv-soul-at">' + prop("rv-soul", "Soul", soul ? esc(soul) : '<span class="muted">Not set</span>', "dialog") + (RV.soul && can ? rvSoulPop() : "") + "</div>" +
     "</div>" +
     rtSide(r) +
@@ -996,6 +997,7 @@ async function rvClick(act, el) {
   if (act === "rv-provider" && r) return providerMenu(el, r);
   if (act === "rv-replies" && r) return repliesMenu(el, r);
   if (act === "rv-computer" && r) return computerMenu(el, r);
+  if (act === "rv-watch" && r) return watchScreen(r);
   if (act === "rv-soul" && r) {
     RV.edit.soul = r.soul || "";
     RV.soul = true;

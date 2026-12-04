@@ -124,11 +124,13 @@ pub struct Caps {
     pub boat_size: String,
     /// How many run at once in Incus. Each gets this server's memory and processors.
     pub incus_running: usize,
+    /// How long a person's take-over of a screen lasts after the last sign of their view.
+    pub lease: Duration,
 }
 
 impl Default for Caps {
     fn default() -> Self {
-        Caps { running: 2, memory_mb: 2048, cpus: 2, idle: mcp::IDLE, wait: WAIT, image: Image::pulled(None), boat_running: 4, boat_idle: BOAT_IDLE, boat_size: boat::SIZES[0].into(), incus_running: 2 }
+        Caps { running: 2, memory_mb: 2048, cpus: 2, idle: mcp::IDLE, wait: WAIT, image: Image::pulled(None), boat_running: 4, boat_idle: BOAT_IDLE, boat_size: boat::SIZES[0].into(), incus_running: 2, lease: crate::screen::LEASE }
     }
 }
 
@@ -251,6 +253,8 @@ pub struct Computers {
     freed: Condvar,
     hours: OnceLock<Hours>,
     now: fn() -> i64,
+    /// The screens being watched, by the computer's tag ([crate::screen]).
+    pub(crate) screens: Mutex<HashMap<String, Arc<crate::screen::Hub>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -386,6 +390,7 @@ impl Computers {
             freed: Condvar::new(),
             hours: OnceLock::new(),
             now: crate::http::now,
+            screens: Mutex::default(),
         };
         // The key saved before, opened with the server's secret. One that no longer opens is
         // left as it is, and the owner's Computers page says why.
@@ -654,6 +659,29 @@ impl Computers {
         }
     }
 
+    /// A Rivet's computer for the live view, holding a place among the running computers for as
+    /// long as the view is open, as a tool call does while it runs: so it isn't stopped for being
+    /// idle, and its time counts toward the person's hours as any use does. An asleep computer is
+    /// woken only when `wake` says the person asked; otherwise Err(None). Err(Some) is a sentence.
+    pub(crate) fn watch(&self, instance: &str, person: &str, rivet: &str, settings: &Settings, wake: bool) -> Result<Computer, Option<String>> {
+        let seat = Seat { instance: instance.to_string(), person: person.to_string(), rivet: rivet.to_string(), settings: self.within(settings) };
+        if !wake && !lock(&self.inner).awake.contains_key(&seat.tag()) {
+            return Err(None);
+        }
+        self.enter(&seat).map_err(Some)
+    }
+
+    /// The live view closed: its computer goes back to stopping when it's idle.
+    pub(crate) fn unwatch(&self, instance: &str, rivet: &str) {
+        self.leave(&tag(instance, rivet));
+    }
+
+    /// Whether the person's computer hours for the month are used up.
+    pub(crate) fn over_hours(&self, person: &str) -> bool {
+        let (used, limit) = self.hours(person);
+        limit.is_some_and(|l| used >= l as f64)
+    }
+
     fn leave(&self, tag: &str) {
         let mut inner = lock(&self.inner);
         if let Some(a) = inner.awake.get_mut(tag) {
@@ -698,6 +726,10 @@ impl Computers {
     /// being answered. `remove` also deletes the computer and its home folder.
     pub fn end(&self, instance: &str, rivet: &str, remove: bool) {
         let tag = tag(instance, rivet);
+        let watched = lock(&self.screens).remove(&tag);
+        if let Some(hub) = watched {
+            hub.end(if remove { "This Rivet's computer was removed, so its screen closed." } else { "This Rivet's computer was turned off, so its screen closed." });
+        }
         let awake = {
             let mut inner = lock(&self.inner);
             self.count(&mut inner);

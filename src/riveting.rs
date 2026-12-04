@@ -122,7 +122,7 @@ pub struct Rivetings {
     pub engines: Arc<Engines>,
     pub push: Arc<crate::push::Push>,
     /// Set when the server stops, so event streams end instead of holding it open.
-    stopping: tokio::sync::watch::Sender<bool>,
+    pub(crate) stopping: tokio::sync::watch::Sender<bool>,
     /// The biggest file a message may carry, in bytes ([`ATTACHMENT_ENV`]).
     pub attachment_max: u64,
     /// Seals integration keys, when the owner set `RIVET_CLOUD_SECRET_KEY`.

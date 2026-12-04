@@ -722,9 +722,25 @@ stops, so a Rivet that only uses the apps' own tools never runs it. The tools ar
 `list_windows`, `focus_window`, `open_app`, `click`, `type`, `key`, `scroll` and `drag`,
 and `run_in_terminal`, which runs a command in a Rivet Terminal window on that screen where a
 person watching sees it. A Rivet is told to use the apps' own tools first. Clicks and keys go in
-through the compositor inside the computer, and nothing in it listens on a port. Watching a
-Rivet's screen live and taking it over from the web app aren't built yet; the server can already
-pause a Rivet's screen tools while a person has taken over.
+through the compositor inside the computer, and nothing in it listens on a port.
+
+**Watching the screen, and Take Over (early).** In the web app, a Rivet's details have Watch Screen
+while its computer is on. It shows the screen live, at its own shape, in a desktop window or on a
+phone. The pictures come through this server: it runs a small program in the computer through
+Podman, which sends a PNG of what changed at most 8 times a second and nothing while the screen is
+still, and the page gets them in an event stream. The computer opens no port for it. Watching an
+asleep computer shows that it's asleep, with a button to wake it; it isn't woken otherwise. A
+computer without the Rivet apps says it has no screen. On a paired computer, Take Over sends your
+clicks, keys, typing and scrolling to the screen while the Rivet's screen tools wait, and the bar
+always says who has the screen. Hand Back gives it back, and so does closing the view, or 20
+seconds with no sign of the page that took it, so a closed tab never leaves a Rivet waiting. A
+phone watches; taking over needs a paired computer, as changing a Rivet does. On a touch screen a
+tap clicks, a long press is a right click, a drag scrolls and Keyboard types; dragging with a
+finger and pinching to zoom aren't there yet. While someone watches, the screen and the computer
+stay up, and that time counts toward the person's computer hours; when the view closes, both stop
+when idle as before. One program runs per computer however many views are open. Rough edges: the
+picture is a little behind the screen (an eighth of a second at least), and pointer moves are
+sent at most 10 times a second, so hovering feels slower than on a desktop.
 
 **Blocking a computer's tools.** On a paired computer, the Integrations page lists each Rivet's
 computer, its tools grouped by app, each with a switch, and one switch for all of an app's tools.
