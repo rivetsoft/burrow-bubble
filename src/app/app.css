@@ -1712,6 +1712,24 @@ button.hm-th:hover { background: var(--faint); }
 [data-pattern="rays"] .hm { background-image: repeating-conic-gradient(from 0deg at 50% -10%, color-mix(in srgb, var(--accent) 7%, transparent) 0deg 6deg, transparent 6deg 12deg); }
 [data-pattern="dots"] .hm { background-image: radial-gradient(color-mix(in srgb, var(--accent) 22%, transparent) 1.5px, transparent 2px); background-size: 16px 16px; }
 
+/* The person's own picture behind Home. It stays still while Home scrolls over it, under a wash
+   of the view's color (Look's Dim the picture). No words are drawn on the picture: the sections
+   and numbers keep their own surfaces, the server's line and an empty Home get the view's own color, and the
+   greeting sits on a frosted panel of the view's color with all its words at full strength, so
+   they read over any picture. (Surfaces that let the picture through were tried: a tenth of a
+   bright picture is enough to take the quieter text under AA.) */
+[data-pattern="picture"] .hm { background-image: linear-gradient(color-mix(in srgb, var(--view) var(--home-dim), transparent), color-mix(in srgb, var(--view) var(--home-dim), transparent)), var(--home-picture); background-size: cover; background-position: center; }
+[data-pattern="picture"] .hm-hello { margin: 12px 12px 0; padding: 12px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--view) 78%, transparent); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+[data-pattern="picture"] .hm-hello .tdate { color: var(--strong); }
+[data-pattern="picture"] .wide .hm-hello { margin: 24px 24px 0; padding: 14px 16px; }
+[data-pattern="picture"] .hm-server, [data-pattern="picture"] .hm .empty { background: var(--view); }
+[data-pattern="picture"] .hm-server { border: var(--line-w) solid var(--line); border-radius: var(--r-lg); }
+[data-pattern="picture"] .hm .empty { margin: 12px; border: var(--line-w) solid var(--line); border-radius: var(--r-lg); }
+[data-look="retro"][data-pattern="picture"] .hm-hello, [data-look="retro"][data-pattern="picture"] .hm-server, [data-look="retro"][data-pattern="picture"] .hm .empty { border-color: var(--outline); border-radius: var(--r-xs); }
+/* Look's row for the picture: a small view of it beside its buttons. */
+.hp-thumb { width: 72px; height: 46px; flex: none; object-fit: cover; border-radius: var(--r-sm); border: var(--line-w) solid var(--line); background: var(--btn); }
+.hp-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+
 /* Motion off, whatever the system says. */
 [data-motion="reduce"] *, [data-motion="reduce"] *::before, [data-motion="reduce"] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 

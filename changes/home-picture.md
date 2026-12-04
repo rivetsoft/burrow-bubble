@@ -1,0 +1,2 @@
+- **A picture of your own behind Home.** In Preferences, Look, Behind Home has a new choice beside Plain, Rays and Dots: Picture. Choose a PNG, JPEG or WebP file and it shows behind Home on all your devices, unless one keeps its own look. Dim the picture sets how strongly it shows, and Remove goes back to Plain.
+- Your picture is kept on your own server, made smaller and without the details a camera adds, and only you are shown it: teammates have their own, and guests never see yours.
