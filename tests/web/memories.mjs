@@ -237,17 +237,25 @@ async function main() {
     const page = await open(390, 844, who);
     await rivetsTab(page);
     const head = await page.$$eval("header.top .btn.icon", (els) => els.map((e) => e.getAttribute("aria-label")));
-    ok(JSON.stringify(head) === JSON.stringify(["Board", "Routines", "Memories"]), tag + "the Rivets header has " + head);
-    // The clock still opens Routines.
-    await page.locator("header.top [data-tab=routines]").click();
+    ok(JSON.stringify(head) === JSON.stringify(["Board", "Routines and memories"]), tag + "the Rivets header has " + head);
+    // The menu beside Board opens Routines, and fits the phone.
+    await page.locator("header.top [data-act=rv-more]").click();
+    const menu = await page.evaluate(() => {
+      const m = document.querySelector(".rv-menu").getBoundingClientRect();
+      return { items: [...document.querySelectorAll(".rv-menu-item")].map((e) => e.textContent), in: m.left >= 0 && m.right <= innerWidth };
+    });
+    ok(JSON.stringify(menu.items) === JSON.stringify(["Routines", "Memories"]) && menu.in, tag + "the header's menu is " + JSON.stringify(menu));
+    if (shots && can) await shot(page, "phone-rivets-menu");
+    await page.locator(".rv-menu-item", { hasText: "Routines" }).click();
     await settle(page);
-    ok((await page.locator("#routines").count()) === 1, tag + "the clock doesn't open Routines");
+    ok((await page.locator("#routines").count()) === 1, tag + "the header's menu doesn't open Routines");
     await page.locator("header.top .back").click();
     await settle(page);
     // Memories, with no Rivet picked, is the shared memory; Back returns to the list.
-    await page.locator("header.top [data-act=rv-mem-all]").click();
+    await page.locator("header.top [data-act=rv-more]").click();
+    await page.locator(".rv-menu-item", { hasText: "Memories" }).click();
     await settle(page);
-    ok(/Shared memory/.test(await text(page, "#rv-mem h2")) && (await lines(page)).includes("Sam writes in American English."), tag + "Memories in the header doesn't show the shared memory");
+    ok(/Shared memory/.test(await text(page, "#rv-mem h2")) && (await lines(page)).includes("Sam writes in American English."), tag + "Memories in the header's menu doesn't show the shared memory");
     await page.goBack();
     await settle(page);
     ok((await page.locator("#roster").count()) === 1 && (await page.locator("#rv-mem").count()) === 0, tag + "Back from Memories doesn't return to the list");
