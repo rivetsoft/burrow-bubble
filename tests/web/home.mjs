@@ -249,13 +249,117 @@ async function main() {
     const ribbon = await page.$$eval(".ribbon button", (els) => els.map((e) => e.getAttribute("aria-label")));
     ok(ribbon[0] === "Home" && ribbon[ribbon.length - 1] === "Preferences" && ribbon.length === 8, "the ribbon is " + ribbon);
     ok((await page.locator('.ribbon [data-tab=home][aria-current="page"]').count()) === 1 && (await page.locator("[data-act=menu]").count()) === 0, "a wide window doesn't open on Home, or has a Menu");
-    ok((await page.locator(".hm-cols > .hm-tiles").count()) === 3, "a wide window's tiles aren't in three columns");
+    const tops = await page.$$eval(".hm-cols > .hm-tile", (els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+    ok(tops.length >= 3 && tops[0] === tops[1] && tops[1] === tops[2] && (tops.length < 4 || tops[3] > tops[0]), "a wide window's tiles aren't in rows of three: " + tops);
     const f = await fits(page);
     ok(f.side <= 0 && f.page <= 0, "Home is wider than a wide window: " + JSON.stringify(f));
     await page.locator("#hm-todos .hm-th").click();
     await page.waitForTimeout(500);
     ok((await page.locator('.ribbon [data-tab=todos][aria-current="page"]').count()) === 1, "a tile's header doesn't open its app");
+    // The Rivets sidebar has no bar at its foot under a Rivet's chat: Archive is in the row's menu.
+    await page.locator(".ribbon [data-tab=rivets]").click();
+    await page.locator("[data-act=open][data-rivet='" + rivets.Mara + "']").first().click();
+    await page.waitForTimeout(300);
+    ok((await page.locator(".rv-foot").count()) === 0, "the Rivets sidebar still has a bar at its foot");
+    await page.locator("[data-act=open][data-rivet='" + rivets.Mara + "']").first().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Archive…" }).click();
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await page.waitForTimeout(500);
+    ok((await page.locator("[data-act=open][data-rivet='" + rivets.Mara + "']").count()) === 0 && (await page.locator("[data-act=rv-archived]").count()) === 1, "Archive in a Rivet's menu didn't archive it");
+    // Its chat, opened from Archived, has Restore and Delete at the foot.
+    await page.locator("[data-act=rv-archived]").click();
+    await page.getByRole("button", { name: /Mara/ }).first().click();
+    ok((await page.locator(".rv-foot [data-act=rv-restore]").count()) === 1 && (await page.locator(".rv-foot [data-act=rv-delete]").count()) === 1, "an archived Rivet's chat has no Restore and Delete");
+    await page.locator(".rv-foot [data-act=rv-restore]").click();
+    await page.waitForTimeout(500);
+    ok((await page.locator("[data-act=open][data-rivet='" + rivets.Mara + "']").count()) > 0, "Restore didn't bring the Rivet back");
     await page.context().close();
+  }
+
+  // --- Sections: even rows where they sit side by side, a count each on a phone ---------------
+  // Each section holding nothing, one item, exactly the count chosen and many more, at each
+  // count Home's options offer, in a wide window, a narrower one and on a phone.
+  {
+    const fill = ([k, rivets]) => {
+      const T = (window.__hm = window.__hm || { todo: HM.data.todos.find((t) => !t.done), note: HM.data.notes[0], link: S.marks.groups[0].links[0] });
+      HM.data.todos = Array.from({ length: k }, (_, i) => Object.assign({}, T.todo, { id: "x" + i, title: "Todo " + (i + 1) }));
+      HM.data.notes = Array.from({ length: k }, (_, i) => Object.assign({}, T.note, { path: "N" + i + ".md", title: "Note " + (i + 1) }));
+      S.marks.groups[0].links = Array.from({ length: k * 9 }, (_, i) => Object.assign({}, T.link, { id: "k" + i, title: "Site " + (i + 1), url: "https://s" + i + ".example.com" }));
+      S.ov.offers = Array.from({ length: k }, (_, i) => ({ id: "o" + i, from: rivets.Davis, conv: "chat:" + rivets.Davis, name: "Scout " + (i + 1), title: "Researcher", model: "claude", why: "" }));
+      localStorage.removeItem("rivet-cloud-last-note");
+      draw();
+    };
+    const measure = () => {
+      const s = document.querySelector("#home");
+      const tiles = {};
+      for (const t of s.querySelectorAll(".hm-tile")) {
+        const body = t.querySelector(".hm-body"), end = body.getBoundingClientRect().bottom, box = t.getBoundingClientRect();
+        const rows = [...body.querySelectorAll(":scope > :not(.hm-marks), :scope > .hm-marks > *")].filter((r) => !r.hidden);
+        tiles[t.id.slice(3)] = { top: Math.round(box.top), h: Math.round(box.height), cut: rows.filter((r) => r.getBoundingClientRect().bottom > end + 1).length, over: body.scrollHeight - body.clientHeight, bar: getComputedStyle(body).overflowY, items: rows.filter((r) => !r.matches(".tqa, .hm-sub, .hm-mark")).length, markRows: new Set(rows.filter((r) => r.matches(".hm-mark")).map((m) => m.offsetTop)).size, foot: rows.length && rows[rows.length - 1].matches(".tqa") ? Math.round(end - rows[rows.length - 1].getBoundingClientRect().bottom) : 0 };
+      }
+      return { tiles, side: s.scrollWidth - s.clientWidth };
+    };
+    const choose = async (page, n) => {
+      await page.locator("[data-act=hm-options]").click();
+      await page.getByRole("menuitemradio", { name: "Up to " + n + " items" }).click();
+      await page.waitForTimeout(150);
+    };
+    const markRows = { 3: 1, 5: 2, 8: 4 };
+    for (const [vw, vh] of [[1400, 900], [1000, 800], [390, 844]]) {
+      const page = await open(vw, vh, token);
+      const side = vw >= 900;
+      const heights = {};
+      for (const n of [3, 8, 5]) {
+        await choose(page, n);
+        for (const [name, k] of [["nothing", 0], ["one", 1], ["the count", n], ["many", 30]]) {
+          await page.evaluate(fill, [k, rivets]);
+          await page.waitForTimeout(100);
+          const m = await page.evaluate(measure);
+          const tag = vw + ", up to " + n + ", " + name + ": ";
+          const all = Object.entries(m.tiles);
+          ok(m.side <= 0, tag + "Home is wider than the window by " + m.side);
+          ok(all.every(([, t]) => t.cut === 0 && t.over <= 1 && !["auto", "scroll"].includes(t.bar)), tag + "a section cuts a row or scrolls: " + JSON.stringify(m.tiles));
+          ok(m.tiles.todos && m.tiles.cal, tag + "Todos or Calendar is missing: " + Object.keys(m.tiles));
+          if (side) {
+            // Every row is as tall as the count chosen, whatever the sections hold.
+            heights[n] = heights[n] || all[0][1].h;
+            ok(all.every(([, t]) => t.h === heights[n]), tag + "sections side by side differ in height: " + JSON.stringify(all.map(([id, t]) => [id, t.top, t.h])));
+            ok(all.length < 3 || (all[0][1].top === all[1][1].top && all[1][1].top === all[2][1].top), tag + "the first three sections don't share a row");
+            ok(m.tiles.todos.foot <= 12 && (k === 0 || m.tiles.todos.items >= 1) && m.tiles.todos.items <= Math.min(k, n), tag + "Todos shows " + m.tiles.todos.items + " with its add line " + m.tiles.todos.foot + " from the foot");
+          } else {
+            ok(m.tiles.todos.items === Math.min(k, n), tag + "Todos shows " + m.tiles.todos.items);
+            ok(k === 0 || m.tiles.wait.items === Math.min(k, n), tag + "Waiting on you shows " + (m.tiles.wait && m.tiles.wait.items));
+          }
+          ok(k === 0 ? !m.tiles.notes : m.tiles.notes.items === Math.min(k, n), tag + "Notes shows " + (m.tiles.notes && m.tiles.notes.items));
+          ok(k === 0 ? !m.tiles.marks : (k === 1 ? m.tiles.marks.markRows >= 1 && m.tiles.marks.markRows <= markRows[n] : m.tiles.marks.markRows === markRows[n]), tag + "Bookmarks shows " + (m.tiles.marks && m.tiles.marks.markRows) + " rows of tiles");
+          ok(m.tiles.cal.items <= n && (!m.tiles.wait || m.tiles.wait.items <= n) && (!m.tiles.rivets || m.tiles.rivets.items <= n), tag + "a section shows more than the count: " + JSON.stringify(m.tiles));
+        }
+      }
+      if (side) ok(heights[3] < heights[5] && heights[5] < heights[8], vw + ": a larger count doesn't make taller rows: " + JSON.stringify(heights));
+      if (vw === 1400) {
+        if (shots) for (const [n, k] of [[3, 30], [8, 30], [5, 2]]) {
+          await choose(page, n);
+          await page.evaluate(fill, [k, rivets]);
+          await page.screenshot({ path: path.join(shots, "wide-sections-up-to-" + n + "-holding-" + k + ".png") });
+        }
+        // The count is the person's: their other device has it, and one keeping its own look doesn't.
+        await choose(page, 8);
+        await page.waitForTimeout(600);
+        const other = await open(390, 844, token);
+        ok((await other.evaluate(() => document.documentElement.dataset.homeRows)) === "8", "the count chosen on Home didn't reach the person's other device");
+        await other.evaluate(() => localStorage.setItem("rivet-cloud-look-own", "true"));
+        await choose(page, 3);
+        await page.waitForTimeout(600);
+        await other.reload();
+        await other.waitForSelector("#home .hm-tile");
+        ok((await other.evaluate(() => document.documentElement.dataset.homeRows)) === "8", "a device keeping its own look took the count from another");
+        await other.context().close();
+        await choose(page, 5);
+        await page.waitForTimeout(600);
+        ok((await page.evaluate(() => document.documentElement.dataset.homeRows)) === undefined, "the usual count leaves something set");
+      }
+      await page.context().close();
+    }
   }
 
   // --- Pictures ----------------------------------------------------------------------------
@@ -280,6 +384,11 @@ async function main() {
       } else {
         await page.evaluate(() => (document.querySelector("#home").scrollTop = 99999));
         await page.screenshot({ path: path.join(shots, tag + "-home-end.png") });
+        // The Rivets sidebar with a chat open, down to its foot.
+        await page.locator(".ribbon [data-tab=rivets]").click();
+        await page.locator("[data-act=open][data-rivet='" + rivets.James + "']").first().click();
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: path.join(shots, tag + "-rivets.png") });
       }
       await page.context().close();
     }

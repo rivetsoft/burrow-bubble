@@ -40,6 +40,9 @@ Here now:
 - **Rivets on the server.** The same Rivets, chats, rooms, hand-offs, board and memory as Riveting
   on your computer, run by the same code, with every change sent to your devices as it happens.
   See [Rivets on the server](#rivets-on-the-server).
+- **Computers for Rivets (early).** A Linux computer of its own for each Rivet, with the Rivet apps,
+  a screen you can watch and take over, on this server, at Boat or in your own Incus. Off until
+  you set one of them up. See [Computers for Rivets](#computers-for-rivets).
 - **The web app**, in a browser and on your phone. See [In a browser](#in-a-browser) and
   [On your phone](#on-your-phone).
 - **Calendars and contacts.** See [Calendars and contacts](#calendars-and-contacts).
@@ -50,8 +53,7 @@ Here now:
 - **Teammates.** See [Teammates](#teammates).
 - **Shares.** See [Shares](#shares).
 
-Not yet, each in its own later version: Rivet computers on the server. Calendars and contacts don't have free/busy or invitations
-between people yet.
+Not yet: calendars and contacts don't have free/busy or invitations between people.
 
 ## Calendars and contacts
 
@@ -379,7 +381,12 @@ four numbers, then a tile for each app that's on and has something to show: what
 (a Rivet's ask to make or change a Rivet, a routine or an integration), todos overdue and due
 today, which tick in place and take a new one for today, today's events and the next few, Rivets
 with a new reply and their routines, the note you had open last and the notes changed last, your
-bookmarks, and what's newly shared with you. A tile's header opens its app. The owner gets one
+bookmarks, and what's newly shared with you. A tile's header opens its app. Each tile shows up to
+5 items, or 3 or 8 from the ⋯ button beside the greeting (Home Options); the choice is kept with
+your look, so it follows you to your other devices unless one keeps its own look. In a wide window
+the tiles sit in rows of three, all the same height, which comes from that count and not from
+what they hold: a tile shows the rows that fit whole, Todos keeps its add line at the foot, and
+Bookmarks shows 1, 2 or 4 rows of tiles. On a phone each tile is as tall as its items. The owner gets one
 line at the foot about the server (in sync or not, how much it stores, the providers signed in,
 with Not walled off when they aren't, and its version), which opens Preferences. A guest sees
 only what's shared with them. The todos, notes and shares come from one request,
@@ -395,7 +402,9 @@ four views in Menu's order. The ribbon in a wide window always shows every view.
 
 **Rivets** in a wide window is laid out like Riveting's window. On the left is a row of icons for
 the views (Chat, Board and Memory, each named when you point at it), then your Rivets and rooms, each with a + to add one, and your archived Rivets
-in a list that folds open. Archive, or Restore and Delete for an archived Rivet, sit at the foot.
+in a list that folds open. Right-click a Rivet, or press and hold it on a touch screen, for its menu:
+Pin, Move to section, Lead Every Team and Archive. Restore and Delete sit at the foot while an
+archived Rivet's chat is open.
 The chat shows each Rivet's face and name, how long it thought (click to read its reasoning), the
 messages two Rivets sent each other folded under one line, attachments, reactions (add one from
 the smile beside a message), Undo on a line a Rivet noted, the Needs you card, where a computer
@@ -404,7 +413,7 @@ them on the chat; they wait under the message field until you send, and pictures
 in it. In a room, typing @ offers the Rivets in it. Search in the
 header finds messages in the open chat. From 1240 pixels wide, the open Rivet's details sit on the
 right: its color, name, title, provider, replies and soul, each saved as you change it, and
-Archive; the button in the header shows or hides them. Memory reads and changes the open Rivet's
+Destroy this Rivet, which archives it; the button in the header shows or hides them. Memory reads and changes the open Rivet's
 or room's memory (pin, forget, change or add a line), and Board shows the cards, from one
 conversation or all of them, with the columns side by side. Add a Rivet, New Room and Room Settings open as dialogs. Changing
 anything needs a browser paired as a computer; a phone's browser reads it all. Riveting's Files
@@ -713,8 +722,10 @@ memory the machine has free (`MemAvailable` in `/proc/meminfo`). If you set neit
 with 2048 MB each don't fit, it runs 1 computer at a time instead, with up to 2048 MB or, on less,
 what's free less 256 MB, in steps of 256 MB; the log says what it chose. With under 1280 MB free it
 gives Rivets no computers and the log says why. What you set yourself always stands, and the log
-warns when it's more than the machine has free. To choose for a machine with about 1.6 GB free,
-set both where the server runs (in Coolify, under Environment Variables):
+warns when it's more than the machine has free. `compose.computers.yaml` passes both through
+empty unless you set them, so a server under compose or Coolify sizes itself too. To choose for a
+machine with about 1.6 GB free, set both where the server runs (in Coolify, under Environment
+Variables):
 
 ```sh
 RIVET_CLOUD_COMPUTERS_RUNNING=1

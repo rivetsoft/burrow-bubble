@@ -127,7 +127,7 @@ for (const look of ["modern", "retro"]) {
   });
 }
 // Look's options: what's kept is what's offered, and the usual is empty.
-same("no options", L.options({}), { density: "", size: "", font: "", note_font: "", width: "", retro: "", chat: "", faces: "", pattern: "", motion: "", round: 1, light_at: "07:00", dark_at: "19:00" });
+same("no options", L.options({}), { density: "", size: "", font: "", note_font: "", width: "", retro: "", chat: "", faces: "", pattern: "", home_rows: "", motion: "", round: 1, light_at: "07:00", dark_at: "19:00" });
 same("options are kept to what's offered", L.options({ density: "compact", size: "huge", round: 7, light_at: "25:00", chat: "flat", faces: 3 }), { ...L.options({}), density: "compact", chat: "flat" });
 same("square corners", L.options({ round: 0 }).round, 0);
 for (const [now, light, dark, want] of [["12:00", "07:00", "19:00", "light"], ["19:00", "07:00", "19:00", "dark"], ["06:59", "07:00", "19:00", "dark"], ["07:00", "07:00", "19:00", "light"], ["23:30", "22:00", "06:00", "light"], ["12:00", "22:00", "06:00", "dark"], ["05:00", "22:00", "06:00", "light"]]) same("at " + now + ", light from " + light + " and dark from " + dark, L.scheduled(now, light, dark), want);

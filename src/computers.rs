@@ -147,7 +147,13 @@ impl Default for Caps {
 
 /// A setting that is a number above zero, when the owner set it.
 fn num(name: &str) -> Option<u32> {
-    std::env::var(name).ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| *n > 0)
+    std::env::var(name).ok().and_then(|v| number(&v))
+}
+
+/// A setting's number. An empty value is a setting nobody set, which is what a compose file
+/// passes for a variable left out, and so is 0 or anything that isn't a number.
+fn number(value: &str) -> Option<u32> {
+    value.trim().parse::<u32>().ok().filter(|n| *n > 0)
 }
 
 /// The memory this machine can still give out, in MB: MemAvailable in /proc/meminfo. None when
@@ -267,6 +273,13 @@ struct History {
 /// A person's computer hours for the month, when they have a limit.
 type Hours = Box<dyn Fn(&str) -> Option<u64> + Send + Sync>;
 
+/// What a Rivet's send_file is held to: the biggest file, in bytes, and whether an instance has
+/// room for more, with a sentence for the Rivet when it's full.
+type Sends = (u64, Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>);
+
+/// What a Rivet is told when its person's space on the server is used up.
+pub const FULL: &str = "This person's Rivet Cloud is full, so nothing more can be sent into the conversation. Tell them: they can delete something or ask the server's owner for more space.";
+
 /// Where Rivets' computers run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -322,6 +335,7 @@ pub struct Computers {
     inner: Mutex<Inner>,
     freed: Condvar,
     hours: OnceLock<Hours>,
+    sends: OnceLock<Sends>,
     now: fn() -> i64,
     /// The screens being watched, by the computer's tag ([crate::screen]).
     pub(crate) screens: Mutex<HashMap<String, Arc<crate::screen::Hub>>>,
@@ -472,6 +486,7 @@ impl Computers {
             inner: Mutex::new(Inner { month, seconds, ..Inner::default() }),
             freed: Condvar::new(),
             hours: OnceLock::new(),
+            sends: OnceLock::new(),
             now: crate::http::now,
             screens: Mutex::default(),
         };
@@ -531,6 +546,12 @@ impl Computers {
     /// Where a person's hours for the month come from: their limits.
     pub fn hours_from(&self, hours: impl Fn(&str) -> Option<u64> + Send + Sync + 'static) {
         let _ = self.hours.set(Box::new(hours));
+    }
+
+    /// What a file a Rivet sends into its conversation is held to, as a person's attachment is:
+    /// `max` bytes, and `room`, which refuses for an instance whose space is used up.
+    pub fn sends_from(&self, max: u64, room: impl Fn(&str) -> Result<(), String> + Send + Sync + 'static) {
+        let _ = self.sends.set((max, Box::new(room)));
     }
 
     /// The socket the tool servers talk to, which every provider may reach.
@@ -614,8 +635,12 @@ impl Computers {
     /// A seat's computer, saving the tools it lists in its instance's Riveting folder, where only
     /// this server reads them.
     fn computer(&self, provider: Arc<dyn Provider>, seat: &Seat) -> Computer {
-        let listed = rivet_team::store::computer_tools(&crate::store::instance_dir(&self.data, &seat.instance).join("riveting"), &seat.rivet);
-        Computer::at(provider, &self.server, &seat.tag(), seat.settings.clone(), None).with_image(self.caps.image.clone()).listing_to(Some(listed))
+        let riveting = crate::store::instance_dir(&self.data, &seat.instance).join("riveting");
+        let listed = rivet_team::store::computer_tools(&riveting, &seat.rivet);
+        // What the Rivet sends with send_file is left in its outbox in its instance's Riveting
+        // folder, where the instance takes it when the Rivet's turn ends.
+        let outbox = (rivet_team::files::outbox(&riveting, &seat.rivet), self.sends.get().map_or(mcp::SEND_MAX, |s| s.0));
+        Computer::at(provider, &self.server, &seat.tag(), seat.settings.clone(), None).with_image(self.caps.image.clone()).listing_to(Some(listed)).sending_to(Some(outbox))
     }
 
     /// One tool server's connection: its token, then its messages, each answered on a line.
@@ -641,7 +666,12 @@ impl Computers {
             // A call to a tool the person blocked is refused without waking anything.
             let blocked = message.pointer("/params/name").and_then(Value::as_str).is_some_and(|n| seat.settings.blocks(n));
             let wakes = (method == Some("tools/call") && !blocked) || (method == Some("tools/list") && mcp::listing_wakes(&computer));
-            let reply = match wakes.then(|| self.enter(&seat)) {
+            // A file sent into a conversation is kept in the person's space, so a full one takes
+            // no more, as it takes no attachment from the person.
+            let full = (method == Some("tools/call") && !blocked && message.pointer("/params/name").and_then(Value::as_str) == Some(mcp::SEND)).then(|| self.sends.get().and_then(|s| s.1(&seat.instance).err())).flatten();
+            let said = |why: String| Some(json!({"jsonrpc": "2.0", "id": message.get("id").cloned().unwrap_or(Value::Null), "result": {"content": [{"type": "text", "text": why}], "isError": true}}));
+            let reply = match (wakes && full.is_none()).then(|| self.enter(&seat)) {
+                _ if full.is_some() => said(full.unwrap_or_default()),
                 None => mcp::handle(&computer, &message, &used),
                 Some(Ok(computer)) => {
                     let reply = mcp::handle(&computer, &message, &used);
@@ -650,7 +680,7 @@ impl Computers {
                     reply
                 }
                 Some(Err(_)) if method == Some("tools/list") => mcp::handle(&computer.with_image(Image::Plain).listing_to(None), &message, &used),
-                Some(Err(why)) => Some(json!({"jsonrpc": "2.0", "id": message.get("id").cloned().unwrap_or(Value::Null), "result": {"content": [{"type": "text", "text": why}], "isError": true}})),
+                Some(Err(why)) => said(why),
             };
             if let Some(reply) = reply
                 && writeln!(out, "{reply}").and_then(|_| out.flush()).is_err()
@@ -1456,8 +1486,8 @@ pub(crate) mod tests {
         assert_ne!(ada, kim, "two people's Rivets of one id have a token each");
         let replies = ask(&all, &ada, &[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), run(2, "ls")]);
         let names: Vec<&str> = replies[0]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        let screen: Vec<&str> = ["run", "read_file", "write_file", "screenshot"].into_iter().chain(rivet_computer::mcp::SCREEN_TOOLS).chain(rivet_computer::mcp::BROWSER_TOOLS).collect();
-        assert_eq!(names, screen, "the fake's apps have no tool servers, so only screenshot, the screen tools and the browser tools are added");
+        let screen: Vec<&str> = ["run", "read_file", "write_file", mcp::SEND, "screenshot"].into_iter().chain(rivet_computer::mcp::SCREEN_TOOLS).chain(rivet_computer::mcp::BROWSER_TOOLS).collect();
+        assert_eq!(names, screen, "the fake's apps have no tool servers, so only send_file, screenshot, the screen tools and the browser tools are added");
         assert_eq!(said(&replies[1]), ("bash -lc ls".to_string(), false));
         let made: Vec<_> = fake.computers().into_values().map(|c| (c.spec.server, c.spec.rivet, c.running)).collect();
         assert_eq!(made, [(all.server.clone(), "i1.ada".to_string(), false)], "only Ada's computer was made, and it sleeps once its tool server closes");
@@ -1466,6 +1496,55 @@ pub(crate) mod tests {
         all.end("i1", "ada", false);
         assert!(ask(&all, &ada, &[run(1, "ls")]).is_empty(), "a computer turned off stops answering its old token");
         assert_eq!(fake.computers().len(), 1, "and turning it off keeps its files");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_file_a_rivet_sends_is_held_to_the_servers_size_and_the_persons_space() {
+        let data = folder("send");
+        // A computer with one file, chart.png, which the check before sending finds.
+        let fake = Fake::scripted(|argv, _| match argv {
+            ["sh", "-c", _, "sh", "chart.png", _, _] => rivet_computer::Ran { code: Some(0), output: "ok\n7\nchart.png\n".into() },
+            ["sh", "-c", _, "sh", _, _, _] => rivet_computer::Ran { code: Some(0), output: "missing\n".into() },
+            _ => rivet_computer::Ran { code: Some(0), output: argv.join(" ") },
+        })
+        .writing(|argv| match argv {
+            ["sh", "-c", _, "sh", "chart.png", _, stage] => vec![(format!("{stage}/file"), b"a chart".to_vec())],
+            _ => Vec::new(),
+        });
+        let fake = Arc::new(fake);
+        let all = Computers::new(fake.clone(), &data, Caps::default(), None);
+        let send = |n: u64, path: &str| json!({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": mcp::SEND, "arguments": {"path": path}}});
+        let ada = seat(&all, &data, "i1", "p1", "ada");
+        let replies = ask(&all, &ada, &[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), send(2, "chart.png")]);
+        let tool = replies[0]["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == mcp::SEND).expect("a Rivet on a server can send").clone();
+        assert!(tool["description"].as_str().unwrap().contains("Up to 25 MB each, 10 a reply."), "the size people attach by default: {tool}");
+        assert!(!said(&replies[1]).1, "{:?}", replies[1]);
+        let outbox = data.join("instances/i1/riveting/outbox/ada");
+        assert_eq!(rivet_computer::mcp::sent(&outbox), [outbox.join("01/chart.png")], "left in its own instance, for its own conversation");
+        assert_eq!(std::fs::read(outbox.join("01/chart.png")).unwrap(), b"a chart");
+        let _ = std::fs::remove_dir_all(&data);
+
+        // With the owner's size and each person's space: a full one takes nothing more, and
+        // its computer isn't woken to find that out.
+        let data = folder("send-full");
+        let all = Computers::new(fake.clone(), &data, Caps::default(), None);
+        all.sends_from(1_000_000, |instance| if instance == "i2" { Err(FULL.to_string()) } else { Ok(()) });
+        let (ada, kim) = (seat(&all, &data, "i1", "p1", "ada"), seat(&all, &data, "i2", "p2", "kim"));
+        let replies = ask(&all, &ada, &[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), send(2, "chart.png")]);
+        assert!(replies[0].to_string().contains("Up to 1 MB each"), "the owner's size");
+        assert!(!said(&replies[1]).1);
+        let before = fake.calls().len();
+        let replies = ask(&all, &kim, &[send(1, "chart.png"), run(2, "ls")]);
+        assert_eq!(said(&replies[0]), (FULL.to_string(), true));
+        assert!(!data.join("instances/i2/riveting/outbox").exists(), "nothing is kept for a full instance");
+        assert!(!fake.calls()[before..].iter().any(|c| c.contains("chart.png")), "and nothing was copied: {:?}", &fake.calls()[before..]);
+        assert_eq!(said(&replies[1]), ("bash -lc ls".to_string(), false), "its other tools still work");
+
+        // Blocked by the person, it's refused before the space is looked at, like any tool.
+        let off = Settings { on: true, blocked: vec![mcp::SEND.into()], ..Settings::default() };
+        all.tools_for("i2", "p2", "kim", &off, &data.join("instances/i2/riveting/engines/kim")).unwrap();
+        assert_eq!(said(&ask(&all, &kim, &[send(1, "chart.png")])[0]), (mcp::blocked(mcp::SEND), true));
         let _ = std::fs::remove_dir_all(&data);
     }
 
@@ -1496,6 +1575,32 @@ pub(crate) mod tests {
         all.end("i1", "ada", false);
         assert!(all.rivet_json("i1", "ada", &on())["failed"].is_null(), "turning it off forgets it");
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// A compose file that gave either setting a default would set it on every server, and the
+    /// server would take that as the owner's choice and never size itself.
+    #[test]
+    fn no_compose_file_sets_how_many_computers_run_or_their_memory_by_default() {
+        let files = [
+            ("compose.yaml", include_str!("../deploy/compose.yaml")),
+            ("compose.computers.yaml", include_str!("../deploy/compose.computers.yaml")),
+            ("compose.local.yaml", include_str!("../deploy/compose.local.yaml")),
+            ("compose.build.yaml", include_str!("../deploy/compose.build.yaml")),
+            ("compose.activepieces.yaml", include_str!("../deploy/compose.activepieces.yaml")),
+            ("compose.activepieces.local.yaml", include_str!("../deploy/compose.activepieces.local.yaml")),
+        ];
+        let mut seen = 0;
+        for (file, text) in files {
+            for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
+                for name in [RUNNING_ENV, MEMORY_ENV] {
+                    let Some((_, value)) = line.split_once(&format!("{name}=")) else { continue };
+                    seen += 1;
+                    assert_eq!(value, format!("${{{name}:-}}"), "{file} passes {name} through with nothing when it isn't set");
+                }
+            }
+        }
+        assert_eq!(seen, 2, "compose.computers.yaml passes both");
+        assert_eq!((number(""), number(" 3 "), number("0"), number("two")), (None, Some(3), None, None), "and the server takes nothing as not set");
     }
 
     #[test]
@@ -1562,11 +1667,11 @@ pub(crate) mod tests {
         let names = |reply: &Value| reply["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         let busy = Seat { instance: "i1".into(), person: "p1".into(), rivet: "ada".into(), settings: on() };
         all.enter(&busy).unwrap().wake().unwrap();
-        assert_eq!(names(&ask(&all, &kai, std::slice::from_ref(&list))[0]), ["run", "read_file", "write_file"], "with no computer free, listing wakes none");
+        assert_eq!(names(&ask(&all, &kai, std::slice::from_ref(&list))[0]), ["run", "read_file", "write_file", mcp::SEND], "with no computer free, listing wakes none");
         assert!(!fake.computers().values().any(|c| c.spec.rivet == "i1.kai"));
         all.leave("i1.ada");
         let replies = ask(&all, &ada, &[list, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "notes_search", "arguments": {"query": "plan"}}})]);
-        let want: Vec<&str> = ["run", "read_file", "write_file", "screenshot"].into_iter().chain(rivet_computer::mcp::SCREEN_TOOLS).chain(rivet_computer::mcp::BROWSER_TOOLS).chain(["notes_search"]).collect();
+        let want: Vec<&str> = ["run", "read_file", "write_file", mcp::SEND, "screenshot"].into_iter().chain(rivet_computer::mcp::SCREEN_TOOLS).chain(rivet_computer::mcp::BROWSER_TOOLS).chain(["notes_search"]).collect();
         assert_eq!(names(&replies[0]), want);
         assert_eq!(said(&replies[1]), ("found".to_string(), false));
         let _ = std::fs::remove_dir_all(&data);
@@ -1749,11 +1854,11 @@ pub(crate) mod tests {
         let token = std::fs::read_to_string(&tools.args[2]).unwrap();
         let replies = ask(&all, &token, &[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), run(2, "ls")]);
         let names: Vec<&str> = replies[0]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["read_file"]);
+        assert_eq!(names, ["read_file", mcp::SEND]);
         assert_eq!(said(&replies[1]), (mcp::blocked("run"), true));
         assert!(fake.computers().is_empty(), "a blocked call wakes and makes nothing");
         let listed: Vec<Value> = computer()["tools"].as_array().unwrap().clone();
-        assert_eq!(listed.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["run", "read_file", "write_file"], "every tool is saved for the switches, blocked ones too");
+        assert_eq!(listed.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["run", "read_file", "write_file", mcp::SEND], "every tool is saved for the switches, blocked ones too");
         assert_eq!(listed[1], json!({ "app": "", "name": "read_file", "about": "Read a text file in your computer." }));
         let saved = rivet_team::store::computer_tools(&data.join("instances").join(&instance).join("riveting"), &id);
         assert!(saved.is_file() && !saved.starts_with(&home), "kept with the instance's data, outside the Rivet's own folder");

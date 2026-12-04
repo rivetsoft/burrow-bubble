@@ -1,0 +1,2 @@
+- **Home's sections line up.** In a wide window, sections side by side are always the same height, whatever each one holds. A section with more than fits shows what fits, and its header opens the rest.
+- **Choose how much Home shows.** The ⋯ button beside the greeting sets how many items each section shows: up to 3, 5 or 8. Your choice follows you to your other devices.

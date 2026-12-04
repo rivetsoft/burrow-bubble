@@ -140,6 +140,8 @@ fn serve(data: PathBuf, listen: &str, proxies: usize) -> Result<(), String> {
     if let Some(computers) = &computers {
         let limits = shared.clone();
         computers.hours_from(move |person| limits.lock().unwrap_or_else(|e| e.into_inner()).limits_of(person).ok().and_then(|l| l.computer_hours));
+        let space = shared.clone();
+        computers.sends_from(riveting::attachment_max(std::env::var(riveting::ATTACHMENT_ENV).ok().as_deref()), move |instance| space.lock().unwrap_or_else(|e| e.into_inner()).has_room(instance).map_err(|_| computers::FULL.to_string()));
         computers.start();
     }
     let rivetings = Arc::new(riveting::Rivetings::new(data.clone(), push).with_computers(computers));

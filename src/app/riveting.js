@@ -119,11 +119,11 @@ function rvRow(conv, people, name, title, it, ask, dim, place) {
   );
 }
 
-// The foot: archiving the open Rivet, or restoring or deleting it once it's archived.
+// The foot, under an archived Rivet's chat: restoring or deleting it. A Rivet is archived from
+// its row's menu, or from Destroy this Rivet in its details.
 function rvFoot() {
   const r = openRivet();
-  if (!r || !computer()) return "";
-  if (!r.archived) return '<div class="rv-foot"><button class="btn ghost" data-act="rv-archive">' + I("archive") + "Archive " + esc(r.name) + "…</button></div>";
+  if (!r || !r.archived || !computer()) return "";
   return '<div class="rv-foot"><button class="btn" data-act="rv-restore">Restore</button><button class="btn dangertext" data-act="rv-delete">' + I("trash") + "Delete…</button></div>";
 }
 
@@ -246,6 +246,8 @@ function rivetMenu(id) {
   items.push({ text: "New Section…", go: () => sectionWindow(null, id) });
   const leads = L.overall === id;
   items.push("-", { text: leads ? "Stop Leading Every Team" : "Lead Every Team", off: !leads && !L.sections.some(teamLead), go: () => changeLayout((L) => void (L.overall = leads ? null : id)) });
+  const r = rivetBy(id);
+  if (r && !r.archived && computer()) items.push("-", { text: "Archive…", go: () => archiveRivet(r) });
   return items;
 }
 
@@ -447,7 +449,7 @@ function rvLine(key, i, l, follows) {
     const label = l.state === "working" ? "Thinking" : "Thought for " + rvDuration(l.secs || 0);
     thought = '<button class="rv-fold small" data-act="rv-fold" data-key="r:' + esc(id) + '" aria-expanded="' + !!open + '">' + I(open ? "down" : "next", "sm") + label + "</button>" + (open ? '<div class="rv-reason">' + esc(l.reasoning.trim()) + "</div>" : "");
   }
-  const files = filesHtml(key, l.files);
+  const files = filesHtml(key, l.files, l.sizes);
   const reacts = (l.reactions || []).map((x) => key.startsWith("share:") ? '<span class="rv-react">' + esc(x) + "</span>" : '<button class="rv-react" data-act="rv-react-toggle" data-i="' + i + '" data-emoji="' + esc(x) + '" title="Take it off">' + esc(x) + "</button>").join("");
   const add = key.startsWith("side:") || key.startsWith("share:") ? "" : '<button class="rv-react add" data-act="rv-react" data-i="' + i + '" title="React" aria-label="React">' + I("smile", "sm") + "</button>";
   const picker = RV.react === id ? '<div class="rv-picker" role="group" aria-label="Reactions">' + REACTIONS.map(([e, name]) => '<button data-act="rv-react-toggle" data-i="' + i + '" data-emoji="' + e + '" title="' + name + '" aria-label="' + name + '">' + e + "</button>").join("") + "</div>" : "";
@@ -987,7 +989,6 @@ async function rvClick(act, el) {
   if (act === "rv-details") return (RV.details = !RV.details), remember(DETAILS, RV.details), draw();
   if (act === "rv-sheet") return openSheet();
   if (act === "rv-sheet-close") return closeSheet();
-  if (act === "rv-archive" && r) return archiveRivet(r);
   if (act === "rv-destroy" && r) return archiveRivet(r, true);
   if (act === "rv-inline" && r) {
     RV.inline = el.dataset.key;

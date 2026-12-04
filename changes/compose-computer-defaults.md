@@ -1,0 +1,1 @@
+- **A small server under Docker Compose or Coolify sizes its computers to its memory.** `compose.computers.yaml` set 2 computers with 2048 MB each on every server, which kept the server from choosing what fits. It now leaves both for the server to choose unless you set them.
