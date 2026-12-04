@@ -748,6 +748,45 @@ and `run_in_terminal`, which runs a command in a Rivet Terminal window on that s
 person watching sees it. A Rivet is told to use the apps' own tools first. Clicks and keys go in
 through the compositor inside the computer, and nothing in it listens on a port.
 
+**A web browser (early).** Each computer from that image has Chromium, Debian's own package, which
+Debian's security updates keep patched as the image is built again. A Rivet uses it through ten
+tools: `browser_open` opens a page and gives its title, address and text, with a number after each
+link and on each button and field; `browser_read` reads on; `browser_click` and `browser_fill` use
+those numbers; `browser_back`, `browser_tabs`, `browser_switch_tab` and `browser_close_tab` move
+between pages; `browser_picture` takes a picture of a page; and `browser_download` saves a file
+in the home folder, in Downloads unless the Rivet names another place inside it. The browser
+starts on the first of these, not with the computer. Without the screen it runs with no window,
+and stops after 5 minutes unused. While the screen runs it's a window there, pinned in the dock, so
+Watch Screen shows what the Rivet does in it and Take Over makes these tools wait along with the
+screen tools; when the screen starts or stops, the browser starts again the other way with the
+same pages. A program in the computer starts Chromium and talks to it over a pipe, so the browser
+listens on no port.
+
+What it may reach is what the computer may: with a Rivet's Internet switch off the computer has no
+network at all, so the browser opens only pages inside it, and Chromium's own name lookups over
+HTTPS are off besides. Policies in the image turn off sign-in to Google, sync, usage and crash
+reports, field trials, component updates, Safe Browsing lookups, translation, search suggestions,
+autofill and the offer to save passwords, and make DuckDuckGo the search. Cookies and the rest of
+the profile are in the computer's home folder, so a site a Rivet signed in to stays signed in
+after the computer sleeps, and none of it leaves the computer. No sign-in of yours is put there:
+a Rivet is signed in only where it was given an account and signed in itself.
+
+Chromium runs with its own sandbox off (`--no-sandbox`). That sandbox needs to make namespaces and
+to chroot, and a computer allows neither: Chromium refuses to run as root with it on, and as
+another user it stops at the chroot, a capability every computer drops. So the computer is the
+boundary. A page that broke out of Chromium would be where the Rivet's own commands already run,
+with the Rivet's files and cookies and the same network, and no nearer to the server or to your
+files than `run` is. A computer at a provider puts a virtual machine around that.
+
+A page costs memory: about 420 MB for the browser with one plain page, and 550 to 1000 MB with one
+heavy page, beside about 150 MB for the screen. A computer with the default 2048 MB has room for a
+few tabs. In one with 1280 MB, one or two ordinary pages work and a heavy one can run out, and
+then the tool says the page crashed for memory and to close tabs. Drawing is in software, so
+scrolling an ordinary page takes most of two processors while it moves. Rough edges: pages inside
+frames aren't read, a field that picks a file to send can't be filled, and a computer in a
+virtual machine whose system has no `chromium` package (Ubuntu ships it only as a snap) has no
+browser, and its browser tools say so.
+
 **Watching the screen, and Take Over (early).** In the web app, a Rivet's details have Watch Screen
 while its computer is on. It shows the screen live, at its own shape, in a desktop window or on a
 phone. The pictures come through this server: it runs a small program in the computer through
