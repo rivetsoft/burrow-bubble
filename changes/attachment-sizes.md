@@ -1,0 +1,1 @@
+- **Files in a chat show their size.** A file attached to a message has its size beside its name, on a phone and in a wide window, written the way Riveting's window writes it.
