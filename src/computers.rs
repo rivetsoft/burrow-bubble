@@ -1091,7 +1091,8 @@ mod tests {
         assert_ne!(ada, kim, "two people's Rivets of one id have a token each");
         let replies = ask(&all, &ada, &[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), run(2, "ls")]);
         let names: Vec<&str> = replies[0]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["run", "read_file", "write_file", "screenshot"], "the fake's apps have no tool servers, so only screenshot is added");
+        let screen: Vec<&str> = ["run", "read_file", "write_file", "screenshot"].into_iter().chain(rivet_computer::mcp::SCREEN_TOOLS).collect();
+        assert_eq!(names, screen, "the fake's apps have no tool servers, so only screenshot and the screen tools are added");
         assert_eq!(said(&replies[1]), ("bash -lc ls".to_string(), false));
         let made: Vec<_> = fake.computers().into_values().map(|c| (c.spec.server, c.spec.rivet, c.running)).collect();
         assert_eq!(made, [(all.server.clone(), "i1.ada".to_string(), false)], "only Ada's computer was made, and it sleeps once its tool server closes");
@@ -1144,7 +1145,8 @@ mod tests {
         assert!(!fake.computers().values().any(|c| c.spec.rivet == "i1.kai"));
         all.leave("i1.ada");
         let replies = ask(&all, &ada, &[list, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "notes_search", "arguments": {"query": "plan"}}})]);
-        assert_eq!(names(&replies[0]), ["run", "read_file", "write_file", "screenshot", "notes_search"]);
+        let want: Vec<&str> = ["run", "read_file", "write_file", "screenshot"].into_iter().chain(rivet_computer::mcp::SCREEN_TOOLS).chain(["notes_search"]).collect();
+        assert_eq!(names(&replies[0]), want);
         assert_eq!(said(&replies[1]), ("found".to_string(), false));
         let _ = std::fs::remove_dir_all(&data);
     }

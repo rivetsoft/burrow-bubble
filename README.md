@@ -516,8 +516,9 @@ Behind Coolify's proxy, the server reads each client's address from `X-Forwarded
 `compose.yaml` sets `RIVET_CLOUD_TRUSTED_PROXIES=1`. With a second proxy in front, such as
 Cloudflare, set it to 2 under Environment Variables.
 
-Your data lives in the `rivet-cloud-data` volume. The server is held to 512 MB of memory and one
-processor, so it can't crowd out what else runs on the host.
+Your data lives in the `rivet-cloud-data` volume. The server is held to 2 GB of memory and two
+processors, so it can't crowd out what else runs on the host; Memory, below, says what it uses and
+how to change that.
 
 > **Never build Rivet Cloud on a server that runs anything else.** Building it compiles Rust: it
 > needs about 4 GB of RAM and takes many minutes, and on a busy server it can take down every site
@@ -624,6 +625,13 @@ own Claude, ChatGPT or xAI account on any device. The command writes its sign-in
 two processors, which fits a few Rivets answering at once. Set `RIVET_CLOUD_MEMORY` (such as `4G`)
 and `RIVET_CLOUD_CPUS` to change that; in Coolify they're under Environment Variables.
 
+The server itself is small. Measured on the published `:edge` image (December 2026, amd64, in a
+container held to 2 GB and two processors, with no provider running): 11 MB of memory with no
+Rivets, 13 MB with one or three Rivets idle, and under 0.1% of one processor in each case. The
+image is 198 MB, and a new data volume with an owner and three Rivets is under 1 MB. Memory is
+the server process's resident size (`VmRSS` in `/proc/1/status`) 20 seconds after each change;
+the processor share is the container's `cpu.stat` over 60 seconds.
+
 **From a terminal.** Pair a computer to get a token (`POST /api/v1/pairings` from a paired one,
 then `POST /api/v1/pair`), then:
 
@@ -704,6 +712,17 @@ without the apps, and the log says why. `RIVET_CLOUD_COMPUTER_IMAGE` names anoth
 Rivet's first tool call after its computer starts, the server reads the computer's version
 (`/etc/rivet-computer-version`), and a computer from another version, or with none, is made again
 from the right image, keeping its home folder; what was installed outside it is gone.
+
+**A screen (early).** Each computer from that image also has a screen: a desktop inside it,
+Softcore with Rivet Shell at 1280×800, drawn in software with no graphics card. A Rivet's first
+screen tool starts it, in a few seconds, and it stops after 5 minutes unused or when the computer
+stops, so a Rivet that only uses the apps' own tools never runs it. The tools are `screen`,
+`list_windows`, `focus_window`, `open_app`, `click`, `type`, `key`, `scroll` and `drag`,
+and `run_in_terminal`, which runs a command in a Rivet Terminal window on that screen where a
+person watching sees it. A Rivet is told to use the apps' own tools first. Clicks and keys go in
+through the compositor inside the computer, and nothing in it listens on a port. Watching a
+Rivet's screen live and taking it over from the web app aren't built yet; the server can already
+pause a Rivet's screen tools while a person has taken over.
 
 **Blocking a computer's tools.** On a paired computer, the Integrations page lists each Rivet's
 computer, its tools grouped by app, each with a switch, and one switch for all of an app's tools.
