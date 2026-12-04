@@ -833,6 +833,7 @@ function draw() {
   // Each calendar's color, set here since the page's policy allows no inline styles.
   for (const dot of app.querySelectorAll(".dot[data-color]")) if (dot.dataset.color) dot.style.background = dot.dataset.color;
   rvPaint();
+  hmFit();
 
   for (const el of app.querySelectorAll(".scroll[id]")) {
     const was = scrolls[el.id];

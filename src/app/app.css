@@ -1547,8 +1547,20 @@ button.hm-th:hover { background: var(--faint); }
 .wide .hm-hello .tbig { font-size: calc(32px * var(--ts)); }
 [data-look="retro"] .wide .hm-hello .tbig { font-size: calc(28px * var(--ts)); }
 .wide .hm-counts { grid-template-columns: repeat(4, 1fr); padding: 14px 24px 0; gap: 14px; }
-.hm-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 14px 24px 0; align-items: start; }
-.hm-cols .hm-tiles { padding: 0; gap: 14px; }
+/* In a wide window the sections sit in rows of three, each as tall as the count chosen in Home's
+   options and never as tall as what it holds, so a row is even. home.js (hmFit) hides the rows
+   that don't fit whole; an add line keeps to the foot. */
+.hm { --hm-n: 5; --hm-row: 56px; }
+[data-home-rows="3"] .hm { --hm-n: 3; }
+[data-home-rows="8"] .hm { --hm-n: 8; }
+[data-density="compact"] .hm { --hm-row: 46px; }
+.hm-hello > .btn.icon { flex: none; align-self: flex-start; color: var(--weak); }
+.hm-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 14px 24px 0; }
+.hm-cols .hm-body { display: flex; flex-direction: column; height: calc(var(--hm-n) * var(--hm-row) * var(--ts) + var(--line-w)); overflow: hidden; }
+.hm-cols .hm-body > * { flex: none; }
+.hm-cols .hm-body > .item { height: calc(var(--hm-row) * var(--ts)); min-height: 0; }
+.hm-cols .hm-body > .tqa { margin-top: auto; }
+.hm-cols .tmeta { flex-wrap: nowrap; overflow: hidden; }
 .wide .hm-server { margin: 24px 24px; width: calc(100% - 48px); }
 /* Conflict copies: the marks in the tree, the line over it, the banner over a note, and the view
    comparing a note with its copy: stacked on a phone, side by side when wide. The note's side is

@@ -379,7 +379,12 @@ four numbers, then a tile for each app that's on and has something to show: what
 (a Rivet's ask to make or change a Rivet, a routine or an integration), todos overdue and due
 today, which tick in place and take a new one for today, today's events and the next few, Rivets
 with a new reply and their routines, the note you had open last and the notes changed last, your
-bookmarks, and what's newly shared with you. A tile's header opens its app. The owner gets one
+bookmarks, and what's newly shared with you. A tile's header opens its app. Each tile shows up to
+5 items, or 3 or 8 from the ⋯ button beside the greeting (Home Options); the choice is kept with
+your look, so it follows you to your other devices unless one keeps its own look. In a wide window
+the tiles sit in rows of three, all the same height, which comes from that count and not from
+what they hold: a tile shows the rows that fit whole, Todos keeps its add line at the foot, and
+Bookmarks shows 1, 2 or 4 rows of tiles. On a phone each tile is as tall as its items. The owner gets one
 line at the foot about the server (in sync or not, how much it stores, the providers signed in,
 with Not walled off when they aren't, and its version), which opens Preferences. A guest sees
 only what's shared with them. The todos, notes and shares come from one request,

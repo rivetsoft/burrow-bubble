@@ -244,8 +244,9 @@ const RivetLook = (function () {
   }
 
   // Look's other options, each empty until it's chosen: rows, text, widths, corners, the light
-  // and dark hours, Retro's Loud, chat without bubbles, faces as initials, Home's pattern, motion.
-  const OPTIONS = { density: ["compact"], size: ["s", "l", "xl"], font: ["system"], note_font: ["mono", "serif"], width: ["narrow", "full"], retro: ["loud"], chat: ["flat"], faces: ["initials"], pattern: ["rays", "dots"], motion: ["reduce"] };
+  // and dark hours, Retro's Loud, chat without bubbles, faces as initials, Home's pattern, how many
+  // items each of Home's sections shows (5 unless chosen), motion.
+  const OPTIONS = { density: ["compact"], size: ["s", "l", "xl"], font: ["system"], note_font: ["mono", "serif"], width: ["narrow", "full"], retro: ["loud"], chat: ["flat"], faces: ["initials"], pattern: ["rays", "dots"], home_rows: ["3", "8"], motion: ["reduce"] };
   const isTime = (t) => typeof t === "string" && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(t);
   function options(from) {
     const o = from || json("rivet-cloud-options") || {};
@@ -314,7 +315,7 @@ const RivetLook = (function () {
     const r = resolve(choice(), { look: q.get("look"), theme: q.get("theme"), ownLook: read("rivet-cloud-look"), ownTheme: own, systemLight: matchMedia("(prefers-color-scheme: light)").matches, loud: o.retro === "loud" });
     html.dataset.look = r.look;
     html.dataset.theme = r.theme;
-    const data = { density: o.density, size: o.size, font: o.font, noteFont: o.note_font, width: o.width, retro: r.look === "retro" ? o.retro : "", chat: o.chat, faces: o.faces, pattern: o.pattern, motion: o.motion };
+    const data = { density: o.density, size: o.size, font: o.font, noteFont: o.note_font, width: o.width, retro: r.look === "retro" ? o.retro : "", chat: o.chat, faces: o.faces, pattern: o.pattern, homeRows: o.home_rows, motion: o.motion };
     for (const [k, v] of Object.entries(data)) v ? (html.dataset[k] = v) : delete html.dataset[k];
     o.round === 1 ? html.style.removeProperty("--round") : html.style.setProperty("--round", String(o.round));
     for (const n of NAMES) html.style.removeProperty(n);
