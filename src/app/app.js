@@ -106,6 +106,9 @@ const SYNCED_LOOK = "rivet-cloud-synced-look";
 // keeps a look of its own.
 const DESKTOPS = "rivet-cloud-desktops";
 const LOOK_OWN = "rivet-cloud-look-own";
+// Whose picture for Home this browser keeps for opening without a connection.
+const PICTURE_OF = "rivet-cloud-picture-of";
+const dropPicture = () => ("caches" in window ? caches.delete("home-picture").catch(() => false) : Promise.resolve(false));
 // The vault last open in Notes, to open again.
 const VAULT = "rivet-cloud-vault";
 // The note last open on this device, which Home offers to continue: { vault, path }.
@@ -226,6 +229,9 @@ async function boot() {
   const path = location.pathname;
   try {
     S.me = await api("GET", "/api/v1/me");
+    // Home's picture is kept for opening without a connection, for the person it belongs to
+    // only: someone else signing in here starts without it.
+    if (recall(PICTURE_OF) !== S.me.person.id) dropPicture().then(() => S.me && remember(PICTURE_OF, S.me.person.id));
   } catch (e) {
     S.me = null;
     if (e.status !== 401) return drawUnreachable();
@@ -553,7 +559,7 @@ const lookOwn = () => recall(LOOK_OWN) === true;
 const lookOptions = () => {
   const o = RivetLook.options();
   const out = {};
-  for (const k of Object.keys(o).sort()) if (o[k] !== "" && !(k === "round" && o[k] === 1) && !(k === "light_at" && o[k] === "07:00") && !(k === "dark_at" && o[k] === "19:00")) out[k] = o[k];
+  for (const k of Object.keys(o).sort()) if (o[k] !== "" && !(k === "round" && o[k] === 1) && !(k === "light_at" && o[k] === "07:00") && !(k === "dark_at" && o[k] === "19:00") && !(k === "dim" && o[k] === 30)) out[k] = o[k];
   return out;
 };
 const lookText = () => {
@@ -665,6 +671,8 @@ function signedOut() {
   S.shared = [];
   S.lent = [];
   S.me = S.ov = S.marks = S.contacts = null;
+  dropPicture();
+  remember(PICTURE_OF, null);
   HM.data = HM.engines = null;
   CT.open = CT.edit = null;
   S.waiting = [];

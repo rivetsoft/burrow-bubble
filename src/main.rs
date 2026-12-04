@@ -23,6 +23,7 @@ mod look;
 mod mcp;
 mod notes;
 mod people;
+mod picture;
 mod push;
 mod riveting;
 mod routines;

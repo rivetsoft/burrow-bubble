@@ -1161,7 +1161,49 @@ PAGES.look = async (box) => {
   if (retro) style.push(pickOne("Retro", "retro", [["", "Calm"], ["loud", "Loud"]], o.retro === "loud" ? "Ink outlines, hard shadows and stickers everywhere." : "Quiet borders, with stickers kept for a few accents."));
   style.push(pickOne("Chat", "chat", [["", "Bubbles"], ["flat", "Flat"]], o.chat === "flat" ? "Lines one under another, like a transcript." : ""));
   style.push(pickOne("Rivets’ faces", "faces", [["", "Pictures"], ["initials", "Initials"]], o.faces === "initials" ? "Each Rivet’s initial on its color." : ""));
-  style.push(pickOne("Behind Home", "pattern", [["", "Plain"], ["rays", "Rays"], ["dots", "Dots"]]));
+  // Behind Home: nothing, a pattern, or a picture of the person's own, which the server keeps for
+  // their devices. A guest has no server of their own to keep one on. Choosing Picture with none
+  // yet opens the file chooser, and the choice is made once the picture is kept.
+  const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", hidden: true, "aria-label": "Home’s picture" });
+  file.onchange = async () => {
+    const f = file.files[0];
+    if (!f) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(f.type)) return toast("Home’s picture can be a PNG, JPEG or WebP file.");
+    if (f.size > 16 * 1024 * 1024) return toast("That picture is over 16 MB. Choose a smaller one.");
+    let res;
+    try {
+      res = await fetch("/api/v1/look/picture", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": f.type }, body: f });
+    } catch (e) {
+      return toast("Rivet Cloud isn’t reachable. Check your connection, then try again.");
+    }
+    const kept = await res.json().catch(() => ({}));
+    if (!res.ok) return toast(kept.error || "The server couldn’t keep that picture (" + res.status + ").");
+    keep("rivet-cloud-options", Object.assign(recall("rivet-cloud-options") || {}, { pattern: "picture", picture: kept.stamp }));
+  };
+  const behind = [["", "Plain"], ["rays", "Rays"], ["dots", "Dots"]].concat(guest() ? [] : [["picture", "Picture"]]);
+  style.push(h("div", { class: "setrow wrap" }, [h("div", { class: "grow ttl", text: "Behind Home" }), file, seg("Behind Home", behind, o.pattern === "picture" && !o.picture ? "" : o.pattern, (v) => (v === "picture" && !o.picture ? file.click() : opt("pattern", v)))]));
+  if (o.pattern === "picture" && o.picture && !guest()) {
+    const removePicture = async () => {
+      await api("DELETE", "/api/v1/look/picture/" + o.picture).catch((e) => {
+        if (e.status !== 404) throw e;
+      });
+      const all = recall("rivet-cloud-options") || {};
+      for (const k of ["pattern", "picture", "dim"]) delete all[k];
+      keep("rivet-cloud-options", Object.keys(all).length ? all : null);
+    };
+    style.push(h("div", { class: "setrow wrap" }, [
+      h("img", { class: "hp-thumb", src: "/api/v1/look/picture/" + o.picture, alt: "" }),
+      h("div", { class: "grow" }, [h("div", { class: "ttl", text: "Your picture" }), h("div", { class: "sub", text: "Kept on your server and shown only to you." })]),
+      h("div", { class: "hp-acts" }, [btn("Change…", "", () => file.click()), btn("Remove", "", () => removePicture().catch((e) => toast(e.message)))]),
+    ]));
+    const dim = h("input", { type: "range", class: "range", min: "0", max: "80", step: "5", value: String(o.dim), "aria-label": "Dim the picture" });
+    // While the slider is held the page isn't drawn again, which would let go of it.
+    // Kept as a word when it's none, since an option that's empty is one nobody chose.
+    const dimmed = () => (Number(dim.value) === 30 ? "" : String(Number(dim.value)));
+    dim.oninput = () => store("rivet-cloud-options", optsWith("dim", dimmed()));
+    dim.onchange = () => opt("dim", dimmed());
+    style.push(setrow("Dim the picture", dim, "wrap"));
+  }
   put(box, h("div", { class: "boxed" }, style));
 
   put(box, intro("Motion", ""));
