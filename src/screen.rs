@@ -452,7 +452,11 @@ async fn wake(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<S
         let computer = w.all.watch(&w.instance, &w.session.person, &w.rivet, &w.settings, true).map_err(|why| Error::Conflict(why.unwrap_or_default()))?;
         let woken = computer.wake();
         w.all.unwatch(&w.instance, &w.rivet);
-        woken.map_err(|e| Error::Conflict(format!("{}'s computer couldn't wake. {e}", w.name)))
+        w.all.started(&format!("{}.{}", w.instance, w.rivet), &computer);
+        woken.map_err(|e| match computer.last_start() {
+            Some(Err(said)) => Error::Conflict(format!("{}'s computer couldn't start, and the server's owner needs to look at it. {said}", w.name)),
+            _ => Error::Conflict(format!("{}'s computer couldn't wake. {e}", w.name)),
+        })
     })
     .await
     .map_err(|e| Error::Internal(e.to_string()))??;
