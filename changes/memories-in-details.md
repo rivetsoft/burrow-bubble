@@ -1,0 +1,3 @@
+- **A Rivet's memories are in its details**, on a wide screen and in the details on a phone. The first few lines show there, pinned ones first, with how many there are. Tap a line to open it in the Memory view, or See All Memories for the whole memory.
+- **Memory and Routines left the tabs above the Rivets list**, which now holds Chat and Board. Both views open from any Rivet's details and from the menu on the Rivets heading. A room's memory opens from the button in the room's header. With no chat open, Memories shows the memory your Rivets share.
+- **A phone can read memories.** A Rivet's memory opens from its details, and the Memories button on the Rivets screen opens the shared one. Changing a memory still needs a paired computer.
