@@ -608,7 +608,7 @@ and keeps its sign-in in your keyring.
 
 ## Rivets on the server
 
-The server runs each Rivet's provider, the `claude`, `codex` or `grok` command, the way Riveting
+The server runs each Rivet's provider, the `claude`, `codex`, `grok` or `opencode` command, the way Riveting
 does on your computer: each Rivet in a folder of its own, with none of your other MCP servers,
 plugins, hooks or memory, and every request to run something refused. A Rivet has no computer
 on the server unless the owner sets computers up, as "Computers for Rivets" below says.
@@ -618,6 +618,22 @@ Preferences, Providers, in a computer's browser or on Riveting's Rivet Cloud pag
 server fetches each one's Linux build from its maker's own package on the npm registry, checks
 it against the registry's SHA-512 and keeps it in `/data/tools`. Installing again updates it. All
 three take about 1 GB of the volume.
+
+**OpenCode and OpenRouter.** OpenCode is the provider for models the other three don't offer,
+through OpenRouter with each person's own key. The server installs it from OpenCode's own
+release on GitHub, pinned to version 2.4.4 and checked against the SHA-256 written into the
+server for x86-64 and for ARM, because its npm package is still an older line with a different
+command line. The download is about 130 MB and it takes about 255 MB of the volume; a newer
+OpenCode comes with a newer server. It has no sign-in. From a paired computer, each person
+pastes their OpenRouter key under Preferences, Providers, and turns on the models they want from
+OpenRouter's list; all are off until then. The server seals the key with
+`RIVET_CLOUD_SECRET_KEY`, as it seals integration keys, in the person's own folder where no
+Rivet's provider can read it, and never sends it back to a device. It opens the key only to start
+that person's Rivets' OpenCode and for Test, which asks OpenRouter whether the key works. Each
+person pays OpenRouter for what their Rivets use; nothing goes through Rivetsoft. OpenCode
+starts a helper of its own that listens inside the container only (127.0.0.1), a picture
+attached to a message is named to the model and not sent, and a model that can't call tools is
+marked in the list and refused for a Rivet with a computer or integrations.
 
 **Signing in.** The server has no browser, so it runs each command's own sign-in and passes it
 to you, in Preferences, Providers, and in Riveting: `claude auth login` gives a link to open and then waits for the code the page shows you,
@@ -1029,10 +1045,14 @@ that its own script can't read.
 | `GET /api/v1/riveting/board` | The board's cards |
 | `GET /api/v1/riveting/memory/WHOSE` | A Rivet's (`rivet:ID`) or a room's (`room:ID`) memory: its lines with which are pinned, and how much of the 4 KB file it uses. `PUT` with `{"text"}`, from a computer, writes it |
 | `GET /api/v1/riveting/engines` | Each provider: installed, version, and whether you're signed in |
-| `POST /api/v1/riveting/engines/NAME/install` | The owner, from a computer: installs or updates `claude`, `codex` or `grok` |
+| `POST /api/v1/riveting/engines/NAME/install` | The owner, from a computer: installs or updates `claude`, `codex`, `grok` or `opencode` |
 | `POST /api/v1/riveting/engines/NAME/sign-in` | From a computer: starts that provider's sign-in; `sign-in` events carry its link and code |
 | `POST /api/v1/riveting/engines/NAME/sign-in/code` | `{"code"}`: the code the sign-in page showed |
 | `DELETE /api/v1/riveting/engines/NAME/sign-in` | Signs you out of that provider |
+| `PUT /api/v1/riveting/services/openrouter/key` | `{"key"}`, from a computer: saves your OpenRouter key for OpenCode, sealed. `DELETE` removes it. It is never sent back |
+| `POST /api/v1/riveting/services/openrouter/key/test` | From a computer: asks OpenRouter whether the saved key works; `{"ok", "sentence"}` |
+| `GET /api/v1/riveting/services/openrouter/models` | OpenRouter's models, each with its `price`, whether it can call `tools`, and whether you have it `on`; `?fresh=1` asks OpenRouter again |
+| `PUT /api/v1/riveting/services/openrouter/models` | `{"id", "on"}`, from a computer: turns one of those models on or off for your Rivets |
 | `GET /api/v1/push` | This device's notifications: `on`, and the server's public `key` to subscribe with |
 | `PUT /api/v1/push` | A browser's push subscription (`endpoint`, `keys.p256dh`, `keys.auth`): this device's notifications go there |
 | `DELETE /api/v1/push` | Turns this device's notifications off |

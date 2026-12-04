@@ -853,6 +853,10 @@ body:has(.todos.phone .tqa) #toast { bottom: calc(150px + env(safe-area-inset-bo
 .pmodel { display: flex; align-items: center; gap: 12px; padding: 7px 0; border-top: var(--line-w) solid var(--line); }
 .pmodel .switch { transform: scale(.85); transform-origin: right center; }
 .pedit .row { flex-wrap: wrap; }
+.signin .row > .grow { min-width: 200px; }
+.pmsearch { padding: 2px 0 8px; }
+.pmsearch .input { flex: 1; min-width: 160px; }
+.pmlist > p { margin: 8px 0 4px; }
 .pedit .input { flex: 1; min-width: 180px; }
 .stack-s > * + * { margin-top: 6px; }
 .pcard { margin: 0 12px 14px; }

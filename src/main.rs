@@ -27,6 +27,7 @@ mod push;
 mod riveting;
 mod routines;
 mod screen;
+mod services;
 mod settings;
 mod shares;
 mod store;

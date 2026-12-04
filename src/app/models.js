@@ -40,7 +40,7 @@ function mpFind(p, model) {
 function mpParse(setting) {
   const s = (setting || "").trim();
   const lower = s.toLowerCase();
-  const ids = ["claude", "codex", "grok"];
+  const ids = ["claude", "codex", "grok", "opencode"];
   const split = (m) => {
     const at = m.lastIndexOf(":");
     const e = at < 0 ? "" : m.slice(at + 1).trim().toLowerCase();
@@ -53,7 +53,7 @@ function mpParse(setting) {
     const [model, effort] = split(s.slice(at + 1));
     return { p: lower.slice(0, at), model, effort };
   }
-  const p = /^(claude|opus|sonnet|haiku|fable)/.test(lower) ? "claude" : /^(codex|gpt|o1|o3|o4)/.test(lower) ? "codex" : lower.startsWith("grok") ? "grok" : "";
+  const p = /^(claude|opus|sonnet|haiku|fable)/.test(lower) ? "claude" : /^(codex|gpt|o1|o3|o4)/.test(lower) ? "codex" : lower.startsWith("grok") ? "grok" : lower.startsWith("openrouter/") ? "opencode" : "";
   const [model, effort] = split(s);
   return { p, model, effort };
 }

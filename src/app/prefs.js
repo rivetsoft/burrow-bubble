@@ -23,7 +23,7 @@ function pages() {
     ["dav", "Calendars and contacts", "cal", !g || S.lent.includes("calendar") || S.lent.includes("contacts"), "data", "caldav carddav app password davx5 thunderbird sync"],
     ["start", "Start page", "globe", !g, "data", "bookmarks home page browser link"],
     ["shares", "Shares", "share", true, "data", "share vault room calendar address book bookmark group teammate guest"],
-    ["providers", "Providers", "spark", full && !g, "ai", "claude codex grok install sign in"],
+    ["providers", "Providers", "spark", full && !g, "ai", "claude codex grok opencode openrouter key models install sign in"],
     ["integrations", "Integrations", "link", !g, "ai", "tools mcp 1password composio activepieces keys"],
     ["agents", "AI access", "key", !g, "ai", "agents mcp token chatgpt claude rivets read notes calendar bookmarks"],
     ["people", "People", "people", true, "server", "teammates invite guests owner admin storage limits"],
@@ -400,7 +400,7 @@ function renameForm(d) {
 // People: everyone with a Rivet Cloud on this server, the invites still open, and each one's
 // limits. The owner and admins see everyone's size and limits, never what's in a Rivet Cloud;
 // anyone else sees only themselves.
-const PROVIDER_NAMES = { claude: "Claude", codex: "Codex", grok: "Grok" };
+const PROVIDER_NAMES = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
 const GB = 1e9;
 
 function size(bytes) {
@@ -429,7 +429,7 @@ function readLimits(box) {
     return key === "storage" ? Math.round(parseFloat(v) * GB) : parseInt(v, 10);
   };
   const on = [...box.querySelectorAll(".provs input:checked")].map((i) => i.value);
-  return { storage: num("storage"), devices: num("devices"), rivets: num("rivets"), computer_hours: num("computer_hours"), providers: on.length === 3 ? null : on };
+  return { storage: num("storage"), devices: num("devices"), rivets: num("rivets"), computer_hours: num("computer_hours"), providers: on.length === Object.keys(PROVIDER_NAMES).length ? null : on };
 }
 
 function limitWords(p) {
@@ -646,14 +646,20 @@ PAGES.shares = async (box) => {
   if (rows.length) put(box, list(rows));
 };
 
-// Providers: the claude, codex and grok commands the Rivets answer through. The owner installs
-// them, each person signs in, and only from a computer. What each sign-in last asked for comes
+// Providers: the claude, codex, grok and opencode commands the Rivets answer through. The owner
+// installs them, each person signs in, and only from a computer. OpenCode has no sign-in: the
+// person gives it their key for a model service and turns on models from the service's list. What each sign-in last asked for comes
 // from the event stream: the page to open, a code to confirm there, whether it waits for a code
 // pasted back.
 const SIGNING = {};
 let PROVIDERS = [];
 // The providers whose models are listed open, by id.
 const MODELS_OPEN = {};
+// OpenCode's model services, by id: the service's models as last fetched, what the search holds,
+// and what the last key test said.
+const SERVICE = {};
+// How many of a service's models are drawn at once; the search finds the rest.
+const SERVICE_ROWS = 40;
 
 function providerEvent(ev) {
   if (ev.type === "engine" && ev.models) {
@@ -662,6 +668,12 @@ function providerEvent(ev) {
       if (e) e.models = ev.models;
     }
     if (S.tab !== "prefs") draw();
+  }
+  if (ev.type === "engine" && ev.services) {
+    for (const list of [PROVIDERS, (S.ov && S.ov.engines) || []]) {
+      const e = list.find((p) => p.id === ev.engine);
+      if (e) Object.assign(e, { services: ev.services, signed_in: ev.signed_in });
+    }
   }
   const name = (PROVIDERS.find((p) => p.id === ev.engine) || { name: PROVIDER_NAMES[ev.engine] || ev.engine }).name;
   if (ev.type === "engine" && ev.error) P.error = name + " couldn't be installed on the server. Its log has the details.";
@@ -677,27 +689,30 @@ PAGES.providers = async (box) => {
   const owner = S.me.person.role === "owner" || S.me.person.role === "admin";
   const got = await api("GET", "/api/v1/riveting/engines");
   PROVIDERS = got.engines;
-  put(box, intro("", "Your Rivets answer through Claude, Codex or Grok on this server. Install one and sign in to it before you move your Rivets here."));
+  put(box, intro("", "Your Rivets answer through Claude, Codex, Grok or OpenCode on this server. Install one and sign in to it before you move your Rivets here."));
   if (got.walled_off === false) put(box, h("div", { class: "card pad stack", role: "status" }, [chip("Not walled off", "warn"), h("p", { text: "Providers on this server can read every file on it, other people's included, because the server can't wall them off. Its owner can fix this by running it on Linux 5.13 or later with Landlock turned on." })]));
   put(box, list(PROVIDERS.map((p) => {
     const asked = SIGNING[p.id];
     const busy = p.signing_in || asked;
     const version = p.version ? "Version " + p.version + " · " : "";
-    const sub = p.installing ? "Installing…" : !p.installed ? (owner ? "Not installed. Install it to use it here." : "Not installed. The server's owner or an admin installs it.") : busy ? version + "signing in…" : version + (p.signed_in ? "your Rivets can use it" : "not signed in");
+    // OpenCode's model service, whose key stands in for a sign-in.
+    const svc = (p.services || [])[0];
+    const sub = p.installing ? "Installing…" : !p.installed ? (owner ? "Not installed. Install it to use it here." : "Not installed. The server's owner or an admin installs it.") : busy ? version + "signing in…" : version + (p.signed_in ? "your Rivets can use it" : svc ? "needs your " + svc.name + " key" : "not signed in");
     const call = (label, cls, method, path, body) => btn(label, cls, () => act(async () => {
       if (method === "DELETE") delete SIGNING[p.id];
       await api(method, "/api/v1/riveting/engines/" + p.id + path, body);
     }));
     const acts = [];
+    let more = null;
     if (!p.installing && !p.installed) {
       if (owner) acts.push(call("Install", "accent", "POST", "/install"));
     } else if (!p.installing) {
       if (owner && !busy) acts.push(call("Update", "ghost", "POST", "/install"));
-      if (busy) acts.push(call("Cancel", "ghost", "DELETE", "/sign-in"));
+      if (svc) more = serviceKey(svc);
+      else if (busy) acts.push(call("Cancel", "ghost", "DELETE", "/sign-in"));
       else if (p.signed_in) acts.push(call("Sign Out", "", "DELETE", "/sign-in"));
       else acts.push(call("Sign In", "accent", "POST", "/sign-in"));
     }
-    let more = null;
     if (asked && (asked.url || asked.code || asked.needs_code)) {
       more = h("form", { class: "pedit stack signin" });
       if (asked.url) put(more, h("p", {}, ["Open ", h("a", { href: asked.url, target: "_blank", rel: "noopener noreferrer", text: asked.url }), " and sign in with your account."]));
@@ -714,8 +729,9 @@ PAGES.providers = async (box) => {
         };
       } else more.onsubmit = (e) => e.preventDefault();
     }
-    const r = row("spark", p.name, p.installed && p.signed_in && !busy ? chip("Signed in", "ok") : null, sub, acts, more);
-    if (p.installed && (p.models || []).length) modelSwitches(r, p);
+    const r = row("spark", p.name, p.installed && p.signed_in && !busy ? chip(svc ? "Key saved" : "Signed in", "ok") : null, sub, acts, more);
+    if (p.installed && svc) serviceModels(r, p, svc);
+    else if (p.installed && (p.models || []).length) modelSwitches(r, p);
     return r;
   })));
 };
@@ -735,6 +751,84 @@ function modelSwitches(r, p) {
     if (lit && m.locked) sw.title = m.locked;
     return h("div", { class: "pmodel" }, [h("span", { class: "grow" }, [m.name, m.older ? h("span", { class: "muted small", text: " · older" }) : null]), sw]);
   })));
+}
+
+// Under OpenCode: who is paid, and the person's key for its model service. The key goes to the
+// server once, which seals it and never sends it back.
+function serviceKey(svc) {
+  const st = (SERVICE[svc.id] = SERVICE[svc.id] || {});
+  const path = "/api/v1/riveting/services/" + svc.id + "/key";
+  const box = h("form", { class: "pedit stack signin" }, h("p", { class: "muted small", text: "You pay " + svc.name + " for what your Rivets use, at its prices. Nothing goes through Rivetsoft." }));
+  box.onsubmit = (e) => e.preventDefault();
+  if (svc.key) {
+    const acts = full() ? [btn("Test", "", () => act(async () => (st.test = await api("POST", path + "/test")))), btn("Remove Key", "ghost", () => act(async () => ((st.test = null), await api("DELETE", path))))] : null;
+    put(box, h("div", { class: "row" }, [h("span", { class: "grow", text: "Your " + svc.name + " key is sealed on this server." }), acts]));
+    if (st.test) put(box, h("p", { class: st.test.ok ? "small" : "err", role: "status", text: st.test.sentence }));
+  } else if (full()) {
+    const key = input({ type: "password", placeholder: "Your " + svc.name + " key", required: true, "aria-label": svc.name + " key" });
+    put(box, h("div", { class: "row" }, [key, h("button", { class: "btn accent", text: "Save Key" })]), h("p", { class: "muted small", text: "The server seals the key and never shows it again." }));
+    box.onsubmit = (e) => {
+      e.preventDefault();
+      const value = key.value.trim();
+      key.value = "";
+      st.test = null;
+      if (value) act(() => api("PUT", path, { key: value }));
+    };
+  } else put(box, h("p", { class: "muted small", text: "Add your " + svc.name + " key from a paired computer." }));
+  return box;
+}
+
+// Under OpenCode: "Models · 2 on", opening the service's whole list with a search. Every model
+// is off until the person turns it on; the ones on come first. Each says what the service
+// charges, and one that can't call tools says so.
+function serviceModels(r, p, svc) {
+  const st = (SERVICE[svc.id] = SERVICE[svc.id] || {});
+  const open = !!MODELS_OPEN[p.id];
+  const fold = h("button", { type: "button", class: "rv-fold small", "aria-expanded": String(open), html: I(open ? "down" : "next", "sm") + "Models · " + (p.models || []).length + " on", onclick: () => ((MODELS_OPEN[p.id] = !open), showPage()) });
+  put(r.querySelector(".grow"), h("span", { class: "block" }, fold));
+  if (!open) return;
+  const path = "/api/v1/riveting/services/" + svc.id + "/models";
+  const box = h("div", { class: "pmodels", role: "group", "aria-label": svc.name + " models" });
+  put(r, box);
+  const load = async (fresh) => {
+    try {
+      st.models = (await api("GET", path + (fresh ? "?fresh=1" : ""))).models;
+      st.error = "";
+    } catch (e) {
+      if (e.status === 401) return signedOut();
+      st.error = e.message;
+    }
+    if (S.tab === "prefs" && S.page === "providers") showPage();
+  };
+  if (!st.models && !st.error) {
+    put(box, h("p", { class: "muted small", role: "status", text: "Getting " + svc.name + "'s models…" }));
+    load(false);
+    return;
+  }
+  if (!st.models) return put(box, h("p", { class: "err", role: "alert", text: st.error }), h("div", {}, btn("Try Again", "", () => ((st.error = ""), showPage()))));
+  const set = (m, want) => act(async () => {
+    await api("PUT", path, { id: m.id, on: want });
+    st.models = (await api("GET", path)).models;
+  });
+  const rows = h("div", { class: "pmlist" });
+  const draw = () => {
+    const words = (st.search || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const hit = st.models.filter((m) => words.every((w) => (m.name + " " + m.id).toLowerCase().includes(w)));
+    const shown = [...hit.filter((m) => m.on), ...hit.filter((m) => !m.on)].slice(0, SERVICE_ROWS);
+    rows.replaceChildren();
+    put(rows, shown.map((m) => {
+      const sw = switchBtn(m.on, m.name, (want) => set(m, want), !full() || (m.on && !!m.locked));
+      if (m.on && m.locked) sw.title = m.locked;
+      const no_tools = m.tools ? null : h("span", { class: "chip warn", text: "No tools", title: "It can't call tools, so it isn't for a Rivet with a computer or integrations." });
+      return h("div", { class: "pmodel" }, [h("span", { class: "grow" }, [m.name, no_tools ? " " : null, no_tools, h("span", { class: "sub block", text: m.price })]), sw]);
+    }));
+    if (!hit.length) put(rows, h("p", { class: "muted small", text: "No model matches. Try fewer words." }));
+    else if (hit.length > shown.length) put(rows, h("p", { class: "muted small", text: "Showing " + shown.length + " of " + hit.length + ". Search to find the rest." }));
+  };
+  const search = input({ type: "search", placeholder: "Search " + st.models.length + " models", value: st.search || "", "aria-label": "Search " + svc.name + "'s models" });
+  search.oninput = () => ((st.search = search.value), draw());
+  put(box, h("div", { class: "row pmsearch" }, [search, btn("Refresh", "ghost", () => load(true))]), rows);
+  draw();
 }
 
 // A list of things made for another app or browser, each revoked from a computer after a
