@@ -744,7 +744,7 @@ function computerMenu(el, r) {
   const gb = +(c.memory_mb / 1024).toFixed(1);
   const set = (change) => saveRivet(r.id, { computer: change });
   rvMenu(b.right - 260, b.bottom + 4, [
-    { label: (c.on && c.failed ? "Couldn't start. " : "") + "Its own Linux computer " + (c.where === "boat" ? "at Boat" : "on this server") + ", with " + gb + " GB of memory" },
+    { label: (c.on && c.failed ? "Couldn't start. " : "") + "Its own Linux computer " + (c.where === "boat" ? "at Boat" : c.where === "incus" ? "in your Incus" : "on this server") + ", with " + gb + " GB of memory" },
     { text: "On", checked: c.on, go: () => set({ on: true }) },
     { text: "Off", checked: !c.on, go: () => set({ on: false }) },
     "-",
