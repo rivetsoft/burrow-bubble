@@ -1,0 +1,4 @@
+- **Rivets' computers can run at Boat.** In Preferences, under Computers, the owner chooses where Rivets' computers run: on this server, or at Boat, a virtual machine for each Rivet in your own Boat account that takes none of the server's memory. Boat is marked Recommended; this server stays the default. Add a Boat key there once: it's checked with Boat, kept encrypted on the server, never shown again and never given to a Rivet.
+- Each computer at Boat is closed to incoming connections and stops after an hour unused.
+- Boat may remove a computer unused for 14 days. With Keep unused computers on, the server wakes each one for about a minute every 10 days, which Boat bills for, and a Rivet's details say when it was last kept alive. If Boat removed one anyway, the Rivet is told and its computer is made again.
+- Removing the Boat key asks whether to remove your Rivets' computers at Boat too, or leave them in your account.

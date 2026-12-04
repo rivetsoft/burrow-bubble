@@ -24,6 +24,10 @@ services:
       # and keeps it; without Coolify, set RIVET_CLOUD_SECRET_KEY to a long random string and
       # never change it.
       - RIVET_CLOUD_SECRET_KEY=${RIVET_CLOUD_SECRET_KEY:-${SERVICE_PASSWORD_64_SECRETKEY:-}}
+      # Rivets' computers at Boat, once the owner adds a Boat key in Preferences, under Computers:
+      # how many run at once, and their size (small, default or large).
+      - RIVET_CLOUD_BOAT_RUNNING=${RIVET_CLOUD_BOAT_RUNNING:-4}
+      - RIVET_CLOUD_BOAT_SIZE=${RIVET_CLOUD_BOAT_SIZE:-small}
       # Where Activepieces is, so the Rivets can use it.
       - RIVET_CLOUD_ACTIVEPIECES_URL=${ACTIVEPIECES_URL:-${SERVICE_URL_ACTIVEPIECES:-}}
     volumes:
