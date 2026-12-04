@@ -156,9 +156,11 @@ async function main() {
             if (await click('.dr-go[data-id="' + id + '"]')) return;
             await page.keyboard.press("Escape");
           }
-          // Board and Routines: buttons on Rivets' header on a phone, its column's views on a wide screen.
+          // Board and Routines: buttons on Rivets' header on a phone. On a wide screen Board is one
+          // of its column's views, and Routines is in the Rivets heading's menu.
           await click("[data-act=tab][data-tab=rivets]:visible");
-          if (!(await click("[data-act=tab][data-tab=" + id + "]:visible"))) await click("[data-act=rv-view][data-view=" + id + "]:visible");
+          if ((await click("[data-act=tab][data-tab=" + id + "]:visible")) || (await click("[data-act=rv-view][data-view=" + id + "]:visible"))) return;
+          if (id === "routines" && (await click("[data-act=rv-more]:visible"))) await click(".rv-menu-item");
         };
         // Each view, then what opens from it.
         const screens = {
@@ -190,9 +192,11 @@ async function main() {
         }
         await tab("rivets");
         if (await click("[data-act=open][data-conv='chat:" + nova + "']")) {
-          if (size === "phone") await click("[data-act=rv-sheet]:visible");
-          if ((await click("[data-act=rv-view][data-view=memory]:visible")) || (await click("[data-act=rv-mem-tab]:visible"))) await check(page, tag + " rivet memory");
-          else if (size === "wide") failures.push(tag + ": no way to open a Rivet's memory");
+          // Its details are where See All Memories is: a sheet on a phone, and beside the chat on a
+          // wide screen unless they were hidden above.
+          if (!(await page.locator(".rv-details [data-act=rv-mem-all]:visible").count())) (await click("[data-act=rv-sheet]:visible")) || (await click("[data-act=rv-details]:visible"));
+          if (await click(".rv-details [data-act=rv-mem-all]:visible", 5000)) await check(page, tag + " rivet memory");
+          else failures.push(tag + ": no way to open a Rivet's memory");
         }
         // Every Preferences page, and the forms a page opens: sharing, inviting, pairing, adding.
         await tab("prefs");
