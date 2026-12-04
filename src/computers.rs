@@ -584,7 +584,14 @@ impl Computers {
         let all = self.clone();
         std::thread::spawn(move || {
             let mut tidied: Option<Instant> = None;
+            let mut fetched: Option<Instant> = None;
             loop {
+                if fetched.is_none_or(|t| t.elapsed() > Duration::from_secs(24 * 60 * 60)) {
+                    if all.local.as_ref().is_some_and(|local| local.refresh(&all.caps.image)) {
+                        eprintln!("Rivet Cloud: fetched a newer build of the image Rivets' computers are made from. Each computer is made again from it the next time it wakes, keeping its home folder.");
+                    }
+                    fetched = Some(Instant::now());
+                }
                 if tidied.is_none_or(|t| t.elapsed() > Duration::from_secs(60 * 60)) {
                     match all.tidy() {
                         Ok(gone) if !gone.is_empty() => eprintln!("Rivet Cloud: removed {} computers whose Rivets are gone.", gone.len()),
