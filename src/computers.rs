@@ -106,6 +106,13 @@ const TOKEN_FILE: &str = "computer-token";
 /// How long a tool call waits for a computer to stop when all that may run are in use.
 const WAIT: Duration = Duration::from_secs(90);
 const SWEEP: Duration = Duration::from_secs(30);
+/// There while the owner has asked for the Boat computers made before monitoring was turned off
+/// to be made again.
+const REMAKE_FILE: &str = "computers-remake";
+/// How long until making them again is tried once more, when none could be made or one failed.
+const REMAKE_EVERY: Duration = Duration::from_secs(5 * 60);
+/// What a tool call is told while its Rivet's computer is being made again.
+const REMAKING: &str = "Your computer is being made again at Boat, which takes a few minutes. Try again then.";
 /// The least memory a computer on this server is made with when the server sizes them itself.
 const FLOOR_MB: u32 = 1024;
 /// Memory the server leaves for itself and the rest of the machine when it sizes them itself.
@@ -239,6 +246,22 @@ struct Inner {
     /// The computers whose last start failed, by tag, with what the runtime said, until a start
     /// works. Kept in memory only.
     failed: HashMap<String, String>,
+    /// The computers being made again at Boat, by tag. No call enters one until it's done.
+    remaking: BTreeSet<String>,
+}
+
+/// The Boat computers made before computers were made with monitoring off, which Boat keeps a
+/// command history for until they're made again.
+#[derive(Default)]
+struct History {
+    /// Their tags, as Boat last said. None until it was asked.
+    keeping: Option<BTreeSet<String>>,
+    /// The owner asked for them to be made again.
+    wanted: bool,
+    /// When that's tried next; None is now.
+    again: Option<Instant>,
+    /// What stopped the last try, for the owner.
+    problem: Option<String>,
 }
 
 /// A person's computer hours for the month, when they have a limit.
@@ -289,6 +312,7 @@ pub struct Computers {
     /// Whether Boat computers are woken before Boat's 14 days, and when each last was, by tag.
     keep: Mutex<bool>,
     kept: Mutex<HashMap<String, i64>>,
+    history: Mutex<History>,
     /// This server's tag on its computers.
     server: String,
     data: PathBuf,
@@ -440,6 +464,7 @@ impl Computers {
             chosen: Mutex::new(chosen),
             keep: Mutex::new(keep),
             kept: Mutex::new(kept),
+            history: Mutex::new(History { wanted: data.join(REMAKE_FILE).is_file(), ..History::default() }),
             server,
             data: data.to_path_buf(),
             caps,
@@ -549,10 +574,13 @@ impl Computers {
                     if !kept.is_empty() {
                         eprintln!("Rivet Cloud: woke {} computers at Boat for a minute, so Boat keeps their files.", kept.len());
                     }
+                    all.look_history();
                     tidied = Some(Instant::now());
                 }
                 std::thread::sleep(SWEEP);
                 all.sweep();
+                // One at a time, between sweeps, so a copy that takes minutes holds up nothing more.
+                all.remake_next();
             }
         });
     }
@@ -684,6 +712,15 @@ impl Computers {
                     Place::Boat | Place::Incus => "This month's computer time is used up, so your computer stays off until next month. Tell the person.",
                 }
                 .into());
+            }
+            // A computer being made again is back in a few minutes, as another computer.
+            if inner.remaking.contains(&tag) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(REMAKING.into());
+                }
+                inner = self.freed.wait_timeout(inner, left).unwrap_or_else(|e| e.into_inner()).0;
+                continue;
             }
             if let Some(a) = inner.awake.get_mut(&tag) {
                 a.calls += 1;
@@ -940,6 +977,115 @@ impl Computers {
         done
     }
 
+    /// Asks Boat which of this server's computers it still keeps a command history for, and
+    /// remembers them for the Computers page and each Rivet's details. None when Boat has no
+    /// key here or can't be asked.
+    pub fn look_history(&self) -> Option<usize> {
+        let boat = self.boat_here()?;
+        match boat.keeping_history(&self.server) {
+            Ok(list) => Some(self.note_history(list.into_iter().map(|c| c.rivet).collect(), true)),
+            Err(e) => {
+                eprintln!("Rivet Cloud: couldn't ask Boat which computers it keeps a history for: {e}");
+                None
+            }
+        }
+    }
+
+    /// Remembers the computers Boat keeps a history for. With none left that can be made again,
+    /// the owner's asking is over.
+    fn note_history(&self, tags: BTreeSet<String>, more: bool) -> usize {
+        let n = tags.len();
+        let mut h = lock(&self.history);
+        h.keeping = Some(tags);
+        if h.wanted && (n == 0 || !more) {
+            h.wanted = false;
+            let _ = std::fs::remove_file(self.data.join(REMAKE_FILE));
+        }
+        n
+    }
+
+    /// The owner asked for the computers Boat keeps a history for to be made again, or for that
+    /// to stop. It's kept, so a server that starts again goes on.
+    pub fn set_remake(&self, on: bool) -> Result<(), String> {
+        let file = self.data.join(REMAKE_FILE);
+        if on {
+            write_private(&file, b"on").map_err(|e| format!("The choice couldn't be saved: {e}"))?;
+        } else {
+            let _ = std::fs::remove_file(&file);
+        }
+        let mut h = lock(&self.history);
+        h.wanted = on;
+        h.again = None;
+        h.problem = None;
+        Ok(())
+    }
+
+    /// Makes one computer Boat keeps a history for again, as one it keeps none for, when the
+    /// owner asked: one that's stopped at Boat and that no call or view has awake here, so never
+    /// under a Rivet's tool call. Until it's done, a call for it waits. Its files are kept, since
+    /// Boat copies a stopped computer whole. Returns the tag of the one made again; with none to
+    /// make, or after one failed, the next try is 5 minutes on.
+    pub fn remake_next(&self) -> Option<String> {
+        {
+            let h = lock(&self.history);
+            if !h.wanted || h.again.is_some_and(|t| Instant::now() < t) {
+                return None;
+            }
+        }
+        let boat = self.boat_here()?;
+        let later = |problem: Option<String>| {
+            let mut h = lock(&self.history);
+            h.again = Some(Instant::now() + REMAKE_EVERY);
+            h.problem = problem;
+        };
+        let list = match boat.keeping_history(&self.server) {
+            Ok(list) => list,
+            Err(e) => {
+                later(Some(e));
+                return None;
+            }
+        };
+        // Those that can still be made again later: awake now, or still stopping.
+        let mut waiting = 0;
+        for c in &list {
+            if c.state != State::Asleep {
+                waiting += 1;
+                continue;
+            }
+            {
+                let mut inner = lock(&self.inner);
+                if inner.awake.contains_key(&c.rivet) {
+                    waiting += 1;
+                    continue;
+                }
+                inner.remaking.insert(c.rivet.clone());
+            }
+            let made = boat.remake_without_history(&c.id);
+            lock(&self.inner).remaking.remove(&c.rivet);
+            self.freed.notify_all();
+            match made {
+                Ok(_) => {
+                    eprintln!("Rivet Cloud: made a computer at Boat again, so Boat keeps no history for it.");
+                    lock(&self.history).problem = None;
+                    self.look_history();
+                    return Some(c.rivet.clone());
+                }
+                Err(e) if e == boat::NOT_STOPPED => waiting += 1,
+                // Boat removed its files, so there's nothing to copy: its next tool call makes
+                // it from scratch, with monitoring off.
+                Err(e) if e == boat::EXPIRED => {}
+                Err(e) => {
+                    eprintln!("Rivet Cloud: couldn't make a computer at Boat again: {e}");
+                    later(Some(e));
+                    return None;
+                }
+            }
+        }
+        self.note_history(list.into_iter().map(|c| c.rivet).collect(), waiting > 0);
+        later(None);
+        None
+    }
+
     /// What the web app shows about computers, for one person: null when none can run.
     pub fn status(&self, person: &str) -> Value {
         let Some((place, _)) = self.place() else { return Value::Null };
@@ -968,9 +1114,12 @@ impl Computers {
         let Some((place, _)) = self.place() else { return Value::Null };
         let (memory_mb, cpus) = self.size(place, Some(settings));
         let kept = (place == Place::Boat).then(|| lock(&self.kept).get(&tag(instance, rivet)).copied()).flatten();
+        // Whether Boat keeps a command history for it: one made before monitoring was turned
+        // off. Null when Boat hasn't been asked.
+        let history = (place == Place::Boat).then(|| lock(&self.history).keeping.as_ref().map(|k| k.contains(&tag(instance, rivet)))).flatten();
         // What the runtime said when its last start failed, until one works.
         let failed = settings.on.then(|| lock(&self.inner).failed.get(&tag(instance, rivet)).cloned()).flatten();
-        json!({ "on": settings.on, "memory_mb": memory_mb, "cpus": cpus, "network": settings.network, "running": settings.on && self.running(instance, rivet), "failed": failed, "where": place.word(), "keep_alive": place == Place::Boat && *lock(&self.keep), "kept": kept })
+        json!({ "on": settings.on, "memory_mb": memory_mb, "cpus": cpus, "network": settings.network, "running": settings.on && self.running(instance, rivet), "failed": failed, "where": place.word(), "keep_alive": place == Place::Boat && *lock(&self.keep), "kept": kept, "history": history })
     }
 
     /// What the owner's Computers page shows: where computers can run, and where they do.
@@ -983,6 +1132,10 @@ impl Computers {
             _ => None,
         };
         let (boat_mb, boat_cpus) = self.size(Place::Boat, None);
+        let history = {
+            let h = lock(&self.history);
+            json!({ "keeping": h.keeping.as_ref().map(BTreeSet::len), "remaking": h.wanted, "problem": h.problem })
+        };
         json!({
             "set_up": true,
             "where": self.place().map(|(p, _)| p.word()),
@@ -990,7 +1143,7 @@ impl Computers {
             "running": lock(&self.inner).awake.len(),
             "server": { "available": self.local.is_some(), "most": self.caps.running, "memory_mb": self.caps.memory_mb, "cpus": self.caps.cpus },
             "incus": { "available": self.incus.is_some(), "most": self.caps.incus_running, "memory_mb": self.caps.memory_mb, "cpus": self.caps.cpus, "vm": self.incus_vm },
-            "boat": { "sealing": self.sealer.is_some(), "key": saved, "opens": opens, "problem": problem, "size": self.caps.boat_size, "memory_mb": boat_mb, "cpus": boat_cpus, "most": self.caps.boat_running, "keep_alive": *lock(&self.keep) },
+            "boat": { "sealing": self.sealer.is_some(), "key": saved, "opens": opens, "problem": problem, "size": self.caps.boat_size, "memory_mb": boat_mb, "cpus": boat_cpus, "most": self.caps.boat_running, "keep_alive": *lock(&self.keep), "history": history },
         })
     }
 
@@ -1123,13 +1276,18 @@ async fn overview(AxState(app): AxState<App>, headers: HeaderMap) -> Result<Json
     }))
 }
 
-/// Where computers run (`where`: server, incus or boat) and the keep-alive (`keep_alive`).
+/// Where computers run (`where`: server, incus or boat), the keep-alive (`keep_alive`), and
+/// making the Boat computers Boat keeps a history for again (`remake_history`).
 async fn change(AxState(app): AxState<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
     let s = owner(&app, &headers)?;
     let all = computers(&app)?;
     if let Some(on) = body.get("keep_alive").and_then(Value::as_bool) {
         all.set_keep_alive(on).map_err(Error::Internal)?;
         audit(&app, &s, if on { "turned the computers' keep-alive on" } else { "turned the computers' keep-alive off" });
+    }
+    if let Some(on) = body.get("remake_history").and_then(Value::as_bool) {
+        all.set_remake(on).map_err(Error::Internal)?;
+        audit(&app, &s, if on { "asked for computers at Boat to be made again without Boat's history" } else { "stopped computers at Boat being made again" });
     }
     if let Some(w) = body.get("where").and_then(Value::as_str) {
         let place = Place::parse(w).ok_or_else(|| Error::BadRequest("Computers run on this server, in Incus or at Boat.".into()))?;
@@ -1638,7 +1796,7 @@ pub(crate) mod tests {
         let (status, _, _) = call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{id}"), &a, Some(json!({ "computer": { "on": true, "memory_mb": 99_999, "network": false } })));
         assert_eq!(status, 204);
         let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
-        assert_eq!(overview["rivets"][0]["computer"], json!({ "on": true, "memory_mb": 2048, "cpus": 2, "network": false, "running": false, "failed": null, "where": "server", "keep_alive": false, "kept": null, "blocked": [], "tools": null }));
+        assert_eq!(overview["rivets"][0]["computer"], json!({ "on": true, "memory_mb": 2048, "cpus": 2, "network": false, "running": false, "failed": null, "where": "server", "keep_alive": false, "kept": null, "history": null, "blocked": [], "tools": null }));
         // The Rivet's provider would get this tool server on its next turn.
         let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().file_name().to_string_lossy().to_string();
         let token = seat(&all, &data, &instance, "p", &id);
@@ -1833,6 +1991,73 @@ pub(crate) mod tests {
         assert!(all.choose(Place::Incus).unwrap_err().contains(INCUS_TOKEN_ENV));
         assert_eq!(all.owner_json()["where"], "server");
         assert_eq!(Place::parse("incus"), Some(Place::Incus));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn computers_boat_keeps_a_history_for_are_counted_and_made_again_once_asleep_and_unused() {
+        let data = folder("boat-history");
+        let fake = FakeBoat::start(BOAT_KEY);
+        fake.polls(0);
+        let all = at_boat(&data, &fake, Caps { boat_idle: Duration::ZERO, wait: Duration::from_millis(50), ..Caps::default() });
+        all.save_boat_key(BOAT_KEY).unwrap();
+        let b = Boat::new(BOAT_KEY).at(&fake.url).patience(Duration::from_secs(5), Duration::from_millis(5));
+        let spec = |rivet: &str| rivet_computer::Spec { server: all.server.clone(), rivet: format!("i1.{rivet}"), settings: on(), image: Image::Plain };
+        // Ada's and Kai's were made before monitoring was turned off, Bo's after. Kai's runs.
+        let made: Vec<String> = ["ada", "kai", "bo"].iter().map(|r| b.create(&spec(r)).unwrap().id).collect();
+        fake.made_with_monitoring(&made[0]);
+        fake.made_with_monitoring(&made[1]);
+        b.stop(&made[0]).unwrap();
+        b.stop(&made[2]).unwrap();
+        assert_eq!(all.owner_json()["boat"]["history"], json!({ "keeping": null, "remaking": false, "problem": null }), "Boat hasn't been asked yet");
+        assert_eq!(all.look_history(), Some(2));
+        assert_eq!(all.owner_json()["boat"]["history"]["keeping"], 2);
+        assert_eq!([all.rivet_json("i1", "ada", &on())["history"].clone(), all.rivet_json("i1", "bo", &on())["history"].clone()], [json!(true), json!(false)], "each Rivet's computer says which it is");
+        assert_eq!(all.remake_next(), None, "nothing is made again until the owner asks");
+        assert_eq!(fake.requests().iter().filter(|r| r.ends_with("/fork")).count(), 0);
+
+        all.set_remake(true).unwrap();
+        assert!(data.join(REMAKE_FILE).is_file() && all.owner_json()["boat"]["history"]["remaking"] == true);
+        // Someone has Ada's computer in use here, and Kai's runs at Boat: neither is touched.
+        assert!(all.watch("i1", "p1", "ada", &on(), true).is_ok());
+        assert_eq!(all.remake_next(), None);
+        assert_eq!(fake.requests().iter().filter(|r| r.ends_with("/fork")).count(), 0, "never under a call or a view");
+        assert!(lock(&all.history).wanted, "it waits for them");
+        all.unwatch("i1", "ada");
+        all.sweep();
+        assert_eq!(all.remake_next(), None, "and tries again 5 minutes on, not at every sweep");
+        lock(&all.history).again = None;
+        assert_eq!(all.remake_next(), Some("i1.ada".to_string()));
+        assert!(fake.sandbox(&made[0]).is_none(), "the old one is removed");
+        let copy = fake.sandboxes().into_iter().find(|s| s.labels.get(boat::RIVET_LABEL).map(String::as_str) == Some("i1.ada")).unwrap();
+        assert!(!copy.monitoring && copy.state.starts_with("archiv"));
+        assert_eq!((all.owner_json()["boat"]["history"]["keeping"].clone(), all.rivet_json("i1", "ada", &on())["history"].clone()), (json!(1), json!(false)));
+        assert_eq!(all.remake_next(), None, "Kai's still runs, so it waits");
+        assert!(fake.sandbox(&made[1]).is_some() && lock(&all.history).wanted);
+
+        // While one is being made again, a call for it waits, then says so.
+        lock(&all.inner).remaking.insert("i1.kai".into());
+        assert_eq!(all.watch("i1", "p1", "kai", &on(), true).err(), Some(Some(REMAKING.to_string())));
+        lock(&all.inner).remaking.clear();
+
+        b.stop(&made[1]).unwrap();
+        lock(&all.history).again = None;
+        assert_eq!(all.remake_next(), Some("i1.kai".to_string()));
+        assert_eq!(all.owner_json()["boat"]["history"], json!({ "keeping": 0, "remaking": false, "problem": null }), "with none left, the asking is over");
+        assert!(!data.join(REMAKE_FILE).exists());
+        assert_eq!(fake.requests().iter().filter(|r| r.ends_with("/fork")).count(), 2);
+        assert!(fake.sandbox(&made[2]).is_some(), "Bo's, made without history, is left alone");
+
+        // A copy Boat refuses is said to the owner and tried again later.
+        let cy = b.create(&spec("cy")).unwrap().id;
+        fake.made_with_monitoring(&cy);
+        b.stop(&cy).unwrap();
+        all.set_remake(true).unwrap();
+        fake.fail_next("POST", "/fork", 403, "api_key_action_forbidden");
+        assert_eq!(all.remake_next(), None);
+        let page = all.owner_json();
+        assert!(page["boat"]["history"]["problem"].is_string() && page["boat"]["history"]["remaking"] == true, "{page}");
+        assert!(fake.sandbox(&cy).is_some(), "and the computer is as it was");
         let _ = std::fs::remove_dir_all(&data);
     }
 

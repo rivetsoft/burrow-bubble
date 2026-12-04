@@ -731,9 +731,11 @@ function providerMenu(el, r) {
 // Where a computer at Boat stands with Boat's 14 days: when Rivet Cloud last woke it so Boat
 // keeps its files, which Boat bills for, or that Boat may remove it.
 function boatLine(c) {
-  if (!c.keep_alive) return "At Boat, which may remove it after 14 days unused.";
-  if (!c.kept) return "At Boat. Woken for a minute every 10 days unused, which Boat bills for.";
-  return "At Boat. Last kept alive " + new Date(c.kept * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + "; Boat bills for that minute.";
+  // One made before computers were made with Boat's monitoring off.
+  const history = c.history ? " Boat keeps a 7-day history of what it prints until the owner makes it again." : "";
+  if (!c.keep_alive) return "At Boat, which may remove it after 14 days unused." + history;
+  if (!c.kept) return "At Boat. Woken for a minute every 10 days unused, which Boat bills for." + history;
+  return "At Boat. Last kept alive " + new Date(c.kept * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + "; Boat bills for that minute." + history;
 }
 
 // A Rivet's own computer, on a server whose owner set computers up: on or off, and whether it

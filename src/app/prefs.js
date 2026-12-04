@@ -1167,6 +1167,23 @@ PAGES.computers = async (box) => {
     ]));
   }
   if (b.key && b.opens) rows.push(row("clock", "Keep unused computers", null, "Wakes each one for about a minute every 10 days, so Boat keeps its files. Boat bills for that minute.", switchBtn(b.keep_alive, "Keep unused computers", (keep_alive) => act(() => api("PUT", "/api/v1/computers", { keep_alive })))));
+  if (b.key && b.opens) rows.push(row("lock", "No history at Boat", null, "Boat's dashboard has no command history, process list or usage graphs for these computers, so nothing a Rivet's commands print or its screen shows is kept at Boat.", null));
+  // The computers made before that, which Boat keeps a history for until they're made again.
+  const hist = b.history || {}, n = hist.keeping || 0, one = n === 1;
+  if (b.key && b.opens && n) {
+    const title = one ? "1 computer still has a history at Boat" : n + " computers still have a history at Boat";
+    if (P.sure === "boat-remake") {
+      const sure = row("archive", one ? "Make 1 computer again?" : "Make " + n + " computers again?", null, "Boat copies each one with all its files, one at a time, once it's asleep. Each copy counts as a start at Boat and takes a few minutes, and its Rivet waits for it.", [
+        btn(one ? "Keep It" : "Keep Them", "ghost", () => ((P.sure = ""), showPage())),
+        btn("Make Again", "accent", () => act(async () => ((P.sure = ""), await api("PUT", "/api/v1/computers", { remake_history: true })))),
+      ]);
+      rows.push(sure);
+    } else if (hist.remaking) {
+      rows.push(row("archive", title, chip("Making again"), hist.problem ? "The last copy didn't work, and it's tried again in 5 minutes. " + hist.problem : one ? "It's made again once it's asleep." : "Each one is made again once it's asleep, one at a time.", btn("Stop", "", () => act(() => api("PUT", "/api/v1/computers", { remake_history: false })))));
+    } else {
+      rows.push(row("archive", title, null, one ? "It was made before Rivet Cloud turned that off. Boat keeps what it prints, and its screen while watched, for 7 days." : "They were made before Rivet Cloud turned that off. Boat keeps what they print, and their screens while watched, for 7 days.", btn("Make Again", "", () => ((P.sure = "boat-remake"), (P.form = ""), (P.made = null), showPage()))));
+    }
+  }
   put(box, list(rows), intro("", "Boat may remove a computer that goes unused for 14 days, with its files."));
 };
 

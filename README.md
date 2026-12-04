@@ -821,11 +821,23 @@ This part has been checked against Boat's documentation and a stand-in for its A
 Boat itself; `boat-live.sh` below checks it with your key. What to expect: Boat lets one command
 run 10 minutes, so the view starts over about that often, which shows as the whole screen being
 sent again. Input takes one request to Boat for each batch, so it's slower than on this server.
-Boat keeps every command's output for 7 days in its command history, in your Boat account, and
-that includes the screen's pictures while someone watches. What you type isn't kept there.
+What you type is never kept at Boat, and for a computer made with monitoring off (below) neither
+are the screen's pictures.
 Watching never starts a stopped computer, which would count as a start at Boat: you wake it with
 Wake Computer. While someone watches, the computer isn't stopped for being unused, and Boat bills
 for that time as for any other.
+
+**Nothing kept at Boat.** Rivet Cloud makes each computer with Boat's monitoring off, so Boat keeps
+no command history, process list or CPU, memory and disk graphs for it, and its dashboard shows
+none: what a Rivet's commands print, and its screen while someone watches, pass through Boat
+without being kept. Running commands, the live view, stopping and waking don't need monitoring.
+Computers made before this keep Boat's history, 7 days of every command's output and of the
+screen's pictures while watched, until they're made again. The Computers page says how many
+there are, and Make Again copies each one at Boat with monitoring off and removes the old one:
+one at a time, only once it's stopped and nobody is using it, with everything on its disk kept.
+Each copy counts as a start at Boat and takes a few minutes, during which its Rivet waits. Like
+the rest of this section, it's written from Boat's documentation and checked against a stand-in
+for its API, not yet at Boat itself.
 
 **Boat's 14 days.** Boat may remove a computer unused for 14 days, with its files. With Keep unused
 computers on (the default), the server wakes each one for about a minute every 10 days, which Boat

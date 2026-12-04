@@ -1,3 +1,3 @@
 - **Watch Screen and Take Over for computers at Boat (early).** A Rivet's screen at Boat can be watched and taken over as on this server, and the computer still opens no port. It has been checked against Boat's documentation and a stand-in for its API, not yet at Boat itself. The view starts over about every 10 minutes, and input is slower than on this server.
 - Watching never starts a stopped computer at Boat: wake it with Wake Computer. A computer that stopped since the server last used it now says it's asleep instead of being started by a look.
-- While someone watches a computer at Boat, Boat keeps the screen's pictures for 7 days in your account's command history, as it does every command's output. What you type isn't kept there.
+- What you type while you have the screen is never kept at Boat. The screen's pictures are kept there, for 7 days, only for computers made before Rivet Cloud turned Boat's monitoring off.
