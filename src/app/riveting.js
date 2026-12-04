@@ -655,7 +655,8 @@ function rvDetails(r, sheet) {
     '<div class="rv-props">' +
     prop("rv-provider", "Provider", esc(rvModelName(r.model)), "menu") +
     prop("rv-replies", "Replies", esc((REPLIES.find(([v]) => v === (r.replies || "")) || REPLIES[0])[1]), "menu") +
-    (r.computer ? prop("rv-computer", "Computer", r.computer.on ? (r.computer.running ? "Running" : "On") : "Off", "menu") : "") +
+    (r.computer ? prop("rv-computer", "Computer", r.computer.on ? (r.computer.failed ? '<span class="rv-bad">Couldn\'t start</span>' : r.computer.running ? "Running" : "On") : "Off", "menu") : "") +
+    (r.computer && r.computer.on && r.computer.failed ? '<p class="hint rv-failed">' + esc("The server's owner needs to look at it. " + r.computer.failed) + "</p>" : "") +
     (r.computer && r.computer.on && r.computer.where === "boat" ? '<p class="hint rv-boat">' + esc(boatLine(r.computer)) + "</p>" : "") +
     (r.computer && r.computer.on ? '<button class="btn rv-watch" data-act="rv-watch">' + I("computer", "sm") + "Watch Screen</button>" : "") +
     '<div class="rv-soul-at">' + prop("rv-soul", "Soul", soul ? esc(soul) : '<span class="muted">Not set</span>', "dialog") + (RV.soul && can ? rvSoulPop() : "") + "</div>" +
@@ -743,7 +744,7 @@ function computerMenu(el, r) {
   const gb = +(c.memory_mb / 1024).toFixed(1);
   const set = (change) => saveRivet(r.id, { computer: change });
   rvMenu(b.right - 260, b.bottom + 4, [
-    { label: "Its own Linux computer " + (c.where === "boat" ? "at Boat" : "on this server") + ", with " + gb + " GB of memory" },
+    { label: (c.on && c.failed ? "Couldn't start. " : "") + "Its own Linux computer " + (c.where === "boat" ? "at Boat" : "on this server") + ", with " + gb + " GB of memory" },
     { text: "On", checked: c.on, go: () => set({ on: true }) },
     { text: "Off", checked: !c.on, go: () => set({ on: false }) },
     "-",

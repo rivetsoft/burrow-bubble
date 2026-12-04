@@ -684,6 +684,8 @@ it runs as root, and gives Rivets no computers if it does.
    ```
 
    The socket is now `/run/user/10001/podman/podman.sock`, and only that user can open it.
+   Podman is all the machine needs: the computer images bring their own init program (tini), so
+   it doesn't matter whether the machine's Podman came with one (catatonit).
 2. Start the server with `compose.computers.yaml` added and `RIVET_COMPUTERS_RUN` set to the
    socket's folder:
 
@@ -704,11 +706,33 @@ one computer gets (2048 and 2). Computers run beside Rivet Cloud, outside its ow
 processor limits, so count them against the machine. A teammate's limits can include computer hours
 a month; the owner has none.
 
+**Memory on a small machine.** When it starts, the server compares the two settings with the
+memory the machine has free (`MemAvailable` in `/proc/meminfo`). If you set neither and 2 computers
+with 2048 MB each don't fit, it runs 1 computer at a time instead, with up to 2048 MB or, on less,
+what's free less 256 MB, in steps of 256 MB; the log says what it chose. With under 1280 MB free it
+gives Rivets no computers and the log says why. What you set yourself always stands, and the log
+warns when it's more than the machine has free. To choose for a machine with about 1.6 GB free,
+set both where the server runs (in Coolify, under Environment Variables):
+
+```sh
+RIVET_CLOUD_COMPUTERS_RUNNING=1
+RIVET_CLOUD_COMPUTER_MEMORY_MB=1024
+```
+
+A limit is a ceiling, not a reservation: a computer takes what its programs use, and a stopped one
+takes only disk.
+
+**When a computer can't start.** The Rivet is told that its computer couldn't start and that the
+server's owner needs to look, with what Podman said after it. The same line is in the server's log
+and under Computer in the Rivet's details, which says "Couldn't start" until a start works.
+
 **What's in one.** Computers are made from `ghcr.io/rivetsoft/rivet-computer` at the version this
 server was built with: Debian with Rivet Notes, Files, Edit, Calendar, Bookmarks and Terminal and
 rivetctl, which a Rivet uses from the command line, and no provider or sign-in. The server fetches it
 when it starts. If it can't, computers are made from a plain Debian image built on the machine,
-without the apps, and the log says why. `RIVET_CLOUD_COMPUTER_IMAGE` names another image. Before a
+without the apps, and the log says why. `RIVET_CLOUD_COMPUTER_IMAGE` names another image; one that
+doesn't start through an init program of its own (tini, catatonit or dumb-init as its entrypoint)
+is given Podman's, which then has to be installed on the machine (catatonit). Before a
 Rivet's first tool call after its computer starts, the server reads the computer's version
 (`/etc/rivet-computer-version`), and a computer from another version, or with none, is made again
 from the right image, keeping its home folder; what was installed outside it is gone.
