@@ -998,7 +998,7 @@ function appScreen() {
     if (!S.wide) return note || noteList();
     return '<div class="split"><aside class="pane side">' + noteList() + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", "It opens here, to read or to change.")) + "</section></div>";
   }
-  const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "", guest() ? "" : '<button class="btn ghost icon" data-act="tab" data-tab="board" title="Board" aria-label="Board">' + I("board") + '</button><button class="btn ghost icon" data-act="tab" data-tab="routines" title="Routines" aria-label="Routines">' + I("clock") + '</button><button class="btn ghost icon" data-act="rv-mem-all" data-whose="shared" title="Memories" aria-label="Memories">' + I("brain") + "</button>") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
+  const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "", guest() ? "" : '<button class="btn ghost icon" data-act="tab" data-tab="board" title="Board" aria-label="Board">' + I("board") + '</button><button class="btn ghost icon" data-act="rv-more" title="Routines and memories" aria-label="Routines and memories" aria-haspopup="menu">' + I("more") + "</button>") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
   return S.wide ? rivetingScreen() : head;
 }
 function lastLine(it) {
