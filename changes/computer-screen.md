@@ -1,0 +1,3 @@
+- **Rivets' computers have a screen (early).** A Rivet can open the Rivet apps in windows on a desktop inside its computer, look at it, and click, type, press keys, scroll and drag there, for what the apps' own tools can't do. The screen starts the first time a Rivet uses it and stops after 5 minutes unused.
+- A Rivet can run a command in a Rivet Terminal window on its screen, which stays open with what it printed.
+- A computer's screen tools have their own Screen group in its tool switches, so one switch turns them all off.
