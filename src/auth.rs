@@ -236,12 +236,27 @@ pub struct Cloud {
     password_misses: std::collections::HashMap<String, Misses>,
     /// Told whenever shares end, so event streams through a share can close at once.
     pub(crate) shares_ended: tokio::sync::watch::Sender<()>,
+    /// Told each time a file in a vault changes: the instance, the vault and its new version.
+    /// The notes' event stream passes it on to the devices that can see that vault.
+    pub(crate) notes_changed: tokio::sync::broadcast::Sender<(String, String, i64)>,
 }
 
 impl Cloud {
     pub fn open(data: PathBuf, now: i64) -> Result<Cloud, String> {
         let db = store::open(&data, now)?;
-        let mut cloud = Cloud { data, db, random: SystemRandom::new(), setup: None, setup_misses: Lockout::default(), pair_misses: Lockout::default(), invite_misses: Lockout::default(), proxies: 0, password_misses: Default::default(), shares_ended: tokio::sync::watch::Sender::new(()) };
+        let mut cloud = Cloud {
+            data,
+            db,
+            random: SystemRandom::new(),
+            setup: None,
+            setup_misses: Lockout::default(),
+            pair_misses: Lockout::default(),
+            invite_misses: Lockout::default(),
+            proxies: 0,
+            password_misses: Default::default(),
+            shares_ended: tokio::sync::watch::Sender::new(()),
+            notes_changed: tokio::sync::broadcast::channel(256).0,
+        };
         if !cloud.has_owner().map_err(|e| format!("{e:?}"))? {
             cloud.new_setup_code(now, false);
         }

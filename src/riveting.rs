@@ -48,7 +48,7 @@ const KEPT: usize = 1000;
 const PROVIDERS_FILE: &str = "providers";
 
 /// How often the stream sends a comment, so proxies keep it open, and checks the device is still paired.
-const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(25);
+pub(crate) const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(25);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -187,6 +187,11 @@ impl Rivetings {
     /// Ends every event stream, for the server to stop.
     pub fn stop(&self) {
         self.stopping.send_replace(true);
+    }
+
+    /// Whether the server is stopping, for an event stream kept elsewhere to end on.
+    pub(crate) fn stopping(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.stopping.subscribe()
     }
 
     /// Opens every instance with a routine that will run, so routines run whether or not a
@@ -366,7 +371,7 @@ impl Instance {
         book.interrupted("The server stopped before it finished.");
         hooks.interrupted("The server stopped before it finished.");
         // A Rivet whose computer was on where it came from has none here until the owner sets them up.
-        desk.no_computers = seats.is_none();
+        desk.no_computers = !seats.as_ref().is_some_and(|s| s.all.active());
         let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations, book, hooks, proposals: Vec::new(), providers: providers.clone(), seats };
         place.shown = place.convs().into_iter().map(|c| (c.key(), place.desk.lines(&c).to_vec())).collect();
         std::thread::Builder::new().name("riveting".into()).spawn(move || place.run(rx, jobs)).map_err(|e| Error::Internal(format!("starting Riveting: {e}")))?;
@@ -416,6 +421,8 @@ impl Place {
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             };
+            // The owner may set computers up, or take them away, while this runs.
+            self.desk.no_computers = !self.seats.as_ref().is_some_and(|s| s.all.active());
             self.run_due(&pick);
             let Some(cmd) = cmd else {
                 self.publish();
@@ -670,8 +677,13 @@ impl Place {
     /// that block them, and null until it lists them once.
     fn computer_json(&self, r: &Rivet) -> Value {
         let Some(s) = &self.seats else { return Value::Null };
-        let tools = rivet_computer::mcp::load_list(&rivet_team::store::computer_tools(&self.data, &r.id)).map(|l| l.iter().map(|t| json!({ "app": t.app, "name": t.name, "about": t.about })).collect::<Vec<_>>());
-        json!({ "on": r.computer.on, "memory_mb": r.computer.memory_mb.min(s.all.caps.memory_mb), "cpus": r.computer.cpus.min(s.all.caps.cpus), "network": r.computer.network, "running": r.computer.on && s.all.running(&s.instance, &r.id), "blocked": r.computer.blocked, "tools": tools })
+        let mut computer = s.all.rivet_json(&s.instance, &r.id, &r.computer);
+        if let Some(fields) = computer.as_object_mut() {
+            let tools = rivet_computer::mcp::load_list(&rivet_team::store::computer_tools(&self.data, &r.id)).map(|l| l.iter().map(|t| json!({ "app": t.app, "name": t.name, "about": t.about })).collect::<Vec<_>>());
+            fields.insert("blocked".into(), json!(r.computer.blocked));
+            fields.insert("tools".into(), json!(tools));
+        }
+        computer
     }
 
     fn overview(&self) -> Value {
@@ -1121,7 +1133,7 @@ async fn edit_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): Url
             r.may = rivet_team::changes::Allow { own: may["own"].as_bool().unwrap_or(r.may.own), others: may["others"].as_bool().unwrap_or(r.may.others) };
         }
         if let Some(c) = body.get("computer") {
-            let Some(s) = p.seats.clone() else {
+            let Some(s) = p.seats.clone().filter(|s| s.all.active()) else {
                 return Err(Error::Conflict("This server has no computers for Rivets. Its owner can set them up.".into()));
             };
             let num = |k: &str, old: u32, most: u32| c[k].as_u64().map_or(old, |n| (n as u32).clamp(1, most));

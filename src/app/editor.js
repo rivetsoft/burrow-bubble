@@ -602,28 +602,105 @@ async function edKeepCopy(vault, path, text) {
   return "";
 }
 
-// Reads the note again from the server and shows it, keeping the cursor on its line.
+// Reads the note again from the server and shows it in place. What's typed and not sent yet is
+// never replaced: it goes up on the version it was typed on, and the server merges the two.
 async function edReload(force) {
   const n = S.note;
-  if (!n) return;
-  const res = await noteFetch("GET", fileUrl(n.vault, n.path));
+  if (!n || (!force && (ED.dirty || ED.saving))) return;
+  const path = n.path;
+  const res = await noteFetch("GET", fileUrl(n.vault, path));
   if (!res.ok) return;
   const text = await res.text();
   const version = +res.headers.get("x-rivet-version") || 0;
-  if (S.note !== n || (!force && (ED.dirty || ED.saving))) return;
-  const s = ED.focused ? edGetSel() : null;
+  if (S.note !== n || n.path !== path || (!force && (ED.dirty || ED.saving))) return;
   Object.assign(n, { text, version });
   S.notes.texts[n.vault + "/" + n.path] = { version, text };
   notesKept();
+  edTake(n);
+  edStatus();
+}
+
+// Which line of the new text each line of the old one is, or -1 for a line that changed or went:
+// the lines the two have in common, in order. Past a size where finding them all would hold up
+// the page, only the lines that start and end both.
+function edSame(old, now) {
+  const to = new Array(old.length).fill(-1);
+  let a = 0, z = 0;
+  while (a < old.length && a < now.length && old[a] === now[a]) (to[a] = a), a++;
+  while (z < old.length - a && z < now.length - a && old[old.length - 1 - z] === now[now.length - 1 - z]) (to[old.length - 1 - z] = now.length - 1 - z), z++;
+  const n = old.length - a - z, m = now.length - a - z;
+  if (!n || !m || n * m > 4000000) return to;
+  // The longest run of lines in common, counted from the end so it reads off from the start.
+  const w = m + 1, t = new Uint32Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) t[i * w + j] = old[a + i] === now[a + j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
+  for (let i = 0, j = 0; i < n && j < m; ) {
+    if (old[a + i] === now[a + j]) (to[a + i] = a + j), i++, j++;
+    else if (t[(i + 1) * w + j] >= t[i * w + j + 1]) i++;
+    else j++;
+  }
+  return to;
+}
+
+// Shows the note's new text without drawing the note again: only the lines that changed are
+// replaced, so the rest (a picture among them) stays as it is, the cursor stays in its line, moved
+// with it when lines came or went above, and the line at the top of the page stays where it was.
+function edTake(n) {
+  const old = ED.lines, fm = ED.fm, was = edFences();
+  const s = ED.root && ED.focused ? edGetSel() : null;
   edLoad(n, true);
-  edPaint();
-  edProps();
-  if (s) {
-    const l = Math.min(s.l1, ED.lines.length - 1);
-    edSetSel(l, Math.min(s.o1, ED.lines[l].length));
+  if (!ED.root) return;
+  const now = ED.lines, kids = ED.root.children;
+  if (kids.length !== old.length) edPaint();
+  else {
+    const to = edSame(old, now);
+    const page = document.getElementById("note");
+    const top = page ? page.getBoundingClientRect().top : 0;
+    const f = edFences(), els = Array.from(kids);
+    // A code block opened or closed above a line changes how it reads, so it's drawn again too.
+    const stays = (i) => to[i] >= 0 && f[to[i]] === was[i];
+    // The first line in view that stays, to hold the page by.
+    let hold = null;
+    for (let i = 0; page && i < old.length && !hold; i++) if (stays(i) && els[i].getBoundingClientRect().bottom > top) hold = { el: els[i], y: els[i].getBoundingClientRect().top };
+    const keep = new Array(now.length).fill(null);
+    els.forEach((el, i) => (stays(i) ? (keep[to[i]] = el) : el.remove()));
+    let next = ED.root.firstChild;
+    for (let j = 0; j < now.length; j++) {
+      if (keep[j]) next = keep[j].nextSibling;
+      else {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = edLineHtml(now[j], f[j]);
+        ED.root.insertBefore(tmp.firstChild, next);
+      }
+    }
+    if (hold) page.scrollTop += hold.el.getBoundingClientRect().top - hold.y;
+    if (s) {
+      // A line that's gone leaves the cursor where the line was.
+      const at = (l, o) => {
+        let j = to[l];
+        for (let i = l - 1; j < 0 && i >= 0; i--) if (to[i] >= 0) j = to[i] + 1;
+        j = Math.min(Math.max(j, 0), now.length - 1);
+        return [j, Math.min(o, now[j].length)];
+      };
+      edSetSel(...at(s.l1, s.o1), ...at(s.l2, s.o2));
+    }
     edActive();
   }
-  edStatus();
+  if (ED.fm !== fm) edProps();
+  edHead();
+}
+
+// The open note's title and folder in its header, and the banner over it when it has a conflict
+// copy, set in place as they change on another device.
+function edHead() {
+  const n = S.note, h = document.getElementById("ed-title");
+  if (!n || !h) return;
+  h.firstChild.textContent = noteTitle(n);
+  h.lastChild.textContent = edFolder(n);
+  if (ED.root) ED.root.setAttribute("aria-label", noteTitle(n));
+  const has = h.closest(".pane, #app").querySelector(".cf-banner"), banner = cfBanner(n);
+  if (has && !banner) has.remove();
+  else if (has) has.outerHTML = banner;
+  else if (banner) (document.getElementById("ed-bar") && document.getElementById("ed-bar").classList.contains("inline") ? document.getElementById("ed-bar") : document.getElementById("note")).insertAdjacentHTML("beforebegin", banner);
 }
 
 // Before leaving the note: send what's waiting now.
@@ -1106,16 +1183,19 @@ async function edPictures(files) {
 
 // --- The editor in the page ----------------------------------------------------------------------
 
+const edFolder = (n) => vaultName(n.vault) + (n.path.includes("/") ? " › " + n.path.slice(0, n.path.lastIndexOf("/")) : "");
+
 function edScreen() {
   const n = S.note;
   const ro = readOnly(n.vault);
   const back = S.wide ? "" : '<button class="btn ghost icon tall back" data-act="note-back" aria-label="Back">' + I("back") + "</button>";
-  const folder = vaultName(n.vault) + (n.path.includes("/") ? " › " + n.path.slice(0, n.path.lastIndexOf("/")) : "");
   // With a mouse the formatting bar heads the note, always there. With touch it sits on the keyboard
   // while writing, and a pencil in the header starts writing.
   const inline = !edTouch();
   const write = ro ? '<span class="chip">To read</span>' : inline ? "" : '<button type="button" class="btn ghost icon tall" data-ed="write" aria-label="Edit Note" title="Edit Note">' + I("edit") + "</button>";
-  const head = '<header class="top">' + back + '<h1 class="titles"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(folder) + '</span></h1><span class="edstate" id="ed-state" role="status"></span>' + write + "</header>";
+  const head = '<header class="top">' + back + '<h1 class="titles" id="ed-title"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(edFolder(n)) + '</span></h1>' + (n.gone ? "" : '<span class="edstate" id="ed-state" role="status"></span>' + write) + "</header>";
+  // Deleted on another device while it was open here, with nothing typed that would bring it back.
+  if (n.gone) return head + offlineBanner() + '<div class="scroll" id="note"><div class="empty" id="ed-gone"><div class="big-ic">' + I("note") + '</div><div class="ttl">This note was deleted</div><p class="muted">' + esc(n.gone.by || "Another device") + " deleted it, and it's in the server's trash for 30 days.</p></div></div>";
   if (n.text == null) return head + offlineBanner() + '<div class="scroll" id="note"><div class="empty"><div class="spin"></div></div></div>';
   const copy = cfBanner(n);
   const bar = ro
