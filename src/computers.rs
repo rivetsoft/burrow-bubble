@@ -1,7 +1,20 @@
 //! Computers for the Rivets that run on this server: one each, at a provider (`rivet_computer`),
-//! off unless the owner sets it up. The first provider is this server itself: rootless Podman on
-//! the machine Rivet Cloud runs on, reached over the socket the owner gives it
-//! (`RIVET_CLOUD_COMPUTERS_SOCKET`). Without that, no Rivet has a computer and nothing here runs.
+//! off unless the owner sets it up. A computer runs in one of two places, which the owner
+//! chooses in the web app (Preferences, Computers):
+//!
+//! - This server: rootless Podman on the machine Rivet Cloud runs on, reached over the socket the
+//!   owner gives it (`RIVET_CLOUD_COMPUTERS_SOCKET`). The default when the socket is there.
+//! - Boat (boat.dev), recommended: a machine each, in the owner's own Boat account, with a key
+//!   the owner pastes in, which is sealed at rest under `RIVET_CLOUD_SECRET_KEY` as integration
+//!   keys are, never sent back by any route, never logged and never put where a Rivet's
+//!   provider can read it. Rivetsoft hosts nothing: the owner pays Boat directly.
+//!
+//! With neither, no Rivet has a computer and nothing here runs, as before. Computers made in one
+//! place stay there when the owner picks the other: their files don't move.
+//!
+//! Boat removes a stopped computer's disk after 14 days unused, so unless the owner turns it off,
+//! the hourly pass wakes each Boat computer that has been stopped for 10 days for about a minute
+//! (Boat bills for it), and never one whose Rivet is gone, archived or has its computer off.
 //!
 //! A Rivet's provider (claude, codex or grok) never reaches Podman. It gets one tool server,
 //! `rivet-cloud computer-mcp SOCKET TOKEN`, which only passes its messages to this module over
@@ -21,8 +34,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use rivet_computer::boat::{self, Boat};
 use rivet_computer::{Computer, Image, Local, Provider, Runtime, Settings, State, mcp};
 use serde_json::{Value, json};
+
+use crate::auth::{Error, Scope, Session};
+use crate::http::App;
+use crate::integrations::Sealer;
+use axum::Router;
+use axum::extract::{Json, RawQuery, State as AxState};
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post, put};
 
 /// The rootless Podman socket of the machine the server runs on. Unset, Rivets have no computers.
 pub const SOCKET_ENV: &str = "RIVET_CLOUD_COMPUTERS_SOCKET";
@@ -35,8 +57,29 @@ pub const CPUS_ENV: &str = "RIVET_CLOUD_COMPUTER_CPUS";
 /// The image computers are made from (by default the published image with the Rivet apps, at
 /// the version this server was built with).
 pub const IMAGE_ENV: &str = "RIVET_CLOUD_COMPUTER_IMAGE";
+/// How many computers run at once at Boat (by default 4).
+pub const BOAT_RUNNING_ENV: &str = "RIVET_CLOUD_BOAT_RUNNING";
+/// The size of computers at Boat: small (by default), default or large.
+pub const BOAT_SIZE_ENV: &str = "RIVET_CLOUD_BOAT_SIZE";
+/// Another address for Boat's API, for a fake Boat in tests and screenshots.
+pub const BOAT_URL_ENV: &str = "RIVET_CLOUD_BOAT_URL";
 
 const USAGE_FILE: &str = "computers-usage";
+/// Where computers run, as the owner chose: server or boat.
+const PLACE_FILE: &str = "computers-place";
+/// The owner's Boat key, sealed.
+const BOAT_KEY_FILE: &str = "computers-boat-key";
+/// "off" when the owner turned the keep-alive off.
+const KEEP_FILE: &str = "computers-keep-alive";
+/// When each Boat computer was last kept alive: tag and seconds since 1970 on each line.
+const KEPT_FILE: &str = "computers-kept";
+/// What the Boat key is sealed with, besides the server's secret.
+const BOAT_SEAL: &str = "computers.boat";
+/// How long a Boat computer may stay stopped before it's kept alive, under Boat's 14 days.
+const KEEP_EVERY: i64 = 10 * 86_400;
+/// How long a Boat computer stays awake with no tool call: each wake is a start, which Boat
+/// limits and may bill, so longer than on this server.
+const BOAT_IDLE: Duration = Duration::from_secs(60 * 60);
 const ID_FILE: &str = "computers-id";
 const SOCKET_FILE: &str = "computers.sock";
 const TOKEN_FILE: &str = "computer-token";
@@ -55,11 +98,15 @@ pub struct Caps {
     pub wait: Duration,
     /// What computers are made from: the Rivet image, pulled, with the plain image to fall back on.
     pub image: Image,
+    /// How many run at once at Boat, how long one stays awake there with no tool call, and its size.
+    pub boat_running: usize,
+    pub boat_idle: Duration,
+    pub boat_size: String,
 }
 
 impl Default for Caps {
     fn default() -> Self {
-        Caps { running: 2, memory_mb: 2048, cpus: 2, idle: mcp::IDLE, wait: WAIT, image: Image::pulled(None) }
+        Caps { running: 2, memory_mb: 2048, cpus: 2, idle: mcp::IDLE, wait: WAIT, image: Image::pulled(None), boat_running: 4, boat_idle: BOAT_IDLE, boat_size: boat::SIZES[0].into() }
     }
 }
 
@@ -67,7 +114,16 @@ impl Caps {
     fn from_env() -> Caps {
         let d = Caps::default();
         let num = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| *n > 0);
-        Caps { running: num(RUNNING_ENV).map_or(d.running, |n| n as usize), memory_mb: num(MEMORY_ENV).unwrap_or(d.memory_mb).max(256), cpus: num(CPUS_ENV).unwrap_or(d.cpus), image: Image::pulled(std::env::var(IMAGE_ENV).ok().as_deref()), ..d }
+        let size = std::env::var(BOAT_SIZE_ENV).ok().map(|s| s.trim().to_string()).filter(|s| boat::SIZES.contains(&s.as_str()));
+        Caps {
+            running: num(RUNNING_ENV).map_or(d.running, |n| n as usize),
+            memory_mb: num(MEMORY_ENV).unwrap_or(d.memory_mb).max(256),
+            cpus: num(CPUS_ENV).unwrap_or(d.cpus),
+            image: Image::pulled(std::env::var(IMAGE_ENV).ok().as_deref()),
+            boat_running: num(BOAT_RUNNING_ENV).map_or(d.boat_running, |n| n as usize),
+            boat_size: size.unwrap_or(d.boat_size.clone()),
+            ..d
+        }
     }
 }
 
@@ -94,6 +150,7 @@ fn tag(instance: &str, rivet: &str) -> String {
 
 struct Awake {
     computer: Computer,
+    place: Place,
     person: String,
     /// Tool calls running in it now.
     calls: usize,
@@ -116,8 +173,44 @@ struct Inner {
 /// A person's computer hours for the month, when they have a limit.
 type Hours = Box<dyn Fn(&str) -> Option<u64> + Send + Sync>;
 
+/// Where Rivets' computers run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// This server, through its rootless Podman.
+    Server,
+    Boat,
+}
+
+impl Place {
+    pub fn word(self) -> &'static str {
+        match self {
+            Place::Server => "server",
+            Place::Boat => "boat",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Place> {
+        match s.trim() {
+            "server" => Some(Place::Server),
+            "boat" => Some(Place::Boat),
+            _ => None,
+        }
+    }
+}
+
 pub struct Computers {
-    provider: Arc<dyn Provider>,
+    /// This server's own provider, when the owner gave it a Podman socket.
+    local: Option<Arc<dyn Provider>>,
+    /// Boat with the owner's key, when one is saved and opens.
+    boat: Mutex<Option<Arc<Boat>>>,
+    /// Boat's API, and what seals the owner's key; None when the server has no secret to seal with.
+    boat_url: String,
+    sealer: Option<Sealer>,
+    /// Where the owner chose computers run. None until they chose: this server when it can.
+    chosen: Mutex<Option<Place>>,
+    /// Whether Boat computers are woken before Boat's 14 days, and when each last was, by tag.
+    keep: Mutex<bool>,
+    kept: Mutex<HashMap<String, i64>>,
     /// This server's tag on its computers.
     server: String,
     data: PathBuf,
@@ -145,22 +238,31 @@ fn safe(id: &str) -> bool {
 impl Computers {
     /// The computers the owner set up, or None when they set none up, which is how a server starts.
     /// A socket that's named but doesn't work is said in the log, and leaves computers off.
+    /// With no Podman socket, the computers are there only to take a Boat key, and only on a
+    /// server that has a secret to seal it with; a server with neither has none, as before.
     pub fn from_env(data: &Path) -> Option<Arc<Computers>> {
-        let socket = PathBuf::from(std::env::var(SOCKET_ENV).ok().filter(|s| !s.trim().is_empty())?.trim());
+        let caps = Caps::from_env();
+        let sealer = Sealer::from_env();
+        let Some(socket) = std::env::var(SOCKET_ENV).ok().filter(|s| !s.trim().is_empty()).map(|s| PathBuf::from(s.trim())) else {
+            let all = Computers::assemble(None, data, caps, None, Some(sealer?));
+            if all.boat_here().is_some() {
+                eprintln!("Rivet Cloud: Rivets can have computers at Boat, with the owner's key: {} at once, each of size {}.", all.caps.boat_running, all.caps.boat_size);
+            }
+            return Some(all);
+        };
         let runtime = match Runtime::at_socket(&socket) {
             Ok(r) => r,
             Err(why) => {
-                eprintln!("Rivet Cloud: {SOCKET_ENV} is set, but Rivets get no computers: {why}");
-                return None;
+                eprintln!("Rivet Cloud: {SOCKET_ENV} is set, but Rivets get no computers on this server: {why}");
+                return sealer.map(|s| Computers::assemble(None, data, caps, None, Some(s)));
             }
         };
         if runtime.rootless() != Some(true) {
-            eprintln!("Rivet Cloud: the Podman on {} runs as root, so Rivets get no computers: a computer there could take over the machine. Give the server a rootless Podman socket instead.", socket.display());
-            return None;
+            eprintln!("Rivet Cloud: the Podman on {} runs as root, so Rivets get no computers on this server: a computer there could take over the machine. Give the server a rootless Podman socket instead.", socket.display());
+            return sealer.map(|s| Computers::assemble(None, data, caps, None, Some(s)));
         }
-        let caps = Caps::from_env();
         let local = Local::new(runtime);
-        let all = Computers::new(Arc::new(local.clone()), data, caps.clone(), Some(socket.clone()));
+        let all = Computers::assemble(Some(Arc::new(local.clone())), data, caps.clone(), Some(socket.clone()), sealer);
         eprintln!("Rivet Cloud: Rivets can have computers on this server, through the Podman on {}: {} at once, each with up to {} MB and {} processors.", socket.display(), caps.running, caps.memory_mb, caps.cpus);
         // Fetched now rather than on a Rivet's first tool call. A pull that fails is said in the
         // log, and computers are made from the plain image until one works.
@@ -177,7 +279,14 @@ impl Computers {
         Some(all)
     }
 
+    /// Computers on this server, through `provider`.
     pub fn new(provider: Arc<dyn Provider>, data: &Path, caps: Caps, hidden: Option<PathBuf>) -> Arc<Computers> {
+        Computers::assemble(Some(provider), data, caps, hidden, None)
+    }
+
+    /// Computers on this server through `local`, when there is one, or at Boat with the key
+    /// `sealer` opens, when one is saved.
+    pub fn assemble(local: Option<Arc<dyn Provider>>, data: &Path, caps: Caps, hidden: Option<PathBuf>, sealer: Option<Sealer>) -> Arc<Computers> {
         let id_file = data.join(ID_FILE);
         let server = std::fs::read_to_string(&id_file).ok().map(|s| s.trim().to_string()).filter(|s| safe(s)).unwrap_or_else(|| {
             let id = format!("s{}", random_hex(5));
@@ -185,7 +294,72 @@ impl Computers {
             id
         });
         let (month, seconds) = read_usage(&data.join(USAGE_FILE));
-        Arc::new(Computers { provider, server, data: data.to_path_buf(), caps, hidden, inner: Mutex::new(Inner { month, seconds, ..Inner::default() }), freed: Condvar::new(), hours: OnceLock::new(), now: crate::http::now })
+        let chosen = std::fs::read_to_string(data.join(PLACE_FILE)).ok().and_then(|s| Place::parse(&s));
+        let keep = std::fs::read_to_string(data.join(KEEP_FILE)).map_or(true, |s| s.trim() != "off");
+        let kept = std::fs::read_to_string(data.join(KEPT_FILE)).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).filter_map(|(t, at)| Some((t.to_string(), at.trim().parse().ok()?))).collect();
+        let boat_url = std::env::var(BOAT_URL_ENV).ok().map(|u| u.trim().to_string()).filter(|u| !u.is_empty()).unwrap_or_else(|| boat::API.to_string());
+        let all = Computers {
+            local,
+            boat: Mutex::new(None),
+            boat_url,
+            sealer,
+            chosen: Mutex::new(chosen),
+            keep: Mutex::new(keep),
+            kept: Mutex::new(kept),
+            server,
+            data: data.to_path_buf(),
+            caps,
+            hidden,
+            inner: Mutex::new(Inner { month, seconds, ..Inner::default() }),
+            freed: Condvar::new(),
+            hours: OnceLock::new(),
+            now: crate::http::now,
+        };
+        // The key saved before, opened with the server's secret. One that no longer opens is
+        // left as it is, and the owner's Computers page says why.
+        if let (Some(sealer), Ok(sealed)) = (&all.sealer, std::fs::read_to_string(data.join(BOAT_KEY_FILE)))
+            && let Some(key) = sealer.open(BOAT_SEAL, sealed.trim())
+        {
+            *lock(&all.boat) = Some(Arc::new(all.boat_with(&key)));
+        }
+        Arc::new(all)
+    }
+
+    fn boat_with(&self, key: &str) -> Boat {
+        Boat::new(key).at(&self.boat_url).size(&self.caps.boat_size)
+    }
+
+    fn boat_here(&self) -> Option<Arc<Boat>> {
+        lock(&self.boat).clone()
+    }
+
+    /// Where computers run now, and the provider there; None when nowhere is set up.
+    fn place(&self) -> Option<(Place, Arc<dyn Provider>)> {
+        let local = || self.local.clone().map(|p| (Place::Server, p));
+        let boat = || self.boat_here().map(|b| (Place::Boat, b as Arc<dyn Provider>));
+        match *lock(&self.chosen) {
+            Some(Place::Server) => local(),
+            Some(Place::Boat) => boat(),
+            None => local().or_else(boat),
+        }
+    }
+
+    /// Whether Rivets can have computers now.
+    pub fn active(&self) -> bool {
+        self.place().is_some()
+    }
+
+    /// Every provider set up, for passes that look at all of this server's computers.
+    fn providers(&self) -> Vec<Arc<dyn Provider>> {
+        self.local.iter().cloned().chain(self.boat_here().map(|b| b as Arc<dyn Provider>)).collect()
+    }
+
+    fn running_cap(&self, place: Place) -> usize {
+        if place == Place::Boat { self.caps.boat_running } else { self.caps.running }
+    }
+
+    fn idle_for(&self, place: Place) -> Duration {
+        if place == Place::Boat { self.caps.boat_idle } else { self.caps.idle }
     }
 
     /// Where a person's hours for the month come from: their limits.
@@ -230,6 +404,10 @@ impl Computers {
                         Ok(_) => {}
                         Err(e) => eprintln!("Rivet Cloud: couldn't look for computers to remove: {e}"),
                     }
+                    let kept = all.keep_alive();
+                    if !kept.is_empty() {
+                        eprintln!("Rivet Cloud: woke {} computers at Boat for a minute, so Boat keeps their files.", kept.len());
+                    }
                     tidied = Some(Instant::now());
                 }
                 std::thread::sleep(SWEEP);
@@ -247,7 +425,7 @@ impl Computers {
     /// The tool server for a Rivet whose computer is on, with its token written in the Rivet's
     /// own folder `home`, which only that Rivet's provider can read.
     pub fn tools_for(&self, instance: &str, person: &str, rivet: &str, settings: &Settings, home: &Path) -> Option<rivet_engine::Tools> {
-        if !settings.on || !safe(instance) || !safe(rivet) {
+        if !settings.on || !safe(instance) || !safe(rivet) || !self.active() {
             return None;
         }
         let seat = Seat { instance: instance.to_string(), person: person.to_string(), rivet: rivet.to_string(), settings: self.within(settings) };
@@ -266,9 +444,9 @@ impl Computers {
 
     /// A seat's computer, saving the tools it lists in its instance's Riveting folder, where only
     /// this server reads them.
-    fn computer(&self, seat: &Seat) -> Computer {
+    fn computer(&self, provider: Arc<dyn Provider>, seat: &Seat) -> Computer {
         let listed = rivet_team::store::computer_tools(&crate::store::instance_dir(&self.data, &seat.instance).join("riveting"), &seat.rivet);
-        Computer::at(self.provider.clone(), &self.server, &seat.tag(), seat.settings.clone(), None).with_image(self.caps.image.clone()).listing_to(Some(listed))
+        Computer::at(provider, &self.server, &seat.tag(), seat.settings.clone(), None).with_image(self.caps.image.clone()).listing_to(Some(listed))
     }
 
     /// One tool server's connection: its token, then its messages, each answered on a line.
@@ -285,12 +463,15 @@ impl Computers {
             let Some(seat) = lock(&self.inner).seats.get(token.trim()).cloned() else { break };
             tag = Some(seat.tag());
             let method = message.get("method").and_then(Value::as_str);
-            let computer = self.computer(&seat);
-            // Listing the Rivet apps' tools wakes the computer to ask them, so it waits its turn
-            // as a call does. When it can't have one, the Rivet gets the tools that need no apps.
+            // With nowhere set up any more, the tool server is answered no more.
+            let Some((_, provider)) = self.place() else { break };
+            let computer = self.computer(provider, &seat);
+            // The first listing of the Rivet apps' tools on an image wakes the computer to ask
+            // them, so it waits its turn as a call does; when it can't have one, the Rivet gets
+            // the tools that need no apps. Every listing after is answered from what was kept.
             // A call to a tool the person blocked is refused without waking anything.
             let blocked = message.pointer("/params/name").and_then(Value::as_str).is_some_and(|n| seat.settings.blocks(n));
-            let wakes = (method == Some("tools/call") && !blocked) || (method == Some("tools/list") && !computer.apps().is_empty());
+            let wakes = (method == Some("tools/call") && !blocked) || (method == Some("tools/list") && mcp::listing_wakes(&computer));
             let reply = match wakes.then(|| self.enter(&seat)) {
                 None => mcp::handle(&computer, &message, &used),
                 Some(Ok(computer)) => {
@@ -345,6 +526,9 @@ impl Computers {
     /// Takes a place among the running computers for a tool call, stopping the one unused the
     /// longest when all places are taken, or waiting for one. Err is a sentence for the Rivet.
     fn enter(&self, seat: &Seat) -> Result<Computer, String> {
+        let Some((place, provider)) = self.place() else {
+            return Err("This server has no computers for Rivets right now. Tell the person: the owner can set them up in Preferences, under Computers.".into());
+        };
         let tag = seat.tag();
         let deadline = Instant::now() + self.caps.wait;
         let mut inner = lock(&self.inner);
@@ -353,7 +537,11 @@ impl Computers {
             if let Some(limit) = self.hours.get().and_then(|h| h(&seat.person))
                 && inner.seconds.get(&seat.person).copied().unwrap_or(0) >= limit * 3600
             {
-                return Err("This month's computer time on this server is used up, so your computer stays off until next month. Tell the person.".into());
+                return Err(match place {
+                    Place::Server => "This month's computer time on this server is used up, so your computer stays off until next month. Tell the person.",
+                    Place::Boat => "This month's computer time is used up, so your computer stays off until next month. Tell the person.",
+                }
+                .into());
             }
             if let Some(a) = inner.awake.get_mut(&tag) {
                 a.calls += 1;
@@ -362,9 +550,9 @@ impl Computers {
                 a.computer = a.computer.with_settings(seat.settings.clone());
                 return Ok(a.computer.clone());
             }
-            if inner.awake.len() < self.caps.running {
-                let computer = self.computer(seat);
-                inner.awake.insert(tag, Awake { computer: computer.clone(), person: seat.person.clone(), calls: 1, used: Instant::now(), counted: Instant::now() });
+            if inner.awake.len() < self.running_cap(place) {
+                let computer = self.computer(provider.clone(), seat);
+                inner.awake.insert(tag, Awake { computer: computer.clone(), place, person: seat.person.clone(), calls: 1, used: Instant::now(), counted: Instant::now() });
                 return Ok(computer);
             }
             let idle = inner.awake.iter().filter(|(_, a)| a.calls == 0).min_by_key(|(_, a)| a.used).map(|(t, _)| t.clone());
@@ -377,7 +565,11 @@ impl Computers {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(format!("This server runs {} computers at a time, and all of them are in use. Try again in a few minutes.", self.caps.running));
+                return Err(match place {
+                    Place::Server if self.sealer.is_some() => format!("This server runs {} computers at a time, and all of them are in use. Try again in a few minutes. The owner can run computers at Boat instead, in Preferences under Computers.", self.caps.running),
+                    Place::Server => format!("This server runs {} computers at a time, and all of them are in use. Try again in a few minutes.", self.caps.running),
+                    Place::Boat => format!("Rivet Cloud runs {} computers at a time at Boat, and all of them are in use. Try again in a few minutes.", self.caps.boat_running),
+                });
             }
             inner = self.freed.wait_timeout(inner, left).unwrap_or_else(|e| e.into_inner()).0;
         }
@@ -392,12 +584,13 @@ impl Computers {
         self.freed.notify_all();
     }
 
-    /// Puts a computer to sleep when no call runs in it.
+    /// Puts a computer to sleep when no call runs in it. One at Boat is left to the idle sweep,
+    /// since waking it again is a start Boat limits.
     fn rest(&self, tag: &str) {
         let stopped = {
             let mut inner = lock(&self.inner);
             self.count(&mut inner);
-            if inner.awake.get(tag).is_some_and(|a| a.calls == 0) { inner.awake.remove(tag) } else { None }
+            if inner.awake.get(tag).is_some_and(|a| a.calls == 0 && a.place == Place::Server) { inner.awake.remove(tag) } else { None }
         };
         if let Some(a) = stopped {
             let _ = a.computer.sleep();
@@ -411,7 +604,7 @@ impl Computers {
             let mut inner = lock(&self.inner);
             self.count(&mut inner);
             let over = |inner: &Inner, person: &str| self.hours.get().and_then(|h| h(person)).is_some_and(|limit| inner.seconds.get(person).copied().unwrap_or(0) >= limit * 3600);
-            let tags: Vec<String> = inner.awake.iter().filter(|(_, a)| a.calls == 0 && (a.used.elapsed() > self.caps.idle || over(&inner, &a.person))).map(|(t, _)| t.clone()).collect();
+            let tags: Vec<String> = inner.awake.iter().filter(|(_, a)| a.calls == 0 && (a.used.elapsed() > self.idle_for(a.place) || over(&inner, &a.person))).map(|(t, _)| t.clone()).collect();
             tags.iter().filter_map(|t| inner.awake.remove(t)).collect()
         };
         for a in &stopped {
@@ -439,16 +632,19 @@ impl Computers {
             self.freed.notify_all();
             return;
         }
-        // Found by its tag, since only a provider that names its computers knows the id unasked.
-        let Ok(tagged) = self.provider.list_tagged(&self.server) else { return };
-        for c in tagged.iter().filter(|c| c.rivet == tag) {
-            let _ = if remove {
-                self.provider.delete(&c.id)
-            } else if c.state == State::Awake {
-                self.provider.stop(&c.id)
-            } else {
-                Ok(())
-            };
+        // Found by its tag, since only a provider that names its computers knows the id unasked,
+        // wherever it was made.
+        for provider in self.providers() {
+            let Ok(tagged) = provider.list_tagged(&self.server) else { continue };
+            for c in tagged.iter().filter(|c| c.rivet == tag) {
+                let _ = if remove {
+                    provider.delete(&c.id)
+                } else if c.state == State::Awake {
+                    provider.stop(&c.id)
+                } else {
+                    Ok(())
+                };
+            }
         }
     }
 
@@ -482,29 +678,296 @@ impl Computers {
     /// Returns the ids deleted.
     pub fn tidy(&self) -> Result<Vec<String>, String> {
         let mut gone = Vec::new();
-        for c in self.provider.list_tagged(&self.server)? {
-            let Some((instance, rivet)) = c.rivet.split_once('.') else { continue };
-            match self.rivets_of(instance) {
-                Some(rivets) if !rivets.contains(rivet) => {
-                    lock(&self.inner).awake.remove(&c.rivet);
-                    self.provider.delete(&c.id)?;
-                    gone.push(c.id);
+        for provider in self.providers() {
+            for c in provider.list_tagged(&self.server)? {
+                let Some((instance, rivet)) = c.rivet.split_once('.') else { continue };
+                match self.rivets_of(instance) {
+                    Some(rivets) if !rivets.contains(rivet) => {
+                        lock(&self.inner).awake.remove(&c.rivet);
+                        provider.delete(&c.id)?;
+                        lock(&self.kept).remove(&c.rivet);
+                        gone.push(c.id);
+                    }
+                    _ if c.state == State::Awake && !lock(&self.inner).awake.contains_key(&c.rivet) => {
+                        let _ = provider.stop(&c.id);
+                    }
+                    _ => {}
                 }
-                _ if c.state == State::Awake && !lock(&self.inner).awake.contains_key(&c.rivet) => {
-                    let _ = self.provider.stop(&c.id);
-                }
-                _ => {}
             }
         }
         Ok(gone)
     }
 
-    /// What the web app shows about computers on this server, for one person.
+    /// The Rivets of an instance whose computers are kept alive: there, not archived, and with
+    /// their computer on.
+    fn rivets_on(&self, instance: &str) -> Option<BTreeSet<String>> {
+        let riveting = crate::store::instance_dir(&self.data, instance).join("riveting");
+        if !riveting.join("rivets.conf").is_file() {
+            return None;
+        }
+        let mut desk = rivet_team::desk::Desk::empty();
+        rivet_team::store::read_data(&mut desk, rivet_team::store::Old::default(), &riveting);
+        Some(desk.rivets.iter().filter(|r| r.computer.on && !r.archived).map(|r| r.id.clone()).collect())
+    }
+
+    /// Wakes each Boat computer stopped for 10 days or more for as long as a command takes, so
+    /// Boat keeps its disk past its 14 days, unless the owner turned this off. A computer whose
+    /// Rivet is gone, archived or has its computer off is left alone. Returns the tags kept.
+    pub fn keep_alive(&self) -> Vec<String> {
+        let Some(boat) = self.boat_here().filter(|_| *lock(&self.keep)) else { return Vec::new() };
+        let now = (self.now)();
+        let list = match boat.list_tagged(&self.server) {
+            Ok(list) => list,
+            Err(e) => {
+                eprintln!("Rivet Cloud: couldn't look for Boat computers to keep alive: {e}");
+                return Vec::new();
+            }
+        };
+        let mut done = Vec::new();
+        for c in list.into_iter().filter(|c| c.state == State::Asleep && c.stopped_at.is_some_and(|t| now - t >= KEEP_EVERY)) {
+            let Some((instance, rivet)) = c.rivet.split_once('.') else { continue };
+            if !self.rivets_on(instance).is_some_and(|on| on.contains(rivet)) || lock(&self.inner).awake.contains_key(&c.rivet) {
+                continue;
+            }
+            let woke = boat.start(&c.id).and_then(|_| boat.exec(&c.id, &["true"], None, &[], Duration::from_secs(60)).map(|_| ()));
+            let _ = boat.stop(&c.id);
+            match woke {
+                Ok(()) => {
+                    lock(&self.kept).insert(c.rivet.clone(), now);
+                    done.push(c.rivet);
+                }
+                Err(e) => eprintln!("Rivet Cloud: couldn't keep a computer alive at Boat: {e}"),
+            }
+        }
+        if !done.is_empty() {
+            let mut lines: Vec<String> = lock(&self.kept).iter().map(|(t, at)| format!("{t}\t{at}")).collect();
+            lines.sort();
+            let _ = write_private(&self.data.join(KEPT_FILE), lines.join("\n").as_bytes());
+        }
+        done
+    }
+
+    /// What the web app shows about computers, for one person: null when none can run.
     pub fn status(&self, person: &str) -> Value {
+        let Some((place, _)) = self.place() else { return Value::Null };
         let (used, limit) = self.hours(person);
         let running = lock(&self.inner).awake.len();
-        json!({ "where": "server", "running": running, "most": self.caps.running, "memory_mb": self.caps.memory_mb, "cpus": self.caps.cpus, "hours_used": (used * 10.0).round() / 10.0, "hours": limit })
+        let (memory_mb, cpus) = self.size(place, None);
+        json!({ "where": place.word(), "running": running, "most": self.running_cap(place), "memory_mb": memory_mb, "cpus": cpus, "keep_alive": place == Place::Boat && *lock(&self.keep), "hours_used": (used * 10.0).round() / 10.0, "hours": limit })
     }
+
+    /// A computer's memory and processors: within this server's limits here, the size at Boat.
+    fn size(&self, place: Place, settings: Option<&Settings>) -> (u32, u32) {
+        match place {
+            Place::Server => settings.map_or((self.caps.memory_mb, self.caps.cpus), |s| (s.memory_mb.min(self.caps.memory_mb), s.cpus.min(self.caps.cpus))),
+            Place::Boat => match self.caps.boat_size.as_str() {
+                "large" => (16_384, 8),
+                "default" => (8192, 4),
+                _ => (4096, 2),
+            },
+        }
+    }
+
+    /// A Rivet's computer as the web app shows it: null when none can run. Whether it runs is
+    /// this server's own count, never the provider's, so the overview doesn't wait on one.
+    pub fn rivet_json(&self, instance: &str, rivet: &str, settings: &Settings) -> Value {
+        let Some((place, _)) = self.place() else { return Value::Null };
+        let (memory_mb, cpus) = self.size(place, Some(settings));
+        let kept = (place == Place::Boat).then(|| lock(&self.kept).get(&tag(instance, rivet)).copied()).flatten();
+        json!({ "on": settings.on, "memory_mb": memory_mb, "cpus": cpus, "network": settings.network, "running": settings.on && self.running(instance, rivet), "where": place.word(), "keep_alive": place == Place::Boat && *lock(&self.keep), "kept": kept })
+    }
+
+    /// What the owner's Computers page shows: where computers can run, and where they do.
+    pub fn owner_json(&self) -> Value {
+        let saved = self.data.join(BOAT_KEY_FILE).is_file();
+        let opens = self.boat_here().is_some();
+        let problem = match (saved, opens, self.sealer.is_some()) {
+            (true, false, false) => Some("A Boat key is saved, but this server's RIVET_CLOUD_SECRET_KEY isn't set, so it can't be opened. Set it to the secret the key was saved with."),
+            (true, false, true) => Some("The saved Boat key can't be opened: RIVET_CLOUD_SECRET_KEY has changed since it was saved. Set it back, or remove the key and add it again."),
+            _ => None,
+        };
+        let (boat_mb, boat_cpus) = self.size(Place::Boat, None);
+        json!({
+            "set_up": true,
+            "where": self.place().map(|(p, _)| p.word()),
+            "chosen": lock(&self.chosen).map(Place::word),
+            "running": lock(&self.inner).awake.len(),
+            "server": { "available": self.local.is_some(), "most": self.caps.running, "memory_mb": self.caps.memory_mb, "cpus": self.caps.cpus },
+            "boat": { "sealing": self.sealer.is_some(), "key": saved, "opens": opens, "problem": problem, "size": self.caps.boat_size, "memory_mb": boat_mb, "cpus": boat_cpus, "most": self.caps.boat_running, "keep_alive": *lock(&self.keep) },
+        })
+    }
+
+    /// Stops every computer awake, as when where they run changes.
+    fn sleep_all(&self) {
+        let awake: Vec<Awake> = {
+            let mut inner = lock(&self.inner);
+            self.count(&mut inner);
+            inner.awake.drain().map(|(_, a)| a).collect()
+        };
+        for a in &awake {
+            let _ = a.computer.sleep();
+        }
+        self.freed.notify_all();
+    }
+
+    /// Where computers run from now on. Those awake stop first; each computer stays where it
+    /// was made, with its files. Err is a sentence for the owner.
+    pub fn choose(&self, place: Place) -> Result<(), String> {
+        match place {
+            Place::Server if self.local.is_none() => return Err("This server can't run computers itself yet: it needs a rootless Podman socket, as the README says under Computers for Rivets.".into()),
+            Place::Boat if self.boat_here().is_none() => return Err("Add a Boat key first.".into()),
+            _ => {}
+        }
+        if self.place().map(|(p, _)| p) != Some(place) {
+            self.sleep_all();
+        }
+        *lock(&self.chosen) = Some(place);
+        write_private(&self.data.join(PLACE_FILE), place.word().as_bytes()).map_err(|e| format!("The choice couldn't be saved: {e}"))
+    }
+
+    /// Checks the key with Boat, then keeps it sealed. Computers already at Boat carry on with it.
+    /// Err is a sentence for the owner.
+    pub fn save_boat_key(&self, key: &str) -> Result<(), String> {
+        let sealer = self.sealer.as_ref().ok_or(NO_SECRET)?;
+        let key = boat::check_key(key)?;
+        let fresh = self.boat_with(&key);
+        // The owner is reading the form, so the key is the one in front of them.
+        fresh.test(&self.server).map_err(|e| match e.as_str() {
+            boat::KEY_REFUSED => "Boat didn't accept this key. Check that all of it was copied, or make a new one with the command above.".to_string(),
+            boat::KEY_EXPIRED => "This key has expired. Make a new one with the command above.".to_string(),
+            _ => e,
+        })?;
+        let sealed = sealer.seal(BOAT_SEAL, &key)?;
+        write_private(&self.data.join(BOAT_KEY_FILE), sealed.as_bytes()).map_err(|e| format!("The key couldn't be saved: {e}"))?;
+        if self.place().is_some_and(|(p, _)| p == Place::Boat) {
+            // Awake ones were woken with the old key.
+            self.sleep_all();
+        }
+        *lock(&self.boat) = Some(Arc::new(fresh));
+        Ok(())
+    }
+
+    /// Asks Boat whether the saved key still works. Err is a sentence for the owner.
+    pub fn test_boat(&self) -> Result<(), String> {
+        self.boat_here().ok_or("No Boat key is saved, or it can't be opened.")?.test(&self.server)
+    }
+
+    /// Forgets the key. Computers at Boat stop first, and are removed there too with
+    /// `remove_computers`; otherwise they stay in the Boat account, where Boat may remove them
+    /// after 14 days unused. Returns how many were removed.
+    pub fn remove_boat_key(&self, remove_computers: bool) -> Result<usize, String> {
+        let mut removed = 0;
+        if let Some(b) = self.boat_here() {
+            if self.place().is_some_and(|(p, _)| p == Place::Boat) {
+                self.sleep_all();
+            }
+            if remove_computers {
+                for c in b.list_tagged(&self.server)? {
+                    b.delete(&c.id)?;
+                    removed += 1;
+                }
+                lock(&self.kept).clear();
+                let _ = std::fs::remove_file(self.data.join(KEPT_FILE));
+            }
+        }
+        let _ = std::fs::remove_file(self.data.join(BOAT_KEY_FILE));
+        *lock(&self.boat) = None;
+        let mut chosen = lock(&self.chosen);
+        if *chosen == Some(Place::Boat) {
+            *chosen = None;
+            let _ = std::fs::remove_file(self.data.join(PLACE_FILE));
+        }
+        Ok(removed)
+    }
+
+    pub fn set_keep_alive(&self, on: bool) -> Result<(), String> {
+        *lock(&self.keep) = on;
+        write_private(&self.data.join(KEEP_FILE), if on { b"on" } else { b"off" }).map_err(|e| format!("The choice couldn't be saved: {e}"))
+    }
+}
+
+/// Why the server can't keep a Boat key, for the owner.
+pub const NO_SECRET: &str = "This server can't keep a key yet: it seals keys with RIVET_CLOUD_SECRET_KEY, which isn't set. Set it to a long random string where the server runs, then add the key.";
+
+/// The owner's routes: where computers run, the keep-alive, and the Boat key, which goes in once
+/// and is never sent back.
+pub fn routes() -> Router<App> {
+    Router::new().route("/api/v1/computers", get(overview).put(change)).route("/api/v1/computers/boat-key", put(save_key).delete(remove_key)).route("/api/v1/computers/boat-key/test", post(test_key))
+}
+
+fn owner(app: &App, headers: &HeaderMap) -> Result<Session, Error> {
+    let s = crate::http::session(&app.cloud, headers)?;
+    if s.role != "owner" || s.scope != Scope::Full {
+        return Err(Error::Forbidden("Only the server's owner, on a computer, can change where Rivets' computers run.".into()));
+    }
+    Ok(s)
+}
+
+fn computers(app: &App) -> Result<Arc<Computers>, Error> {
+    app.rivetings.computers.clone().ok_or_else(|| Error::Conflict(NO_SECRET.into()))
+}
+
+fn audit(app: &App, s: &Session, action: &str) {
+    crate::http::lock_cloud(&app.cloud).audit(crate::http::now(), Some(&s.person), Some(&s.device), action, "");
+}
+
+/// Runs a call that may wait on Boat off the server's own threads. Err is a sentence for the owner.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, Error> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| Error::Internal(e.to_string()))?.map_err(Error::BadRequest)
+}
+
+async fn overview(AxState(app): AxState<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    owner(&app, &headers)?;
+    Ok(Json(match &app.rivetings.computers {
+        Some(all) => all.owner_json(),
+        None => json!({ "set_up": false, "where": null, "server": { "available": false }, "boat": { "sealing": false, "key": false } }),
+    }))
+}
+
+/// Where computers run (`where`: server or boat) and the keep-alive (`keep_alive`).
+async fn change(AxState(app): AxState<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
+    let s = owner(&app, &headers)?;
+    let all = computers(&app)?;
+    if let Some(on) = body.get("keep_alive").and_then(Value::as_bool) {
+        all.set_keep_alive(on).map_err(Error::Internal)?;
+        audit(&app, &s, if on { "turned the computers' keep-alive on" } else { "turned the computers' keep-alive off" });
+    }
+    if let Some(w) = body.get("where").and_then(Value::as_str) {
+        let place = Place::parse(w).ok_or_else(|| Error::BadRequest("Computers run on this server or at Boat.".into()))?;
+        let a = all.clone();
+        blocking(move || a.choose(place)).await?;
+        audit(&app, &s, if place == Place::Boat { "made Rivets' computers run at Boat" } else { "made Rivets' computers run on this server" });
+    }
+    Ok(Json(all.owner_json()))
+}
+
+/// The key, in `key`. It's checked with Boat before it's kept, and never answered back.
+async fn save_key(AxState(app): AxState<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
+    let s = owner(&app, &headers)?;
+    let all = computers(&app)?;
+    let key = body.get("key").and_then(Value::as_str).unwrap_or("").to_string();
+    let a = all.clone();
+    blocking(move || a.save_boat_key(&key)).await?;
+    audit(&app, &s, "added a Boat key");
+    Ok(Json(all.owner_json()))
+}
+
+async fn test_key(AxState(app): AxState<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
+    owner(&app, &headers)?;
+    let all = computers(&app)?;
+    blocking(move || all.test_boat()).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Forgets the key; with `?computers=remove`, removes this server's computers at Boat first.
+async fn remove_key(AxState(app): AxState<App>, headers: HeaderMap, RawQuery(q): RawQuery) -> Result<(StatusCode, Json<Value>), Error> {
+    let s = owner(&app, &headers)?;
+    let all = computers(&app)?;
+    let remove = q.unwrap_or_default().split('&').any(|p| p == "computers=remove");
+    let a = all.clone();
+    let removed = blocking(move || a.remove_boat_key(remove)).await?;
+    audit(&app, &s, if remove { "removed the Boat key and its computers" } else { "removed the Boat key" });
+    Ok((StatusCode::OK, Json(json!({ "removed": removed, "computers": all.owner_json() }))))
 }
 
 /// `n` random bytes as hex.
@@ -572,6 +1035,7 @@ mod tests {
     use super::*;
     use crate::http::tests::{bearer, call, start_all};
     use rivet_computer::fake::Fake;
+    use rivet_computer::fake_boat::FakeBoat;
 
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rivet-cloud-computers-{name}-{}", std::process::id()));
@@ -909,7 +1373,7 @@ mod tests {
         let (status, _, _) = call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{id}"), &a, Some(json!({ "computer": { "on": true, "memory_mb": 99_999, "network": false } })));
         assert_eq!(status, 204);
         let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
-        assert_eq!(overview["rivets"][0]["computer"], json!({ "on": true, "memory_mb": 2048, "cpus": 2, "network": false, "running": false, "blocked": [], "tools": null }));
+        assert_eq!(overview["rivets"][0]["computer"], json!({ "on": true, "memory_mb": 2048, "cpus": 2, "network": false, "running": false, "where": "server", "keep_alive": false, "kept": null, "blocked": [], "tools": null }));
         // The Rivet's provider would get this tool server on its next turn.
         let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().file_name().to_string_lossy().to_string();
         let token = seat(&all, &data, &instance, "p", &id);
@@ -924,5 +1388,186 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(fake.computers().is_empty(), "the computer goes with its Rivet");
+    }
+
+    const BOAT_KEY: &str = "boat_live_like_0123456789abcdef";
+    const SECRET: &str = "a server secret that is long enough";
+
+    /// Computers that can only run at Boat, the fake one, as on a server with a secret and no
+    /// Podman socket.
+    fn at_boat(data: &Path, fake: &FakeBoat, caps: Caps) -> Arc<Computers> {
+        let mut all = Computers::assemble(None, data, caps, None, Some(Sealer::new(SECRET)));
+        Arc::get_mut(&mut all).unwrap().boat_url = fake.url.clone();
+        all
+    }
+
+    /// Every file under `dir` that holds `text`.
+    fn files_holding(dir: &Path, text: &str) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                found.extend(files_holding(&p, text));
+            } else if std::fs::read(&p).is_ok_and(|b| b.windows(text.len()).any(|w| w == text.as_bytes())) {
+                found.push(p);
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn the_owner_adds_a_boat_key_once_and_rivets_computers_run_there() {
+        let fake = FakeBoat::start(BOAT_KEY);
+        fake.polls(0);
+        let held = Arc::new(Mutex::new(None));
+        let (addr, code, data) = {
+            let (held, url) = (held.clone(), fake.url.clone());
+            start_all("computers-boat", None, move |data| {
+                let mut all = Computers::assemble(None, data, Caps { boat_idle: Duration::ZERO, ..Caps::default() }, None, Some(Sealer::new(SECRET)));
+                Arc::get_mut(&mut all).unwrap().boat_url = url;
+                *lock(&held) = Some(all.clone());
+                Some(all)
+            })
+        };
+        let all = lock(&held).clone().unwrap();
+        let (_, _, owner) = call(&addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Laptop" })));
+        let auth = bearer(&owner["token"]);
+        let a = [("Authorization", auth.as_str())];
+        let (_, _, made) = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Ada", "title": "Researcher" })));
+        let id = made["id"].as_str().unwrap().to_string();
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
+        assert!(overview["computers"].is_null() && overview["rivets"][0]["computer"].is_null(), "with no key yet, nothing changes for Rivets");
+        let (status, _, page) = call(&addr, "GET", "/api/v1/computers", &a, None);
+        assert_eq!((status, page["where"].clone(), page["boat"]["key"].clone(), page["boat"]["sealing"].clone(), page["server"]["available"].clone()), (200, Value::Null, json!(false), json!(true), json!(false)));
+
+        // A phone can't see or change it.
+        let (_, _, p) = call(&addr, "POST", "/api/v1/pairings", &a, Some(json!({ "kind": "phone" })));
+        let (_, _, phone) = call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Pixel" })));
+        let phone_auth = bearer(&phone["token"]);
+        assert_eq!(call(&addr, "PUT", "/api/v1/computers/boat-key", &[("Authorization", phone_auth.as_str())], Some(json!({ "key": BOAT_KEY }))).0, 403);
+        assert_eq!(call(&addr, "GET", "/api/v1/computers", &[("Authorization", phone_auth.as_str())], None).0, 403);
+
+        let (status, _, why) = call(&addr, "PUT", "/api/v1/computers/boat-key", &a, Some(json!({ "key": "boat_not_the_right_one" })));
+        assert_eq!((status, why["error"].as_str().unwrap_or_default()), (400, "Boat didn't accept this key. Check that all of it was copied, or make a new one with the command above."));
+        let (status, _, why) = call(&addr, "PUT", "/api/v1/computers/boat-key", &a, Some(json!({ "key": "sk-something-else" })));
+        assert_eq!((status, why["error"].as_str().unwrap_or_default()), (400, "That doesn't look like a Boat key: a key starts with boat_."));
+        assert!(!data.join(BOAT_KEY_FILE).exists(), "a key Boat refused isn't kept");
+        let (status, _, page) = call(&addr, "PUT", "/api/v1/computers/boat-key", &a, Some(json!({ "key": format!(" {BOAT_KEY}\n") })));
+        assert_eq!((status, page["where"].as_str(), page["boat"]["key"].as_bool()), (200, Some("boat"), Some(true)));
+        assert!(!page.to_string().contains(BOAT_KEY));
+        let (_, _, page) = call(&addr, "GET", "/api/v1/computers", &a, None);
+        assert!(!page.to_string().contains(BOAT_KEY), "no route sends the key back");
+        assert!(files_holding(&data, BOAT_KEY).is_empty(), "the key is sealed at rest: {:?}", files_holding(&data, BOAT_KEY));
+        assert_eq!(call(&addr, "POST", "/api/v1/computers/boat-key/test", &a, None).0, 200);
+
+        let (status, _, _) = call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{id}"), &a, Some(json!({ "computer": { "on": true } })));
+        assert_eq!(status, 204);
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
+        assert_eq!(overview["rivets"][0]["computer"]["where"], "boat");
+        assert_eq!((overview["computers"]["where"].as_str(), overview["computers"]["memory_mb"].as_u64(), overview["computers"]["keep_alive"].as_bool()), (Some("boat"), Some(4096), Some(true)));
+        let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().file_name().to_string_lossy().to_string();
+        let token = seat(&all, &data, &instance, "p", &id);
+        assert_eq!(said(&ask(&all, &token, &[run(1, "ls")])[0]), ("bash -lc ls".to_string(), false));
+        let made = fake.sandboxes();
+        assert_eq!(made.len(), 1);
+        let s = &made[0];
+        assert_eq!((s.labels.get(boat::SERVER_LABEL), s.labels.get(boat::RIVET_LABEL), s.inbound.as_str(), s.no_env), (Some(&all.server), Some(&format!("{instance}.{id}")), "boat-only", true));
+        assert_eq!(s.state, "ready", "its tool server closing doesn't stop a Boat computer: the next wake would be a start");
+        all.sweep();
+        assert!(fake.sandbox(&s.id).unwrap().stopped_at.is_some(), "the idle sweep stops it");
+
+        let (status, _, gone) = call(&addr, "DELETE", "/api/v1/computers/boat-key?computers=remove", &a, None);
+        assert_eq!((status, gone["removed"].as_u64()), (200, Some(1)));
+        assert!(fake.sandboxes().is_empty() && !data.join(BOAT_KEY_FILE).exists());
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
+        assert!(overview["computers"].is_null() && overview["rivets"][0]["computer"].is_null(), "with the key gone, it's as it was");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_saved_key_opens_only_with_the_secret_it_was_sealed_with() {
+        let data = folder("boat-reopen");
+        let fake = FakeBoat::start(BOAT_KEY);
+        fake.polls(0);
+        let all = at_boat(&data, &fake, Caps::default());
+        all.save_boat_key(BOAT_KEY).unwrap();
+        assert!(at_boat(&data, &fake, Caps::default()).active(), "the next start of the server opens it");
+        let mut other = Computers::assemble(None, &data, Caps::default(), None, Some(Sealer::new("another secret, also long enough")));
+        Arc::get_mut(&mut other).unwrap().boat_url = fake.url.clone();
+        assert!(!other.active());
+        assert!(other.owner_json()["boat"]["problem"].as_str().unwrap().contains("RIVET_CLOUD_SECRET_KEY has changed"));
+        let none = Computers::assemble(None, &data, Caps::default(), None, None);
+        assert_eq!(none.save_boat_key(BOAT_KEY).unwrap_err(), NO_SECRET);
+        assert_eq!(all.remove_boat_key(false).unwrap(), 0);
+        assert!(!all.active());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn where_computers_run_is_the_owners_choice_and_this_server_stays_the_default() {
+        let data = folder("boat-choice");
+        let fake = FakeBoat::start(BOAT_KEY);
+        fake.polls(0);
+        let local = Arc::new(Fake::new());
+        let mut all = Computers::assemble(Some(local.clone()), &data, Caps::default(), None, Some(Sealer::new(SECRET)));
+        Arc::get_mut(&mut all).unwrap().boat_url = fake.url.clone();
+        assert_eq!(all.owner_json()["where"], "server");
+        assert_eq!(all.choose(Place::Boat).unwrap_err(), "Add a Boat key first.");
+        all.save_boat_key(BOAT_KEY).unwrap();
+        assert_eq!(all.owner_json()["where"], "server", "adding a key doesn't move anything");
+        let seat = Seat { instance: "i1".into(), person: "p1".into(), rivet: "ada".into(), settings: on() };
+        all.enter(&seat).unwrap().wake().unwrap();
+        assert_eq!(local.computers().len(), 1);
+        all.choose(Place::Boat).unwrap();
+        assert!(local.computers().values().all(|c| !c.running), "what ran on this server stops first");
+        all.leave("i1.ada");
+        all.enter(&seat).unwrap().wake().unwrap();
+        assert_eq!((local.computers().len(), fake.sandboxes().len()), (1, 1), "and the Rivet gets a new computer at Boat");
+        assert_eq!(std::fs::read_to_string(data.join(PLACE_FILE)).unwrap(), "boat");
+        all.remove_boat_key(false).unwrap();
+        assert_eq!((all.owner_json()["where"].as_str(), fake.sandboxes().len()), (Some("server"), 1), "without the key it's this server again, and the Boat computer stays there");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn boat_computers_stopped_ten_days_are_kept_alive_unless_their_rivet_is_gone_or_off() {
+        let data = folder("keep-alive");
+        let fake = FakeBoat::start(BOAT_KEY);
+        fake.polls(0);
+        let all = at_boat(&data, &fake, Caps::default());
+        all.save_boat_key(BOAT_KEY).unwrap();
+        let riveting = data.join("instances/i1/riveting");
+        std::fs::create_dir_all(&riveting).unwrap();
+        let mut desk = rivet_team::desk::Desk::empty();
+        for name in ["Ada", "Kai", "Bo", "Cy"] {
+            desk.add(rivet_team::desk::NewRivet { name: name.into(), title: "Researcher".into(), ..Default::default() }).unwrap();
+        }
+        let ids: Vec<String> = desk.rivets.iter().map(|r| r.id.clone()).collect();
+        desk.rivets[0].computer.on = true;
+        desk.rivets[2].computer.on = true;
+        desk.rivets[3].computer.on = true;
+        desk.rivets[3].archived = true;
+        rivet_team::store::write_data(&desk, &riveting).unwrap();
+        let b = Boat::new(BOAT_KEY).at(&fake.url).patience(Duration::from_secs(5), Duration::from_millis(5));
+        let spec = |rivet: &str| rivet_computer::Spec { server: all.server.clone(), rivet: format!("i1.{rivet}"), settings: on(), image: Image::Plain };
+        // Ada: due. Kai: computer off. Bo: stopped 3 days ago. Cy: archived. A Rivet that's gone.
+        let made: Vec<String> = [ids[0].as_str(), &ids[1], &ids[2], &ids[3], "gone"].iter().map(|r| b.create(&spec(r)).unwrap().id).collect();
+        for (id, days) in made.iter().zip([11, 11, 3, 11, 11]) {
+            b.stop(id).unwrap();
+            fake.stopped_days_ago(id, days);
+        }
+        assert_eq!(all.keep_alive(), [format!("i1.{}", ids[0])]);
+        let starts: Vec<u32> = made.iter().map(|id| fake.sandbox(id).unwrap().starts).collect();
+        assert_eq!(starts, [2, 1, 1, 1, 1], "only Ada's was woken");
+        assert!(fake.sandbox(&made[0]).unwrap().stopped_at.is_some_and(|t| t > crate::http::now() - 60), "and stopped again");
+        let kept = all.rivet_json("i1", &ids[0], &on())["kept"].as_i64().unwrap();
+        assert!(kept > crate::http::now() - 60);
+        assert!(std::fs::read_to_string(data.join(KEPT_FILE)).unwrap().contains(&format!("i1.{}\t{kept}", ids[0])));
+        assert!(all.keep_alive().is_empty(), "not again until it has been stopped 10 days more");
+        all.set_keep_alive(false).unwrap();
+        fake.stopped_days_ago(&made[0], 11);
+        assert!(all.keep_alive().is_empty(), "the owner turned it off");
+        assert_eq!(all.owner_json()["boat"]["keep_alive"], false);
+        let _ = std::fs::remove_dir_all(&data);
     }
 }
