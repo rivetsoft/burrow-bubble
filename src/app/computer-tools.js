@@ -6,10 +6,13 @@
 
 const CTOOLS = { open: "", apps: new Set() };
 const CT_OWN = "Shell and files";
+// The group the server lists the screen tools in (rivet-computer's SCREEN_APP).
+const CT_SCREEN = "Screen";
 
-// A tool's name in words, without its app's part: notes_write_note is "Write note".
+// A tool's name in words, without its app's part: notes_write_note is "Write note". The screen's
+// tools have no app part: list_windows is "List windows".
 function ctLabel(t) {
-  const own = t.app && t.name.includes("_") ? t.name.slice(t.name.indexOf("_") + 1) : t.name;
+  const own = t.app && t.app !== CT_SCREEN && t.name.includes("_") ? t.name.slice(t.name.indexOf("_") + 1) : t.name;
   const words = own.replace(/[_-]/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -27,8 +30,10 @@ function ctGroups(tools) {
 }
 
 // The entry in the blocked list that turns a tool's whole group off, tools the group gets later
-// included: "notes_" for a Rivet Notes tool, "-own" for one of the computer's own.
+// included: "notes_" for a Rivet Notes tool, "-screen" for a screen tool, "-own" for one of the
+// computer's own.
 function ctMark(t) {
+  if (t.app === CT_SCREEN) return "-screen";
   return t.app ? t.name.slice(0, t.name.indexOf("_") + 1) : "-own";
 }
 
