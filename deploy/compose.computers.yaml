@@ -13,11 +13,13 @@ services:
   rivet-cloud:
     environment:
       - RIVET_CLOUD_COMPUTERS_SOCKET=/run/rivet-computers/podman.sock
-      # How many computers run at once. The next one waits for one to stop.
-      - RIVET_CLOUD_COMPUTERS_RUNNING=${RIVET_CLOUD_COMPUTERS_RUNNING:-2}
-      # The most memory, in MB, and processors one computer gets. Computers run beside Rivet
-      # Cloud, outside its own memory and processor limits, so count them against the machine.
-      - RIVET_CLOUD_COMPUTER_MEMORY_MB=${RIVET_CLOUD_COMPUTER_MEMORY_MB:-2048}
+      # How many computers run at once, and the most memory, in MB, one gets. Both empty: 2 with
+      # 2048 MB each, or what fits the memory this machine has free. Set either and it stands
+      # as you set it, so these two never get a default here.
+      - RIVET_CLOUD_COMPUTERS_RUNNING=${RIVET_CLOUD_COMPUTERS_RUNNING:-}
+      - RIVET_CLOUD_COMPUTER_MEMORY_MB=${RIVET_CLOUD_COMPUTER_MEMORY_MB:-}
+      # The most processors one computer gets. Computers run beside Rivet Cloud, outside its own
+      # memory and processor limits, so count them against the machine.
       - RIVET_CLOUD_COMPUTER_CPUS=${RIVET_CLOUD_COMPUTER_CPUS:-2}
       # The image computers are made from. Empty: the Rivet apps' image at this server's version.
       - RIVET_CLOUD_COMPUTER_IMAGE=${RIVET_CLOUD_COMPUTER_IMAGE:-}
