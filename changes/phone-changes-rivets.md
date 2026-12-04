@@ -1,0 +1,1 @@
+- A browser paired as a phone can now change a Rivet from its details: its name, title, color and face, provider, replies, computer on or off, and soul. It can also add, edit, pause and delete the Rivet's routines and review a routine a Rivet suggests. Advanced, webhooks and a computer's internet and tools still need a paired computer, and guests still can't change anything.

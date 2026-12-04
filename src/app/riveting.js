@@ -40,6 +40,9 @@ const RV = {
 };
 
 const computer = () => S.me && S.me.device.scope === "full";
+// The person's own Rivets and routines, which any of their devices changes, a phone too. A guest
+// has none here.
+const ownsRivets = () => S.me && !guest();
 const fitsDetails = () => matchMedia("(min-width: 1240px)").matches;
 const openRivet = () => rivets().find((r) => r.conv === S.conv);
 const openRoom = () => ((S.ov && S.ov.rooms) || []).find((r) => r.conv === S.conv);
@@ -709,7 +712,7 @@ function closeSheet() {
 
 function rvDetails(r, sheet) {
   if (!RV.edit || RV.edit.id !== r.id) (RV.edit = { id: r.id, name: r.name, title: r.title || "", soul: r.soul || "" }), (RV.error = ""), (RV.inline = ""), (RV.soul = false);
-  const can = computer();
+  const can = ownsRivets();
   const ro = can ? "" : " disabled";
   const color = (r.face && r.face.color) || FACE_COLORS[0];
   const swatches = FACE_COLORS.map((c) => '<button class="rv-swatch" data-act="rv-color" data-color="' + c + '" aria-label="Color ' + c + '" aria-pressed="' + (c === color.toLowerCase()) + '"' + ro + "></button>").join("");
@@ -738,7 +741,7 @@ function rvDetails(r, sheet) {
     "</div>" +
     rtSide(r) +
     rvMemSide(r) +
-    (can ? rvAdvanced(r) : '<p class="hint">Change this Rivet from a paired computer.</p>') +
+    (computer() ? rvAdvanced(r) : '<p class="hint">Destroy this Rivet, or choose what it may change without asking, on a paired computer.</p>') +
     "</div></div></aside>"
   );
 }
@@ -826,7 +829,7 @@ function computerMenu(el, r) {
     { text: "On", checked: c.on, go: () => set({ on: true }) },
     { text: "Off", checked: !c.on, go: () => set({ on: false }) },
     "-",
-    { text: "Internet", checked: c.network, off: !c.on, go: () => set({ network: !c.network }) },
+    { text: "Internet", checked: c.network, off: !c.on || !computer(), go: () => set({ network: !c.network }) },
   ]);
 }
 
