@@ -67,11 +67,56 @@ function hmLeft() {
 
 // --- The tiles ------------------------------------------------------------------------------
 
+// How many items each section shows: 5 unless the person chose 3 or 8 from Home's options. It's
+// one of Look's options, so it's kept with the person's look and follows them to their devices.
+const hmN = () => Number(RivetLook.options().home_rows) || 5;
+// How many rows of tiles Bookmarks shows for that many items: what fits the same height.
+const hmMarkRows = () => ({ 3: 1, 5: 2, 8: 4 })[hmN()];
+function hmOptions(el) {
+  const b = el.getBoundingClientRect();
+  const set = (n) => {
+    const all = recall("rivet-cloud-options") || {};
+    if (n === 5) delete all.home_rows;
+    else all.home_rows = String(n);
+    remember("rivet-cloud-options", Object.keys(all).length ? all : null);
+    RivetLook.apply();
+    sendLook();
+    draw();
+  };
+  rvMenu(b.right - 200, b.bottom + 4, [{ label: "Each section shows" }].concat([3, 5, 8].map((n) => ({ text: "Up to " + n + " items", checked: hmN() === n, go: () => set(n) }))));
+}
+
+// In a wide window the sections sit in rows of three, each as tall as the count chosen and never
+// as tall as what it holds, so a row is even whatever loads. A section shows the rows that fit
+// whole and leaves the rest to the app its header opens. Bookmarks keeps to its rows of tiles at
+// any width. Run after each draw, and when the window changes size.
+function hmFit() {
+  const home = document.getElementById("home");
+  if (!home) return;
+  for (const el of home.querySelectorAll(".hm-tile [hidden]")) el.hidden = false;
+  for (const grid of home.querySelectorAll(".hm-marks")) {
+    const most = hmMarkRows() * getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+    [...grid.children].forEach((m, i) => (m.hidden = i >= most));
+  }
+  if (!home.querySelector(".hm-cols")) return;
+  for (const body of home.querySelectorAll(".hm-tile > .hm-body")) {
+    const foot = body.querySelector(":scope > .tqa");
+    const end = body.getBoundingClientRect().bottom - (foot ? foot.offsetHeight : 0) + 0.5;
+    const rows = [...body.querySelectorAll(":scope > :not(.tqa):not(.hm-marks), :scope > .hm-marks > :not([hidden])")];
+    let cut = rows.findIndex((r) => r.getBoundingClientRect().bottom > end);
+    if (cut < 0) continue;
+    // A heading isn't left over nothing.
+    if (cut > 0 && rows[cut - 1].classList.contains("hm-sub")) cut--;
+    for (const r of rows.slice(cut)) r.hidden = true;
+  }
+}
+addEventListener("resize", hmFit);
+
 const hmChev = () => I("next", "sm hm-chev");
 // A tile: a header that opens its app, over its rows.
 function hmTile(id, tone, icon, name, sub, tab, body) {
   const head = '<span class="ci">' + I(icon, "sm") + '</span><span class="name">' + name + '</span><span class="sub grow ell">' + esc(sub || "") + "</span>";
-  return '<section class="card hm-tile" id="hm-' + id + '">' + (tab ? '<button class="hm-th t-' + tone + '" data-act="tab" data-tab="' + tab + '" title="Open ' + name + '">' + head + hmChev() + "</button>" : '<div class="hm-th t-' + tone + '">' + head + "</div>") + "<div>" + body + "</div></section>";
+  return '<section class="card hm-tile" id="hm-' + id + '">' + (tab ? '<button class="hm-th t-' + tone + '" data-act="tab" data-tab="' + tab + '" title="Open ' + name + '">' + head + hmChev() + "</button>" : '<div class="hm-th t-' + tone + '">' + head + "</div>") + '<div class="hm-body">' + body + "</div></section>";
 }
 
 // What waits on the person: a Rivet that needs a key or a provider, an integration's change, a
@@ -127,8 +172,8 @@ function hmEvents() {
     }
   }
   out.sort((a, b) => a.day - b.day || (b.ev.all_day ? 1 : 0) - (a.ev.all_day ? 1 : 0) || a.at - b.at);
-  const today = out.filter((e) => e.day === 0);
-  return today.concat(out.filter((e) => e.day > 0).slice(0, Math.max(2, 5 - today.length)));
+  const today = out.filter((e) => e.day === 0).slice(0, hmN());
+  return today.concat(out.filter((e) => e.day > 0).slice(0, hmN() - today.length));
 }
 function hmEventRow(e) {
   const cal = (S.cal.calendars || [])[e.ev.calendar] || {};
@@ -158,7 +203,7 @@ function hmNotes() {
   const same = (n) => last && n.vault === last.vault && n.path === last.path;
   const known = last && (!S.notes.vaults || vaultOf(last.vault));
   const cont = known ? list.find(same) || { vault: last.vault, path: last.path, title: last.path.replace(/^.*\//, "").replace(/\.md$/, "") } : null;
-  return (cont ? [Object.assign({ cont: true }, cont)] : []).concat(list.filter((n) => !same(n))).slice(0, 4);
+  return (cont ? [Object.assign({ cont: true }, cont)] : []).concat(list.filter((n) => !same(n))).slice(0, hmN());
 }
 function hmNoteRow(n) {
   const v = vaultOf(n.vault);
@@ -169,7 +214,8 @@ function hmNoteRow(n) {
 function hmMarks() {
   const links = [];
   markGroups().forEach(({ g }, gi) => g.links.forEach((l) => links.push([l, gi])));
-  return links.filter(([l]) => /^https?:\/\//i.test(l.url)).slice(0, 8);
+  // More than any width shows in its rows: hmFit keeps the ones that fill them.
+  return links.filter(([l]) => /^https?:\/\//i.test(l.url)).slice(0, 80);
 }
 const hmMark = ([l, gi]) => '<a class="hm-mark" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + markTile(l, l.title || l.url, gi) + '<span class="ell">' + esc(l.title || l.host || l.url) + "</span></a>";
 
@@ -203,7 +249,7 @@ function homeScreen() {
   const now = new Date(), h = now.getHours();
   const hello = (h >= 5 && h < 12 ? "Good morning" : h >= 12 && h < 18 ? "Good afternoon" : "Good evening") + ", " + S.me.person.name;
   // Rivet is in this greeting because Aaron asked for him here (2026-12-03).
-  const head = '<header class="hm-hello"><div class="hm-mascot"><img src="faces/e9dee5.svg" alt=""></div><div class="grow"><div class="tdate">' + WEEKDAYS[now.getDay()] + " " + now.getDate() + " " + MONTHS[now.getMonth()] + '</div><h1 class="tbig">' + esc(hello) + "</h1></div></header>";
+  const head = '<header class="hm-hello"><div class="hm-mascot"><img src="faces/e9dee5.svg" alt=""></div><div class="grow"><div class="tdate">' + WEEKDAYS[now.getDay()] + " " + now.getDate() + " " + MONTHS[now.getMonth()] + '</div><h1 class="tbig">' + esc(hello) + '</h1></div><button class="btn ghost icon" data-act="hm-options" title="Home Options" aria-label="Home Options" aria-haspopup="menu">' + I("more") + "</button></header>";
   const page = (body) => '<div class="hm">' + offlineBanner() + '<div class="scroll" id="home"><div class="hm-wrap">' + head + body + "</div></div></div>";
   if (!HM.data) return page('<div class="empty">' + (S.online ? '<div class="spin"></div>' : '<p class="muted">Home shows again once Rivet Cloud answers.</p>') + "</div>");
 
@@ -220,31 +266,29 @@ function homeScreen() {
   const counts = count("accent", "lock", waiting.length, "Waiting on you", 'data-act="hm-jump"') + count("green", "check", due.length, due.length === 1 ? "Todo due" : "Todos due", 'data-act="hm-todos"') + count("blue", "cal", today.length, today.length === 1 ? "Event today" : "Events today", 'data-act="tab" data-tab="calendar"') + count("yellow", "chat", fresh.length, fresh.length === 1 ? "New reply" : "New replies", 'data-act="tab" data-tab="rivets"');
 
   const tiles = [];
-  if (waiting.length) tiles.push(hmTile("wait", "yellow", "lock", "Waiting on you", waiting.length, "rivets", waiting.map(hmAskRow).join("")));
+  const n = hmN();
+  if (waiting.length) tiles.push(hmTile("wait", "yellow", "lock", "Waiting on you", waiting.length, "rivets", waiting.slice(0, n).map(hmAskRow).join("")));
   const add = shown("todos") ? addLine() : "";
-  if (todos.length || add) tiles.push(hmTile("todos", "green", "check", "Todos", due.length ? [due.length - late ? due.length - late + " due today" : "", late ? late + " overdue" : ""].filter(Boolean).join(", ") : "Nothing due", "todos", todos.map(hmTodoRow).join("") + add));
+  if (todos.length || add) tiles.push(hmTile("todos", "green", "check", "Todos", due.length ? [due.length - late ? due.length - late + " due today" : "", late ? late + " overdue" : ""].filter(Boolean).join(", ") : "Nothing due", "todos", todos.slice(0, n).map(hmTodoRow).join("") + add));
   if (events.length) {
     const next = events.findIndex((e) => e.day > 0);
     tiles.push(hmTile("cal", "blue", "cal", "Calendar", today.length ? today.length + " today" : "Nothing today", "calendar", events.map((e, i) => (i === next ? '<div class="hm-sub">Next</div>' : "") + hmEventRow(e)).join("")));
   }
-  if (fresh.length || routines.length) tiles.push(hmTile("rivets", "accent", "chat", "Rivets", fresh.length ? fresh.length + (fresh.length === 1 ? " new reply" : " new replies") : "", "rivets", fresh.slice(0, 4).map(hmChatRow).join("") + (routines.length ? '<div class="hm-sub">Routines</div>' + routines.map(hmRoutineRow).join("") : "")));
+  if (fresh.length || routines.length) tiles.push(hmTile("rivets", "accent", "chat", "Rivets", fresh.length ? fresh.length + (fresh.length === 1 ? " new reply" : " new replies") : "", "rivets", fresh.slice(0, n).map(hmChatRow).join("") + (routines.length && fresh.length < n ? '<div class="hm-sub">Routines</div>' + routines.slice(0, n - fresh.length).map(hmRoutineRow).join("") : "")));
   if (notes.length) tiles.push(hmTile("notes", "blue", "note", "Notes", "", "notes", notes.map(hmNoteRow).join("")));
   if (marks.length) tiles.push(hmTile("marks", "yellow", "mark", "Bookmarks", "", "bookmarks", '<div class="hm-marks">' + marks.map(hmMark).join("") + "</div>"));
-  if (shared.length) tiles.push(hmTile("shared", "accent", "share", "Shared with you", "", "", shared.map(hmSharedRow).join("")));
+  if (shared.length) tiles.push(hmTile("shared", "accent", "share", "Shared with you", "", "", shared.slice(0, n).map(hmSharedRow).join("")));
 
   let body;
   if (!tiles.length) body = '<div class="empty"><div class="ttl">Nothing needs you today</div><p class="muted">' + (appsShown().length ? "Todos that are due, events and new replies show here." : "Turn an app on in Preferences, on the Apps page.") + "</p></div>";
   else if (!S.wide) body = '<div class="hm-tiles">' + tiles.join("") + "</div>";
-  else {
-    // Three columns, filled in turn, so the first row holds what matters most.
-    const cols = ["", "", ""];
-    tiles.forEach((t, i) => (cols[i % 3] += t));
-    body = '<div class="hm-cols">' + cols.map((c) => '<div class="hm-tiles">' + c + "</div>").join("") + "</div>";
-  }
+  // Rows of three, filled in turn, so the first row holds what matters most.
+  else body = '<div class="hm-cols">' + tiles.join("") + "</div>";
   return page((counts ? '<div class="hm-counts">' + counts + "</div>" : "") + body + hmServer());
 }
 
 function hmClick(act, el) {
+  if (act === "hm-options") return hmOptions(el);
   if (act === "hm-jump") {
     const tile = document.getElementById("hm-wait");
     return tile ? tile.scrollIntoView({ block: "start", behavior: RivetLook.still() ? "auto" : "smooth" }) : undefined;

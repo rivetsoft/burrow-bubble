@@ -14,8 +14,8 @@ use axum::routing::get;
 use rusqlite::params;
 use serde_json::{Value, json};
 
-/// How many of the notes changed last Home shows.
-const NOTES: usize = 6;
+/// How many of the notes changed last Home is sent: as many as its sections show at most.
+const NOTES: usize = 8;
 
 pub fn routes() -> Router<App> {
     Router::new().route("/api/v1/home", get(home))
