@@ -410,6 +410,17 @@ fn line_json(l: &Line) -> Value {
     })
 }
 
+/// A line of a conversation as the clients read it: [line_json] and, when it has files,
+/// `sizes`, each file's size in bytes in the order of `files`, null for one that isn't there.
+fn line_in(desk: &Desk, conv: &Conv, l: &Line) -> Value {
+    let mut v = line_json(l);
+    if !l.files.is_empty() {
+        let dir = rivet_team::files::folder(&desk.files, conv);
+        v["sizes"] = json!(l.files.iter().map(|name| std::fs::metadata(dir.join(name)).ok().filter(|m| m.is_file()).map(|m| m.len())).collect::<Vec<_>>());
+    }
+    v
+}
+
 impl Place {
     fn run(mut self, rx: mpsc::Receiver<Cmd>, jobs: Jobs) {
         let pick = |r: &Rivet| jobs.job(r);
@@ -474,7 +485,7 @@ impl Place {
             if old.map(Vec::as_slice) != Some(lines) {
                 for (i, l) in lines.iter().enumerate() {
                     if old.and_then(|o| o.get(i)) != Some(l) {
-                        self.events.send(json!({ "type": "line", "conv": key, "index": i, "line": line_json(l) }));
+                        self.events.send(json!({ "type": "line", "conv": key, "index": i, "line": line_in(&self.desk, &conv, l) }));
                         finished |= l.state != LineState::Working;
                     }
                 }
@@ -572,7 +583,7 @@ impl Place {
                         let other = if self.desk.rivet(&s.from).is_some_and(|r| r.name == line.speaker) { &s.to } else { &s.from };
                         to = self.desk.rivet(other).map(|r| r.name.clone());
                     }
-                    let event = json!({ "type": "ended", "conv": conv.key(), "index": i, "line": line_json(line), "to": to });
+                    let event = json!({ "type": "ended", "conv": conv.key(), "index": i, "line": line_in(&self.desk, &conv, line), "to": to });
                     // A Rivet's finished reply in a chat or a room: the person hears that it answered, not what.
                     let answered = line.state == LineState::Said && self.desk.by_name(&line.speaker).is_some();
                     let room = match &conv {
@@ -1421,7 +1432,7 @@ async fn lines(State(app): State<App>, headers: HeaderMap, UrlPath(conv): UrlPat
         i.call(move |p, _| {
             p.known(&conv)?;
             let all = p.desk.lines(&conv);
-            let lines: Vec<Value> = all.iter().enumerate().skip(from).take(limit).map(|(n, l)| json!({ "index": n, "line": line_json(l) })).collect();
+            let lines: Vec<Value> = all.iter().enumerate().skip(from).take(limit).map(|(n, l)| json!({ "index": n, "line": line_in(&p.desk, &conv, l) })).collect();
             Ok(json!({ "conv": conv.key(), "title": p.desk.title(&conv), "count": all.len(), "lines": lines }))
         })
         .await?,
@@ -1459,7 +1470,7 @@ async fn shared_lines(State(app): State<App>, headers: HeaderMap, UrlPath(share)
         .call(move |p, _| {
             p.known(&conv)?;
             let all = p.desk.lines(&conv);
-            let lines: Vec<Value> = all.iter().enumerate().skip(from).take(limit).map(|(n, l)| json!({ "index": n, "line": guest_line(line_json(l), &owner) })).collect();
+            let lines: Vec<Value> = all.iter().enumerate().skip(from).take(limit).map(|(n, l)| json!({ "index": n, "line": guest_line(line_in(&p.desk, &conv, l), &owner) })).collect();
             Ok(json!({ "title": p.desk.title(&conv), "count": all.len(), "lines": lines }))
         })
         .await?;
@@ -2441,7 +2452,9 @@ pub(crate) mod tests {
         assert!(said.contains("Attached plan.md:") && said.contains("Three days."), "a text file goes in whole: {said}");
         let (_, _, lines) = call(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/lines"), &a, None);
         assert_eq!(lines["lines"][0]["line"]["files"], json!(["red square.png", "plan.md"]));
+        assert_eq!(lines["lines"][0]["line"]["sizes"], json!([12, 19]), "each file's size goes with the line, for its chip");
         assert_eq!(lines["lines"][1]["line"]["text"], "A red square.");
+        assert!(lines["lines"][1]["line"]["sizes"].is_null(), "a line without files has no sizes");
 
         let (status, head, bytes) = raw(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/files/red%20square.png"), &auth, b"");
         assert_eq!((status, bytes.as_slice()), (200, &png[..]));
@@ -2486,6 +2499,7 @@ pub(crate) mod tests {
         let at = |rest: &str| format!("/api/v1/shared-rooms/{id}/{rest}");
         let (_, _, lines) = call(&addr, "GET", &at("lines"), &sa, None);
         assert_eq!(lines["lines"][0]["line"]["files"], json!(["plan.md"]));
+        assert!(lines["lines"][0]["line"]["sizes"][0].as_u64().is_some_and(|n| n > 0), "a guest's chip has the file's size too: {}", lines["lines"][0]["line"]);
         assert_eq!(raw(&addr, "GET", &at("files/plan.md"), &sam, b"").2, b"# Plan\n");
         assert_eq!(raw(&addr, "GET", &at("files/stray.txt"), &sam, b"").0, 404, "only files a line names");
         assert_eq!(raw(&addr, "GET", &at("files/..%2Frivets.conf"), &sam, b"").0, 404);
