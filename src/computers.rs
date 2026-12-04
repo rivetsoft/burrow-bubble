@@ -106,6 +106,10 @@ const TOKEN_FILE: &str = "computer-token";
 /// How long a tool call waits for a computer to stop when all that may run are in use.
 const WAIT: Duration = Duration::from_secs(90);
 const SWEEP: Duration = Duration::from_secs(30);
+/// The least memory a computer on this server is made with when the server sizes them itself.
+const FLOOR_MB: u32 = 1024;
+/// Memory the server leaves for itself and the rest of the machine when it sizes them itself.
+const SPARE_MB: u64 = 256;
 
 /// What the server allows its computers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,10 +138,49 @@ impl Default for Caps {
     }
 }
 
+/// A setting that is a number above zero, when the owner set it.
+fn num(name: &str) -> Option<u32> {
+    std::env::var(name).ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| *n > 0)
+}
+
+/// The memory this machine can still give out, in MB: MemAvailable in /proc/meminfo. None when
+/// it can't be read. The server's own memory limit in a container isn't asked: computers run
+/// beside the server, outside that limit, and a container reads the machine's own meminfo.
+fn available_mb() -> Option<u64> {
+    let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kb: u64 = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?.trim().trim_end_matches("kB").trim().parse().ok()?;
+    Some(kb / 1024)
+}
+
+/// How many computers run at once on this server and the most memory one gets, from what the
+/// owner set and the memory the machine has free, with a sentence for the log when there is one.
+///
+/// What the owner set always stands; when the two together are more than the machine has free,
+/// the sentence warns and names both settings. With neither set, the server sizes itself: 2
+/// computers with 2048 MB each when they fit, else one computer with what is free less
+/// [SPARE_MB], in steps of 256 MB and 2048 MB at most. Under [FLOOR_MB], Err says why this
+/// server gives Rivets no computers.
+pub fn sized(running: Option<usize>, memory_mb: Option<u32>, available_mb: Option<u64>) -> Result<(usize, u32, Option<String>), String> {
+    let d = Caps::default();
+    let (most, each) = (running.unwrap_or(d.running), memory_mb.unwrap_or(d.memory_mb).max(256));
+    let Some(free) = available_mb else { return Ok((most, each, None)) };
+    let all = most as u64 * u64::from(each);
+    if all <= free {
+        return Ok((most, each, None));
+    }
+    if running.is_some() || memory_mb.is_some() {
+        return Ok((most, each, Some(format!("WARNING: this machine has about {free} MB of memory free, and {most} computers with up to {each} MB each can use {all} MB. Lower {RUNNING_ENV} or {MEMORY_ENV} so they fit."))));
+    }
+    let one = (free.saturating_sub(SPARE_MB) / 256 * 256).min(u64::from(d.memory_mb)) as u32;
+    if one < FLOOR_MB {
+        return Err(format!("this machine has about {free} MB of memory free, and a Rivet's computer needs {FLOOR_MB} MB with {SPARE_MB} MB left for the rest. Free some memory and start the server again, or set {RUNNING_ENV} and {MEMORY_ENV} yourself."));
+    }
+    Ok((1, one, Some(format!("this machine has about {free} MB of memory free, so 1 computer runs at a time with up to {one} MB, instead of {} with up to {} MB each. Set {RUNNING_ENV} and {MEMORY_ENV} to choose yourself.", d.running, d.memory_mb))))
+}
+
 impl Caps {
     fn from_env() -> Caps {
         let d = Caps::default();
-        let num = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| *n > 0);
         let size = std::env::var(BOAT_SIZE_ENV).ok().map(|s| s.trim().to_string()).filter(|s| boat::SIZES.contains(&s.as_str()));
         Caps {
             running: num(RUNNING_ENV).map_or(d.running, |n| n as usize),
@@ -193,6 +236,9 @@ struct Inner {
     /// The month the seconds are for, as 2026-12, and each person's seconds awake in it.
     month: String,
     seconds: HashMap<String, u64>,
+    /// The computers whose last start failed, by tag, with what the runtime said, until a start
+    /// works. Kept in memory only.
+    failed: HashMap<String, String>,
 }
 
 /// A person's computer hours for the month, when they have a limit.
@@ -283,7 +329,7 @@ impl Computers {
     /// With no Podman socket, the computers are there only to take a Boat key, and only on a
     /// server that has a secret to seal it with; a server with neither has none, as before.
     pub fn from_env(data: &Path) -> Option<Arc<Computers>> {
-        let caps = Caps::from_env();
+        let mut caps = Caps::from_env();
         let sealer = Sealer::from_env();
         let socket = std::env::var(SOCKET_ENV).ok().filter(|s| !s.trim().is_empty()).map(|s| PathBuf::from(s.trim()));
         let local = socket.as_ref().and_then(|socket| match Runtime::at_socket(socket) {
@@ -295,7 +341,19 @@ impl Computers {
                 eprintln!("Rivet Cloud: the Podman on {} runs as root, so Rivets get no computers on this server: a computer there could take over the machine. Give the server a rootless Podman socket instead.", socket.display());
                 None
             }
-            Ok(runtime) => Some(Local::new(runtime)),
+            Ok(runtime) => match sized(num(RUNNING_ENV).map(|n| n as usize), num(MEMORY_ENV), available_mb()) {
+                Ok((running, memory_mb, note)) => {
+                    (caps.running, caps.memory_mb) = (running, memory_mb);
+                    if let Some(note) = note {
+                        eprintln!("Rivet Cloud: {note}");
+                    }
+                    Some(Local::new(runtime))
+                }
+                Err(why) => {
+                    eprintln!("Rivet Cloud: Rivets get no computers on this server: {why}");
+                    None
+                }
+            },
         });
         let incus = Computers::incus_from_env(data);
         if local.is_none() && incus.is_none() && sealer.is_none() {
@@ -584,6 +642,7 @@ impl Computers {
                 Some(Ok(computer)) => {
                     let reply = mcp::handle(&computer, &message, &used);
                     self.leave(&seat.tag());
+                    self.started(&seat.tag(), &computer);
                     reply
                 }
                 Some(Err(_)) if method == Some("tools/list") => mcp::handle(&computer.with_image(Image::Plain).listing_to(None), &message, &used),
@@ -715,6 +774,28 @@ impl Computers {
         self.freed.notify_all();
     }
 
+    /// After a computer was used: one that couldn't start is remembered with what the runtime
+    /// said, said once in the log, and gives its place back; one that started is forgotten.
+    pub(crate) fn started(&self, tag: &str, computer: &Computer) {
+        let mut inner = lock(&self.inner);
+        match computer.last_start() {
+            Some(Err(said)) => {
+                if inner.failed.insert(tag.to_string(), said.clone()).as_ref() != Some(&said) {
+                    eprintln!("Rivet Cloud: a Rivet's computer couldn't start. {said}");
+                }
+                if inner.awake.get(tag).is_some_and(|a| a.calls == 0) {
+                    self.count(&mut inner);
+                    inner.awake.remove(tag);
+                    self.freed.notify_all();
+                }
+            }
+            Some(Ok(())) => {
+                inner.failed.remove(tag);
+            }
+            None => {}
+        }
+    }
+
     /// Puts a computer to sleep when no call runs in it. One at Boat is left to the idle sweep,
     /// since waking it again is a start Boat limits. One in Incus sleeps as one here does.
     fn rest(&self, tag: &str) {
@@ -760,6 +841,7 @@ impl Computers {
             if let Some(token) = inner.tokens.remove(&tag) {
                 inner.seats.remove(&token);
             }
+            inner.failed.remove(&tag);
             inner.awake.remove(&tag)
         };
         if let Some(a) = awake {
@@ -910,7 +992,9 @@ impl Computers {
         let Some((place, _)) = self.place() else { return Value::Null };
         let (memory_mb, cpus) = self.size(place, Some(settings));
         let kept = (place == Place::Boat).then(|| lock(&self.kept).get(&tag(instance, rivet)).copied()).flatten();
-        json!({ "on": settings.on, "memory_mb": memory_mb, "cpus": cpus, "network": settings.network, "running": settings.on && self.running(instance, rivet), "where": place.word(), "keep_alive": place == Place::Boat && *lock(&self.keep), "kept": kept })
+        // What the runtime said when its last start failed, until one works.
+        let failed = settings.on.then(|| lock(&self.inner).failed.get(&tag(instance, rivet)).cloned()).flatten();
+        json!({ "on": settings.on, "memory_mb": memory_mb, "cpus": cpus, "network": settings.network, "running": settings.on && self.running(instance, rivet), "failed": failed, "where": place.word(), "keep_alive": place == Place::Boat && *lock(&self.keep), "kept": kept })
     }
 
     /// What the owner's Computers page shows: where computers can run, and where they do.
@@ -958,6 +1042,7 @@ impl Computers {
         }
         if self.place().map(|(p, _)| p) != Some(place) {
             self.sleep_all();
+            lock(&self.inner).failed.clear();
         }
         *lock(&self.chosen) = Some(place);
         write_private(&self.data.join(PLACE_FILE), place.word().as_bytes()).map_err(|e| format!("The choice couldn't be saved: {e}"))
@@ -1300,6 +1385,62 @@ mod tests {
     }
 
     #[test]
+    fn a_computer_that_cant_start_says_so_to_the_rivet_and_on_its_row_until_a_start_works() {
+        let line = r#"lookup init binary: exec: "catatonit": executable file not found in $PATH"#;
+        let data = folder("cant-start");
+        let fake = Arc::new(Fake::new());
+        fake.fails_in_its_own_words();
+        let all = Computers::new(fake.clone(), &data, Caps::default(), None);
+        let ada = seat(&all, &data, "i1", "p1", "ada");
+        assert!(all.rivet_json("i1", "ada", &on())["failed"].is_null());
+        fake.fail_next("create", line);
+        let replies = ask(&all, &ada, &[run(1, "ls")]);
+        assert_eq!(said(&replies[0]), (format!("Your computer couldn't start. Tell the person that their server's owner needs to look at it. Fake said: {line}"), true));
+        let row = all.rivet_json("i1", "ada", &on());
+        assert_eq!((row["on"].as_bool(), row["running"].as_bool(), row["failed"].as_str()), (Some(true), Some(false), Some(format!("Fake said: {line}").as_str())));
+        assert_eq!(all.status("p1")["running"], 0, "a computer that couldn't start holds no place");
+        assert!(all.rivet_json("i1", "ada", &Settings::default())["failed"].is_null(), "a computer that's off shows nothing of it");
+        assert!(all.rivet_json("i1", "kai", &on())["failed"].is_null(), "and no other Rivet's does");
+        fake.fail_next("start", line);
+        ask(&all, &ada, &[run(2, "ls")]);
+        assert_eq!(all.rivet_json("i1", "ada", &on())["failed"].as_str(), Some(format!("Fake said: {line}").as_str()), "it stays until a start works");
+        assert_eq!(said(&ask(&all, &ada, &[run(3, "ls")])[0]), ("bash -lc ls".to_string(), false));
+        assert!(all.rivet_json("i1", "ada", &on())["failed"].is_null());
+        fake.fail_next("start", line);
+        ask(&all, &ada, &[run(4, "ls")]);
+        all.end("i1", "ada", false);
+        assert!(all.rivet_json("i1", "ada", &on())["failed"].is_null(), "turning it off forgets it");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn the_server_sizes_its_computers_to_the_memory_free_unless_the_owner_set_them() {
+        assert_eq!(sized(None, None, Some(16_000)), Ok((2, 2048, None)), "the defaults when they fit");
+        assert_eq!(sized(None, None, None), Ok((2, 2048, None)), "and when the memory free can't be read");
+        assert_eq!(sized(None, None, Some(4096)), Ok((2, 2048, None)));
+        let (most, each, note) = sized(None, None, Some(3000)).unwrap();
+        assert_eq!((most, each), (1, 2048), "one at the usual size when two don't fit");
+        assert_eq!(note.as_deref(), Some("this machine has about 3000 MB of memory free, so 1 computer runs at a time with up to 2048 MB, instead of 2 with up to 2048 MB each. Set RIVET_CLOUD_COMPUTERS_RUNNING and RIVET_CLOUD_COMPUTER_MEMORY_MB to choose yourself."));
+        let (most, each, note) = sized(None, None, Some(1600)).unwrap();
+        assert_eq!((most, each), (1, 1280), "what's free less 256 MB, in steps of 256 MB");
+        assert!(note.unwrap().starts_with("this machine has about 1600 MB of memory free, so 1 computer runs at a time with up to 1280 MB,"));
+        assert_eq!(sized(None, None, Some(1280)).unwrap().1, 1024, "down to the floor");
+        assert_eq!(
+            sized(None, None, Some(1279)),
+            Err("this machine has about 1279 MB of memory free, and a Rivet's computer needs 1024 MB with 256 MB left for the rest. Free some memory and start the server again, or set RIVET_CLOUD_COMPUTERS_RUNNING and RIVET_CLOUD_COMPUTER_MEMORY_MB yourself.".to_string())
+        );
+        // What the owner set always stands, with a warning that names both settings when it doesn't fit.
+        assert_eq!(sized(Some(1), Some(512), Some(600)), Ok((1, 512, None)));
+        let (most, each, note) = sized(Some(2), None, Some(1600)).unwrap();
+        assert_eq!((most, each), (2, 2048));
+        assert_eq!(note.as_deref(), Some("WARNING: this machine has about 1600 MB of memory free, and 2 computers with up to 2048 MB each can use 4096 MB. Lower RIVET_CLOUD_COMPUTERS_RUNNING or RIVET_CLOUD_COMPUTER_MEMORY_MB so they fit."));
+        let (most, each, note) = sized(None, Some(512), Some(700)).unwrap();
+        assert_eq!((most, each), (2, 512), "one setting is enough for the server to leave both alone");
+        assert!(note.unwrap().starts_with("WARNING: "));
+        assert_eq!(sized(Some(3), Some(4096), Some(100)).map(|(m, e, _)| (m, e)), Ok((3, 4096)), "never refused when the owner chose");
+    }
+
+    #[test]
     fn a_servers_computers_are_made_from_the_rivet_image_it_names() {
         let data = folder("image");
         let fake = Arc::new(Fake::new());
@@ -1570,7 +1711,7 @@ mod tests {
         let (status, _, _) = call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{id}"), &a, Some(json!({ "computer": { "on": true, "memory_mb": 99_999, "network": false } })));
         assert_eq!(status, 204);
         let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &a, None);
-        assert_eq!(overview["rivets"][0]["computer"], json!({ "on": true, "memory_mb": 2048, "cpus": 2, "network": false, "running": false, "where": "server", "keep_alive": false, "kept": null, "blocked": [], "tools": null }));
+        assert_eq!(overview["rivets"][0]["computer"], json!({ "on": true, "memory_mb": 2048, "cpus": 2, "network": false, "running": false, "failed": null, "where": "server", "keep_alive": false, "kept": null, "blocked": [], "tools": null }));
         // The Rivet's provider would get this tool server on its next turn.
         let instance = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().file_name().to_string_lossy().to_string();
         let token = seat(&all, &data, &instance, "p", &id);
