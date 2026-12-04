@@ -1,6 +1,9 @@
 //! The engine commands on the server: installing claude, codex and grok into the data folder's
 //! `tools`, and signing a person in with each command's own sign-in for computers with no browser.
 //!
+//! OpenCode is installed too, from its own releases (see `OPENCODE`), and has no sign-in: a
+//! person gives it a key for a model service instead.
+//!
 //! Nothing is baked into the image. Install fetches the command's Linux build from its vendor's
 //! own package on the npm registry (the file `npm install` would unpack, with no Node), checks it
 //! against the registry's SHA-512, unpacks it with `tar` and links it as `tools/bin/NAME`, which is
@@ -21,7 +24,13 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-pub const ALL: [Protocol; 3] = [Protocol::Claude, Protocol::Codex, Protocol::Grok];
+pub const ALL: [Protocol; 4] = rivet_team::providers::ALL;
+
+/// OpenCode's build, which comes from its releases on GitHub rather than npm, where the name
+/// still holds the 1.x line a Rivet can't use. The version is pinned, and each download is
+/// checked against the SHA-256 GitHub lists for it, taken when it was pinned. To move to a new
+/// version, change all three together. The x64 build is the one for processors without AVX2 too.
+const OPENCODE: (&str, [(&str, &str, &str); 2]) = ("2.4.4", [("x64", "opencode-linux-x64-baseline.tar.gz", "c70a43cb2fbbf9724aaba2c7fa47124f5af434f382083fab01508e08ed51c93c"), ("arm64", "opencode-linux-arm64.tar.gz", "dabc62db332545a43a8fa176fefd99294527ddf44d882772a6a9b527430a2e9a")]);
 
 const REGISTRY: &str = "https://registry.npmjs.org";
 
@@ -40,6 +49,10 @@ pub fn sign_in_folder(signins: &Path, p: Protocol) -> PathBuf {
 
 /// Whether the command's own sign-in file is there. Only its presence is checked.
 pub fn signed_in(signins: &Path, p: Protocol) -> bool {
+    // OpenCode has no sign-in of its own: a key for a model service stands in for one.
+    if p == Protocol::OpenCode {
+        return crate::services::any_key(signins);
+    }
     let file = if p == Protocol::Claude { ".credentials.json" } else { "auth.json" };
     sign_in_folder(signins, p).join(file).is_file()
 }
@@ -47,7 +60,9 @@ pub fn signed_in(signins: &Path, p: Protocol) -> bool {
 /// A provider's models as the pickers and the Providers page read them: whether each is on, and
 /// why it can't be turned off when it can't.
 pub fn models(p: Protocol, providers: &Providers) -> Value {
-    json!(catalog(p).iter().map(|m| json!({ "id": m.id, "name": m.name, "older": m.older, "reasoning": m.reasoning, "on": providers.model_on(p, m.id), "locked": providers.locked(p, m.id) })).collect::<Vec<_>>())
+    // Where the models are picked from a service's list, the ones here are the ones turned on.
+    let all: Vec<&rivet_team::providers::Model> = if rivet_team::providers::picked(p) { providers.offered(p).collect() } else { catalog(p).iter().collect() };
+    json!(all.iter().map(|m| json!({ "id": m.id, "name": m.name, "older": m.older, "reasoning": m.reasoning, "tools": m.tools, "on": providers.model_on(p, m.id), "locked": providers.locked(p, m.id) })).collect::<Vec<_>>())
 }
 
 /// A sign-in that is running: the command, and where a pasted code goes.
@@ -127,6 +142,7 @@ impl Engines {
             "signed_in": signed_in(signins, p),
             "signing_in": signing,
             "models": models(p, providers),
+            "services": if rivet_team::providers::picked(p) { crate::services::status(signins) } else { Value::Null },
         })
     }
 
@@ -159,6 +175,9 @@ impl Engines {
     /// Starts the engine's own sign-in for one person, replacing one already running. What it
     /// prints goes to that person's devices as `sign-in` events.
     pub fn sign_in(self: &Arc<Self>, signins: &Path, p: Protocol, events: Arc<Events>) -> Result<(), Error> {
+        if p == Protocol::OpenCode {
+            return Err(Error::Conflict("OpenCode has no sign-in of its own. Add a key for its model service instead.".into()));
+        }
         let program = self.program(p).ok_or_else(|| Error::Conflict(format!("Install {} on the server first.", label(p))))?;
         let key = (signins.to_path_buf(), id(p));
         if let Some(old) = lock(&self.signing).remove(&key) {
@@ -173,6 +192,7 @@ impl Engines {
             Protocol::Claude => cmd.env("CLAUDE_CONFIG_DIR", &folder).env("CLAUDE_SECURESTORAGE_CONFIG_DIR", &folder),
             Protocol::Codex => cmd.env("CODEX_HOME", &folder),
             Protocol::Grok => cmd.env("GROK_HOME", &folder).env("GROK_AUTH_PATH", folder.join("auth.json")),
+            Protocol::OpenCode => &mut cmd,
         };
         let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| Error::Internal(format!("starting {}'s sign-in: {e}", id(p))))?;
         let pipes = [child.stdout.take().map(|o| Box::new(o) as Box<dyn Read + Send>), child.stderr.take().map(|e| Box::new(e) as Box<dyn Read + Send>)];
@@ -311,13 +331,37 @@ fn plain(s: &str) -> String {
 }
 
 /// The npm package an engine's Linux build is in, and the platform package for this processor.
-fn packages(p: Protocol, arch: &str) -> (&'static str, String) {
+/// None for OpenCode, which isn't installed from npm.
+fn packages(p: Protocol, arch: &str) -> Option<(&'static str, String)> {
     let main = match p {
         Protocol::Claude => "@anthropic-ai/claude-code",
         Protocol::Codex => "@openai/codex",
         Protocol::Grok => "@xai-official/grok",
+        Protocol::OpenCode => return None,
     };
-    (main, format!("{main}-linux-{arch}"))
+    Some((main, format!("{main}-linux-{arch}")))
+}
+
+/// Where a build is downloaded from, and the sum it must match: npm's SHA-512, or a pinned SHA-256.
+fn download(p: Protocol, arch: &str) -> Result<(String, String, String), String> {
+    let Some((main, plat)) = packages(p, arch) else {
+        let (version, builds) = OPENCODE;
+        let (_, file, sum) = builds.into_iter().find(|b| b.0 == arch).ok_or("no build for this processor")?;
+        return Ok((version.to_string(), format!("https://github.com/anomalyco/opencode/releases/download/v{version}/{file}"), sum.to_string()));
+    };
+    let latest = get_json(&format!("{}/latest", registry(main)))?;
+    let spec = latest["optionalDependencies"][&plat].as_str().ok_or_else(|| format!("{main} has no Linux build for this processor"))?;
+    let (name, version) = platform(spec, &plat, main)?;
+    let meta = get_json(&format!("{}/{version}", registry(&name)))?;
+    let url = meta["dist"]["tarball"].as_str().filter(|u| u.starts_with(&format!("{REGISTRY}/"))).ok_or("the registry gave no download")?;
+    let integrity = meta["dist"]["integrity"].as_str().filter(|i| i.starts_with("sha512-")).ok_or("the registry gave no SHA-512")?;
+    Ok((version, url.to_string(), integrity.to_string()))
+}
+
+/// The SHA-256 of a file, in hex.
+fn sha256(path: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    Ok(ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// The package and version a main package's `optionalDependencies` entry names: a plain version,
@@ -408,13 +452,7 @@ fn fetch(tools: &Path, p: Protocol) -> Result<String, String> {
         "aarch64" => "arm64",
         other => return Err(format!("{} has no build for {other} processors.", label(p))),
     };
-    let (main, plat) = packages(p, arch);
-    let latest = get_json(&format!("{}/latest", registry(main)))?;
-    let spec = latest["optionalDependencies"][&plat].as_str().ok_or_else(|| format!("{main} has no Linux build for this processor"))?;
-    let (name, version) = platform(spec, &plat, main)?;
-    let meta = get_json(&format!("{}/{version}", registry(&name)))?;
-    let url = meta["dist"]["tarball"].as_str().filter(|u| u.starts_with(&format!("{REGISTRY}/"))).ok_or("the registry gave no download")?;
-    let integrity = meta["dist"]["integrity"].as_str().filter(|i| i.starts_with("sha512-")).ok_or("the registry gave no SHA-512")?;
+    let (version, url, sum) = download(p, arch)?;
     let home = tools.join(id(p));
     std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     let tgz = home.join(format!(".{version}.tgz"));
@@ -422,9 +460,13 @@ fn fetch(tools: &Path, p: Protocol) -> Result<String, String> {
     let _ = std::fs::remove_dir_all(&partial);
     std::fs::create_dir_all(&partial).map_err(|e| e.to_string())?;
     let unpacked = (|| {
-        run(Command::new("curl").args(["-fsSL", "--max-time", "900", "-o"]).arg(&tgz).arg(url), "downloading")?;
-        if sha512(&tgz)? != integrity {
-            return Err("the download didn't match the registry's SHA-512, so it wasn't installed".to_string());
+        run(Command::new("curl").args(["-fsSL", "--max-time", "900", "-o"]).arg(&tgz).arg(&url), "downloading")?;
+        if sum.starts_with("sha512-") {
+            if sha512(&tgz)? != sum {
+                return Err("the download didn't match the registry's SHA-512, so it wasn't installed".to_string());
+            }
+        } else if sha256(&tgz)? != sum {
+            return Err("the download didn't match the SHA-256 it was pinned to, so it wasn't installed".to_string());
         }
         let mut tar = Command::new("tar");
         tar.arg("-xzf").arg(&tgz).arg("-C").arg(&partial);
@@ -442,6 +484,8 @@ fn fetch(tools: &Path, p: Protocol) -> Result<String, String> {
                 std::fs::remove_file(partial.join("package/bin/grok.br")).map_err(|e| e.to_string())?;
                 PathBuf::from("package/bin/grok")
             }
+            // Its archive is the one program.
+            Protocol::OpenCode => PathBuf::from("opencode"),
         };
         std::fs::set_permissions(partial.join(&bin), std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
         run(Command::new(partial.join(&bin)).arg("--version"), "checking the program runs")?;
@@ -501,5 +545,28 @@ mod tests {
         assert_eq!(prompt(&claude), json!({ "url": "https://claude.ai/oauth/authorize?x=1", "code": null, "needs_code": true }));
         let grok = plain("To sign in, open this URL in your browser:\n  https://accounts.x.ai/oauth2/device?user_code=FM9H-CN23\nConfirm this code in your browser:\n  FM9H-CN23\n");
         assert_eq!(prompt(&grok), json!({ "url": "https://accounts.x.ai/oauth2/device?user_code=FM9H-CN23", "code": "FM9H-CN23", "needs_code": false }));
+    }
+
+    /// Downloads OpenCode's pinned build for this processor (about 130 MB), so it only runs when
+    /// asked for: cargo test -p rivet-cloud the_pinned_opencode -- --ignored
+    #[test]
+    #[ignore]
+    fn the_pinned_opencode_downloads_matches_its_sum_and_runs() {
+        let tools = std::env::temp_dir().join(format!("rivet-cloud-opencode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tools);
+        assert_eq!(fetch(&tools, Protocol::OpenCode).as_deref(), Ok(OPENCODE.0));
+        let engines = Engines::new(tools.clone());
+        assert_eq!(engines.version(Protocol::OpenCode).as_deref(), Some(OPENCODE.0));
+        assert!(rivet_engine::Engine::opencode().program(engines.program(Protocol::OpenCode).unwrap()).installed());
+        let _ = std::fs::remove_dir_all(&tools);
+    }
+
+    #[test]
+    fn opencode_comes_from_its_pinned_release_and_the_others_from_npm() {
+        let (version, url, sum) = download(Protocol::OpenCode, "arm64").unwrap();
+        assert_eq!((version.as_str(), url.as_str(), sum.len()), ("2.4.4", "https://github.com/anomalyco/opencode/releases/download/v2.4.4/opencode-linux-arm64.tar.gz", 64));
+        assert!(download(Protocol::OpenCode, "x64").unwrap().1.ends_with("/opencode-linux-x64-baseline.tar.gz"));
+        assert!(download(Protocol::OpenCode, "riscv64").is_err());
+        assert_eq!(packages(Protocol::Grok, "x64"), Some(("@xai-official/grok", "@xai-official/grok-linux-x64".to_string())));
     }
 }

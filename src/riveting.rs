@@ -113,6 +113,8 @@ pub struct Instance {
     /// The person's choices about providers: so far, the models turned off.
     pub providers: Arc<Mutex<Providers>>,
     providers_file: PathBuf,
+    /// The person's keys for OpenCode's model services, sealed.
+    pub service_keys: crate::services::Keys,
 }
 
 /// Every instance's Riveting, opened when its person first asks, and the engines they share.
@@ -170,10 +172,15 @@ impl Rivetings {
             (None, "") => {}
             (None, given) => eprintln!("Rivet Cloud: RIVET_CLOUD_ACTIVEPIECES_URL is {given}, which isn't an https address, so Activepieces is left out."),
         }
-        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false), attachment_max, sealer: crate::integrations::Sealer::from_env(), computers: None }
+        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false), attachment_max, sealer: crate::integrations::Sealer::from_env().or(Self::check_sealer()), computers: None }
     }
 
     /// With the Rivets' computers the owner set up, or none.
+    /// Checks run with a secret of their own, so keys can be sealed without the environment.
+    fn check_sealer() -> Option<crate::integrations::Sealer> {
+        cfg!(test).then(|| crate::integrations::Sealer::new("a server secret for checks only"))
+    }
+
     pub fn with_computers(mut self, computers: Option<Arc<crate::computers::Computers>>) -> Rivetings {
         self.computers = computers;
         self
@@ -276,6 +283,12 @@ impl Jobs {
         }
         let (tools, line) = crate::integrations::for_rivet(&self.integrations, &r.id);
         job.tools.extend(tools);
+        // A model that can't call tools would leave the integrations unused without saying so.
+        if !job.tools.is_empty()
+            && let Some(why) = providers.cant_use_tools(&r.model, &r.name)
+        {
+            return Err(why);
+        }
         job.system = line;
         let engine = job.engine.take().or_else(|| self.engines.first_installed().map(Engine::new));
         job.engine = engine.map(|e| {
@@ -332,6 +345,10 @@ pub struct Place {
     pub(crate) providers: Arc<Mutex<Providers>>,
     /// The server's computers, when the owner set them up.
     pub(crate) seats: Option<Seats>,
+    service_keys: crate::services::Keys,
+    /// The Rivets whose OpenCode was given the saved key since it last changed, so a key the
+    /// service turns down is asked about instead of given again.
+    tried_keys: BTreeSet<String>,
 }
 
 impl Instance {
@@ -355,6 +372,7 @@ impl Instance {
         });
         let team = Team::new(Memories::at(data.join("memory")), Some(wake));
         let asking = tx.clone();
+        let service_keys = crate::services::Keys::new(dir, sealer.clone());
         let integrations = crate::integrations::Held::open(dir, &data, sealer, move || {
             let _ = asking.send(Cmd::Wake);
         });
@@ -363,7 +381,7 @@ impl Instance {
         let mut read_providers = Providers::default();
         let providers_file = dir.join(PROVIDERS_FILE);
         for (k, v) in std::fs::read_to_string(&providers_file).unwrap_or_default().lines().filter_map(|l| l.split_once('=')) {
-            read_providers.read_models_off(k, v);
+            read_providers.read_model_line(k, v);
         }
         let providers = Arc::new(Mutex::new(read_providers));
         let jobs = Jobs { seats: seats.clone(), providers: providers.clone(), data: data.clone(), signins: signins.clone(), engines, integrations: paths, confine };
@@ -372,10 +390,11 @@ impl Instance {
         hooks.interrupted("The server stopped before it finished.");
         // A Rivet whose computer was on where it came from has none here until the owner sets them up.
         desk.no_computers = !seats.as_ref().is_some_and(|s| s.all.active());
-        let mut place = Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations, book, hooks, proposals: Vec::new(), providers: providers.clone(), seats };
+        let mut place =
+            Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations, book, hooks, proposals: Vec::new(), providers: providers.clone(), seats, service_keys: service_keys.clone(), tried_keys: BTreeSet::new() };
         place.shown = place.convs().into_iter().map(|c| (c.key(), place.desk.lines(&c).to_vec())).collect();
         std::thread::Builder::new().name("riveting".into()).spawn(move || place.run(rx, jobs)).map_err(|e| Error::Internal(format!("starting Riveting: {e}")))?;
-        Ok(Instance { tx, events, signins, providers, providers_file })
+        Ok(Instance { tx, events, signins, providers, providers_file, service_keys })
     }
 
     /// Runs `f` on the instance's thread and waits for its answer.
@@ -602,14 +621,28 @@ impl Place {
                     event
                 }
                 Notice::Token(rivet, ask) => {
+                    // OpenCode's key is the one the person saved for its model service. It's opened here
+                    // and goes to that Rivet's OpenCode once; a key the service turns down is asked about.
+                    let service = (ask.id == "login").then(|| self.service_of(&rivet, &ask.engine)).flatten();
+                    if let Some(key) = service.and_then(|s| self.service_keys.get(s))
+                        && self.tried_keys.insert(rivet.clone())
+                    {
+                        self.team.give(&rivet, Token::new(key));
+                        continue;
+                    }
                     // The provider isn't signed in: here that's a sign-in under Providers, or an API key in the form.
-                    let sentence = if ask.id == "login" { format!("{} isn't signed in on this server. Sign in to it under Providers on a paired computer, or give it an API key.", ask.engine) } else { ask.sentence };
+                    let sentence = match service {
+                        Some(s) if self.service_keys.has(s) => format!("{} didn't take the key saved on this server. Check the key in Preferences, under Providers.", s.name),
+                        Some(s) => format!("OpenCode needs your {} key. Add it in Preferences, under Providers, on a paired computer.", s.name),
+                        None if ask.id == "login" => format!("{} isn't signed in on this server. Sign in to it under Providers on a paired computer, or give it an API key.", ask.engine),
+                        None => ask.sentence,
+                    };
                     let event = json!({ "type": "ask", "rivet": rivet, "id": ask.id, "engine": ask.engine, "sentence": sentence });
                     self.asked(&rivet, Some(event.clone()));
                     event
                 }
                 Notice::Missing(rivet, _) => {
-                    let event = json!({ "type": "missing", "rivet": rivet, "sentence": "No provider is installed on this server yet. Install Claude, Codex or Grok under Providers on a paired computer." });
+                    let event = json!({ "type": "missing", "rivet": rivet, "sentence": "No provider is installed on this server yet. Install Claude, Codex, Grok or OpenCode under Providers on a paired computer." });
                     self.asked(&rivet, Some(event.clone()));
                     event
                 }
@@ -662,6 +695,16 @@ impl Place {
         if self.asks.remove(&format!("integration:{id}")).is_some() {
             self.events.send(json!({ "type": "integration_answered", "id": id }));
         }
+    }
+
+    /// The model service a Rivet's OpenCode asks its key for; None for any other provider.
+    fn service_of(&self, rivet: &str, engine: &str) -> Option<&'static rivet_engine::Service> {
+        if engine != rivet_team::providers::label(rivet_engine::Protocol::OpenCode) {
+            return None;
+        }
+        let providers = self.providers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let model = self.desk.rivet(rivet).and_then(|r| providers.resolve(&r.model, &r.name, &|_| true).ok().flatten()).map(|p| p.model);
+        model.and_then(|m| rivet_engine::Service::of(&m)).or(rivet_engine::SERVICES.first())
     }
 
     /// Keeps a Rivet's request to the person and tells their devices (`Some`), or closes it
@@ -966,6 +1009,9 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/riveting/engines/{engine}/sign-in", post(sign_in).delete(sign_out))
         .route("/api/v1/riveting/engines/{engine}/sign-in/code", post(sign_in_code))
         .route("/api/v1/riveting/engines/{engine}/models/{model}", put(put_model))
+        .route("/api/v1/riveting/services/{service}/key", put(put_service_key).delete(delete_service_key))
+        .route("/api/v1/riveting/services/{service}/key/test", post(test_service_key))
+        .route("/api/v1/riveting/services/{service}/models", get(service_models).put(put_service_model))
         .route("/api/v1/events", get(events))
         .route("/api/v1/shared-rooms", get(shared_rooms))
         .route("/api/v1/shared-rooms/{share}/lines", get(shared_lines))
@@ -1822,16 +1868,105 @@ async fn put_model(State(app): State<App>, headers: HeaderMap, UrlPath((engine, 
         return Err(Error::Forbidden(format!("{} isn't one of the providers you can use on this server.", rivet_team::providers::label(p))));
     }
     let on = body.get("on").and_then(Value::as_bool).ok_or_else(|| Error::BadRequest("Say whether the model is on.".into()))?;
+    change_models(&i, p, |next| next.set_model_on(p, &model, on))?;
+    // The instance's thread moves the Rivets that were on it once it's off.
+    i.call(|_, _| Ok(Value::Null)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Changes which of a provider's models are on, saves it, and tells every device the new list.
+fn change_models(i: &Instance, p: rivet_engine::Protocol, change: impl FnOnce(&mut Providers) -> Result<(), String>) -> Result<(), Error> {
     let models = {
         let mut all = i.providers.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = all.clone();
-        next.set_model_on(p, &model, on).map_err(Error::BadRequest)?;
-        store::put(&i.providers_file, &next.models_off_lines()).map_err(|e| Error::Internal(format!("saving the models turned off: {e}")))?;
+        change(&mut next).map_err(Error::BadRequest)?;
+        store::put(&i.providers_file, &next.model_lines()).map_err(|e| Error::Internal(format!("saving which models are on: {e}")))?;
         *all = next;
         engines::models(p, &all)
     };
     i.events.send(json!({ "type": "engine", "engine": rivet_team::providers::id(p), "models": models }));
-    // The instance's thread moves the Rivets that were on it once it's off.
+    Ok(())
+}
+
+/// The person and their Riveting, for a change to OpenCode's model services: from a paired
+/// computer, by someone the server lets use OpenCode.
+async fn for_services(app: &App, headers: &HeaderMap, what: &str) -> Result<Arc<Instance>, Error> {
+    let (s, i) = instance(app, headers).await?;
+    full(&s, what)?;
+    if !lock_cloud(&app.cloud).limits_of(&s.person)?.allows("opencode") {
+        return Err(Error::Forbidden("OpenCode isn't one of the providers you can use on this server.".into()));
+    }
+    Ok(i)
+}
+
+fn key_event(i: &Instance) -> Value {
+    json!({ "type": "engine", "engine": "opencode", "signed_in": engines::signed_in(&i.signins, rivet_engine::Protocol::OpenCode), "services": crate::services::status(&i.signins) })
+}
+
+/// Saves the person's key for a model service, sealed with the server's secret. It is never
+/// sent back: the server opens it to start a Rivet's OpenCode and to test it, nothing else.
+async fn put_service_key(State(app): State<App>, headers: HeaderMap, UrlPath(service): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let i = for_services(&app, &headers, "add a key").await?;
+    i.service_keys.save(crate::services::parse(&service)?, &text(&body, "key"))?;
+    // A new key is one no Rivet has tried.
+    i.call(|p, _| {
+        p.tried_keys.clear();
+        Ok(Value::Null)
+    })
+    .await?;
+    i.events.send(key_event(&i));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_service_key(State(app): State<App>, headers: HeaderMap, UrlPath(service): UrlPath<String>) -> Result<StatusCode, Error> {
+    let i = for_services(&app, &headers, "remove a key").await?;
+    i.service_keys.forget(crate::services::parse(&service)?);
+    i.events.send(key_event(&i));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Asks the service whether the saved key works, which costs nothing, and answers in a sentence.
+async fn test_service_key(State(app): State<App>, headers: HeaderMap, UrlPath(service): UrlPath<String>) -> Result<Json<Value>, Error> {
+    let i = for_services(&app, &headers, "test a key").await?;
+    let service = crate::services::parse(&service)?;
+    let key = i.service_keys.get(service).ok_or_else(|| Error::Conflict(format!("There's no {} key saved on this server to test.", service.name)))?;
+    let answer = tokio::task::spawn_blocking(move || rivet_team::services::test(service, &key)).await.map_err(|e| Error::Internal(e.to_string()))?;
+    Ok(Json(match answer {
+        Ok(info) => json!({ "ok": true, "sentence": info.sentence(service) }),
+        Err(why) => json!({ "ok": false, "sentence": why }),
+    }))
+}
+
+/// A service's models, each with its price, whether it can call tools, and whether the person
+/// has it on. `?fresh=1` asks the service again.
+async fn service_models(State(app): State<App>, headers: HeaderMap, UrlPath(service): UrlPath<String>, RawQuery(q): RawQuery) -> Result<Json<Value>, Error> {
+    let (_, i) = instance(&app, &headers).await?;
+    let service = crate::services::parse(&service)?;
+    let fresh = q.is_some_and(|q| q.split('&').any(|p| p == "fresh=1"));
+    let list = tokio::task::spawn_blocking(move || crate::services::list(service, fresh)).await.map_err(|e| Error::Internal(e.to_string()))?.map_err(Error::Conflict)?;
+    let providers = i.providers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let p = rivet_engine::Protocol::OpenCode;
+    Ok(Json(json!({ "models": list.iter().map(|m| json!({ "id": m.id, "name": m.name, "tools": m.tools, "reasoning": m.reasoning, "price": m.price(), "on": providers.find(p, &m.id).is_some(), "locked": providers.locked(p, &m.id) })).collect::<Vec<_>>() })))
+}
+
+/// Turns one of a service's models on or off for the person: `{ "id", "on" }`. One turned on is
+/// kept with its name and whether it can call tools, as the service lists it now.
+async fn put_service_model(State(app): State<App>, headers: HeaderMap, UrlPath(service): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let i = for_services(&app, &headers, "turn models on and off").await?;
+    let service = crate::services::parse(&service)?;
+    let id = text(&body, "id");
+    let on = body.get("on").and_then(Value::as_bool).ok_or_else(|| Error::BadRequest("Say whether the model is on.".into()))?;
+    let p = rivet_engine::Protocol::OpenCode;
+    if on {
+        let list = tokio::task::spawn_blocking(move || crate::services::list(service, false)).await.map_err(|e| Error::Internal(e.to_string()))?.map_err(Error::Conflict)?;
+        let model = list.iter().find(|m| m.id == id).ok_or_else(|| Error::BadRequest(format!("{} has no model called {id}.", service.name)))?.kept();
+        change_models(&i, p, |next| {
+            next.turn_on(p, model);
+            Ok(())
+        })?;
+    } else {
+        change_models(&i, p, |next| next.set_model_on(p, &id, false))?;
+    }
     i.call(|_, _| Ok(Value::Null)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2320,6 +2455,66 @@ pub(crate) mod tests {
         let (_, _, engines) = call(&addr, "GET", "/api/v1/riveting/engines", &a, None);
         assert_eq!(engines["engines"][0]["models"][4]["locked"], "Claude needs at least one model on.");
         assert_eq!(call(&addr, "PUT", "/api/v1/riveting/engines/claude/models/llama", &a, Some(json!({ "on": false }))).0, 400);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn opencode_answers_on_a_model_turned_on_with_the_key_the_server_sealed() {
+        let (addr, code, data) = start_in("riveting-opencode");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
+        program(&data.join("tools/bin/opencode"), &format!("#!/bin/sh\nexec python3 '{}' opencode talk \"$@\"\n", py.display()));
+        let listed = |id: &str, name: &str, tools: bool| rivet_team::services::Listed { id: id.into(), name: name.into(), tools, reasoning: false, read: 0.5, written: 2.0, context: 200_000 };
+        crate::services::set_list(vec![listed("openrouter/z-ai/glm-5", "Z.ai: GLM 5", true), listed("openrouter/acme/words-only", "Acme: Words Only", false)]);
+
+        let (_, _, engines) = call(&addr, "GET", "/api/v1/riveting/engines", &a, None);
+        let opencode = &engines["engines"][3];
+        assert_eq!((&opencode["id"], &opencode["installed"], &opencode["signed_in"]), (&json!("opencode"), &json!(true), &json!(false)));
+        assert_eq!(opencode["services"], json!([{ "id": "openrouter", "name": "OpenRouter", "key": false }]));
+        assert_eq!(opencode["models"], json!([]), "none is on until the person turns one on");
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/engines/opencode/sign-in", &a, None).0, 409, "it has no sign-in of its own");
+
+        // A Rivet on OpenCode with no model on says so, and with a model but no key asks for the key.
+        let (_, _, nova) = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Travel", "model": "opencode" })));
+        let conv = nova["conv"].as_str().unwrap().to_string();
+        let mut events = follow(&addr, &auth, None);
+        let (_, _, list) = call(&addr, "GET", "/api/v1/riveting/services/openrouter/models", &a, None);
+        assert_eq!(list["models"][0], json!({ "id": "openrouter/z-ai/glm-5", "name": "Z.ai: GLM 5", "tools": true, "reasoning": false, "price": "$0.50 in, $2 out per million tokens", "on": false, "locked": null }));
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/services/openrouter/models", &a, Some(json!({ "id": "openrouter/never/listed", "on": true }))).0, 400);
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/services/openrouter/models", &a, Some(json!({ "id": "openrouter/z-ai/glm-5", "on": true }))).0, 204);
+        until(&mut events, |e| e["type"] == "engine" && e["models"][0]["id"] == "openrouter/z-ai/glm-5");
+        call(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/messages"), &a, Some(json!({ "text": "Where to?" })));
+        let seen = until(&mut events, |e| e["type"] == "ask");
+        assert_eq!(seen.last().unwrap().1["sentence"], "OpenCode needs your OpenRouter key. Add it in Preferences, under Providers, on a paired computer.");
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/rivets/{}/token", nova["id"].as_str().unwrap()), &a, Some(json!({ "token": "" }))).0, 204);
+        until(&mut events, |e| e["type"] == "idle" && e["conv"] == conv.as_str());
+
+        // The key is sealed on disk, shown to no device, and a Rivet's OpenCode starts with it.
+        let secret = "sk-or-v1-a-key-for-checks-0123456789";
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/services/nothing/key", &a, Some(json!({ "key": secret }))).0, 404);
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/services/openrouter/key", &a, Some(json!({ "key": secret }))).0, 204);
+        let (_, raw, engines) = call(&addr, "GET", "/api/v1/riveting/engines", &a, None);
+        assert_eq!((&engines["engines"][3]["signed_in"], &engines["engines"][3]["services"][0]["key"]), (&json!(true), &json!(true)));
+        assert!(!raw.contains(secret));
+        let instances = std::fs::read_dir(data.join("instances")).unwrap().flatten().next().unwrap().path();
+        let sealed = std::fs::read_to_string(instances.join("service-keys/openrouter")).unwrap();
+        assert!(!sealed.contains(secret) && !sealed.contains("0123456789"));
+        call(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/messages"), &a, Some(json!({ "text": "Where to now?" })));
+        let seen = until(&mut events, |e| e["type"] == "idle" && e["conv"] == conv.as_str());
+        let ended: Vec<&Value> = seen.iter().map(|(_, e)| e).filter(|e| e["type"] == "ended").collect();
+        assert!(!ended.is_empty(), "{seen:?}");
+        assert_eq!((&ended.last().unwrap()["line"]["speaker"], &ended.last().unwrap()["line"]["text"]), (&json!("Nova"), &json!("Hello")));
+        assert!(!seen.iter().any(|(_, e)| e.to_string().contains(secret)), "no event carries the key");
+
+        // The model it answers on can't be turned off while it's the only one; forgetting the key signs it out.
+        let (_, _, list) = call(&addr, "GET", "/api/v1/riveting/services/openrouter/models", &a, None);
+        assert_eq!(list["models"][0]["on"], true);
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/services/openrouter/models", &a, Some(json!({ "id": "openrouter/z-ai/glm-5", "on": false }))).0, 204);
+        assert_eq!(call(&addr, "DELETE", "/api/v1/riveting/services/openrouter/key", &a, None).0, 204);
+        let (_, _, engines) = call(&addr, "GET", "/api/v1/riveting/engines", &a, None);
+        assert_eq!((&engines["engines"][3]["signed_in"], &engines["engines"][3]["models"]), (&json!(false), &json!([])));
+        assert!(!instances.join("service-keys/openrouter").exists());
         let _ = std::fs::remove_dir_all(&data);
     }
 
