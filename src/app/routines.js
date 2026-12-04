@@ -73,11 +73,11 @@ const rtOutcome = (run) => {
 };
 
 // A Rivet's routines in its details: each with its schedule and next run, a switch that pauses
-// it, a click that opens its runs in the Routines view, and Edit on a computer; then Add a
-// Routine and See All Routines.
+// it, a click that opens its runs in the Routines view, and Edit; then Add a Routine and See All
+// Routines.
 function rtSide(r) {
   const list = RT.list ? RT.list.routines.filter((x) => x.rivet === r.id) : [];
-  const can = computer();
+  const can = ownsRivets();
   const rows = list.map((x) => {
     const next = x.paused ? "Paused" : x.next ? "Next: " + rtWhen(x.next) : "It ran once";
     return (
@@ -100,7 +100,7 @@ function rtView(phone) {
   const live = rivets().filter((x) => !x.archived);
   if (RT.rivet && !rivetBy(RT.rivet)) RT.rivet = "";
   const pick = live.length > 1 ? '<label class="rv-filter">Show <select class="input" id="rt-filter"><option value="">Every Rivet</option>' + live.map((x) => '<option value="' + esc(x.id) + '"' + (RT.rivet === x.id ? " selected" : "") + ">" + esc(x.name) + "</option>").join("") + "</select></label>" : "";
-  const add = computer() ? '<button class="btn accent" data-act="rt-new"' + (live.length ? "" : " disabled") + ">" + I("plus") + "New Routine</button>" : "";
+  const add = ownsRivets() ? '<button class="btn accent" data-act="rt-new"' + (live.length ? "" : " disabled") + ">" + I("plus") + "New Routine</button>" : "";
   const tools = pick || add ? '<div class="rt-tools">' + pick + add + "</div>" : "";
   let head = bar("Routines", "Your Rivets run these on Rivet Cloud, whether or not a device is open.", phone ? "" : tools);
   if (phone) head = head.replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="tab" data-tab="rivets" aria-label="Back to Rivets">' + I("back") + "</button>");
@@ -124,7 +124,7 @@ function rtBody() {
   });
   if (!routines.length) {
     const who = RT.rivet ? nameOf(RT.rivet) + " has no routines yet." : "No routines yet.";
-    h += '<div class="empty"><div class="big-ic">' + I("clock") + '</div><div class="ttl">' + esc(who) + '</div><p class="muted">' + (can ? "Press New Routine to give a Rivet something to do on a schedule." : "Make one from a paired computer.") + "</p></div>";
+    h += '<div class="empty"><div class="big-ic">' + I("clock") + '</div><div class="ttl">' + esc(who) + '</div><p class="muted">' + (ownsRivets() ? "Press New Routine to give a Rivet something to do on a schedule." : "") + "</p></div>";
   }
   const hooks = L.hooks.filter(only);
   h += '<div class="hd c1 rt-hd rt-sec"><span class="t">Webhooks</span><span class="grow"></span>' + (can ? '<button class="btn" data-act="rt-hook-new"' + (rivets().some((x) => !x.archived) ? "" : " disabled") + ">" + I("plus") + "New Webhook</button>" : "") + "</div>";
@@ -176,7 +176,7 @@ function rtHistory(runs, rivet) {
 function rtProposal(p) {
   const r = rivetBy(p.rivet);
   const when = p.words ? esc(p.words) : "Riveting couldn't read when: “" + esc(p.when) + "”";
-  const review = computer() ? '<button class="btn accent" data-act="rt-review" data-id="' + esc(p.id) + '">Review…</button>' : '<span class="muted small grow">Review it on a paired computer.</span>';
+  const review = ownsRivets() ? '<button class="btn accent" data-act="rt-review" data-id="' + esc(p.id) + '">Review…</button>' : "";
   return (
     '<div class="card pad rv-ask rt-prop" role="status"><div class="row">' + (r ? face(r, true) : "") + '<span class="chip accent">' + I("clock", "sm") + esc(r ? r.name : "A Rivet") + " suggests a routine</span></div>" +
     '<div class="rt-prop-name">' + esc(p.name) + '</div><p class="muted small rt-prop-when">' + when + '</p><p class="rt-instr">' + esc(p.instruction) + "</p>" +
@@ -241,7 +241,7 @@ async function rtClick(act, el) {
     // On a phone, Run Now moves from the row into this menu, which has room for it.
     const items = matchMedia("(max-width: 600px)").matches ? [{ text: "Run Now", go: () => rtClick("rt-run", el) }] : [];
     items.push({ text: r.paused ? "Resume" : "Pause", go: () => api("PATCH", "/api/v1/riveting/routines/" + encodeURIComponent(id), { paused: !r.paused }).then(rtChanged, fail) });
-    if (computer()) items.push({ text: "Edit…", go: () => routineWindow(r, null) }, "-", { text: "Delete…", go: () => deleteRoutine(r) });
+    if (ownsRivets()) items.push({ text: "Edit…", go: () => routineWindow(r, null) }, "-", { text: "Delete…", go: () => deleteRoutine(r) });
     return rvMenu(at.right - 190, at.bottom + 4, items);
   }
   if (act === "rt-hook-more" && hk) {

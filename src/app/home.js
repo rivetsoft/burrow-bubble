@@ -135,7 +135,7 @@ function hmWaiting() {
   for (const c of changesIn()) rows.push({ r: rivetBy(c.from), conv: c.conv, title: nameOf(c.from) + " wants to " + c.asks, sub: c.why || "", btn: btn("change", c.id, 'data-apply="true"', "Apply Change") });
   for (const p of (RT.list && RT.list.proposals) || []) {
     const r = rivetBy(p.rivet);
-    rows.push({ r, conv: p.conv, title: (r ? r.name : "A Rivet") + " suggests a routine", sub: p.name + (p.words ? " · " + p.words : ""), btn: computer() ? btn("rt-review", p.id, "", "Review…") : "" });
+    rows.push({ r, conv: p.conv, title: (r ? r.name : "A Rivet") + " suggests a routine", sub: p.name + (p.words ? " · " + p.words : ""), btn: ownsRivets() ? btn("rt-review", p.id, "", "Review…") : "" });
   }
   return rows;
 }

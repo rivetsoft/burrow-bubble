@@ -885,6 +885,14 @@ fn text(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
+/// Whether a phone may make this change to a Rivet: what its details show, and its computer on
+/// or off. What its changes to Rivets may do without a card, its computer's size, internet and
+/// tools, and archiving it widen or end what it does, so they stay with a paired computer.
+fn phone_may(body: &Value) -> bool {
+    const SHOWN: [&str; 6] = ["name", "title", "soul", "model", "replies", "face"];
+    body.as_object().is_some_and(|o| o.iter().all(|(k, v)| SHOWN.contains(&k.as_str()) || (k == "computer" && v.as_object().is_some_and(|c| c.keys().all(|k| k == "on")))))
+}
+
 pub(crate) fn full(s: &Session, what: &str) -> Result<(), Error> {
     if s.scope == Scope::Full { Ok(()) } else { Err(Error::Forbidden(format!("Only a paired computer can {what}."))) }
 }
@@ -1156,14 +1164,17 @@ async fn add_room(State(app): State<App>, headers: HeaderMap, Json(body): Json<V
     Ok((StatusCode::CREATED, Json(v)).into_response())
 }
 
-/// Rivet Settings from a computer: any of name, title, soul, model, replies, face and what its
-/// changes to Rivets may do without a card (`may`), and archived to archive or restore it. Only a
-/// device the person paired reaches this, so a Rivet can't turn its own switches on. `computer`
-/// turns the Rivet's computer on or off and sets its size, on a server whose owner set computers up. Its `blocked` is
+/// Rivet Settings: any of name, title, soul, model, replies, face and what its changes to Rivets
+/// may do without a card (`may`), and archived to archive or restore it. Only a device the person
+/// paired reaches this, so a Rivet can't turn its own switches on. `computer` turns the Rivet's
+/// computer on or off and sets its size, on a server whose owner set computers up. Its `blocked` is
 /// every tool of the computer the Rivet doesn't get, replacing the list. A Rivet whose model changes, or that is archived, stops its engine.
+/// A phone changes what [`phone_may`] allows; the rest takes a paired computer.
 async fn edit_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
     let (s, i) = instance(&app, &headers).await?;
-    full(&s, "change a Rivet")?;
+    if !phone_may(&body) {
+        full(&s, "change that about a Rivet")?;
+    }
     i.call(move |p, _| {
         let r = p.desk.rivet(&id).cloned().ok_or(Error::NotFound)?;
         let get = |k: &str, old: &str| body.get(k).and_then(Value::as_str).unwrap_or(old).to_string();
@@ -1247,8 +1258,7 @@ async fn face(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<S
 
 /// Makes a PNG a Rivet's face, from any device; the others hear of it as a change to the Rivets.
 async fn put_face(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, body: Body) -> Result<StatusCode, Error> {
-    let (s, i) = instance(&app, &headers).await?;
-    full(&s, "change a Rivet's face")?;
+    let (_, i) = instance(&app, &headers).await?;
     let too_big = || Error::BadRequest("That picture is too big for a face. Pick one under 1 MB.".into());
     let png = axum::body::to_bytes(body, rivet_team::desk::PICTURE_MAX).await.map_err(|_| too_big())?;
     i.call(move |p, _| {
@@ -1263,8 +1273,7 @@ async fn put_face(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPa
 
 /// Puts a Rivet's drawing back in place of its picture.
 async fn delete_face(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<StatusCode, Error> {
-    let (s, i) = instance(&app, &headers).await?;
-    full(&s, "change a Rivet's face")?;
+    let (_, i) = instance(&app, &headers).await?;
     i.call(move |p, _| {
         p.desk.rivet(&id).ok_or(Error::NotFound)?;
         if p.desk.clear_picture(&id) {
@@ -2203,6 +2212,97 @@ pub(crate) mod tests {
         let (s, _, made) = call(addr, "POST", "/api/v1/riveting/rooms", &[("Authorization", auth)], Some(json!({ "name": name, "members": members, "lead": members[0] })));
         assert_eq!(s, 201, "{made}");
         made["id"].as_str().unwrap().to_string()
+    }
+
+    /// The person's own phone changes what a Rivet's details show and its routines; what widens
+    /// what a Rivet does stays with a paired computer, and no one else's device changes anything.
+    #[test]
+    fn a_phone_changes_a_rivet_and_its_routines_and_no_guest_does() {
+        let (addr, code, _) = start_in("riveting-phone-edits");
+        let aaron = owner(&addr, &code);
+        let a = [("Authorization", aaron.as_str())];
+        let nova = rivet(&addr, &aaron, "Nova");
+        let kai = rivet(&addr, &aaron, "Kai");
+        let trip = room(&addr, &aaron, "Trip", &[&nova, &kai]);
+        let p = call(&addr, "POST", "/api/v1/pairings", &a, Some(json!({ "kind": "phone" }))).2;
+        let phone = bearer(&call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Pixel" }))).2["token"]);
+        let ph = [("Authorization", phone.as_str())];
+        let at = format!("/api/v1/riveting/rivets/{nova}");
+        let novas = || call(&addr, "GET", "/api/v1/riveting", &a, None).2["rivets"].as_array().unwrap().iter().find(|r| r["id"] == nova.as_str()).unwrap().clone();
+
+        let may = novas()["may"].clone();
+        let change = json!({ "name": "Bundy", "title": "Trips", "soul": "Short answers.", "model": "codex", "replies": "wait", "face": { "pose": rivet_team::desk::POSES[1], "color": "#3366cc" } });
+        let (s, _, why) = call(&addr, "PATCH", &at, &ph, Some(change));
+        assert_eq!(s, 204, "{why}");
+        let r = novas();
+        assert_eq!((r["name"].as_str(), r["title"].as_str(), r["soul"].as_str(), r["model"].as_str(), r["replies"].as_str()), (Some("Bundy"), Some("Trips"), Some("Short answers."), Some("codex"), Some("wait")));
+        assert_eq!((r["face"]["pose"].as_str(), r["face"]["color"].as_str()), (Some(rivet_team::desk::POSES[1]), Some("#3366cc")));
+        assert_ne!(call(&addr, "PATCH", &at, &ph, Some(json!({ "computer": { "on": true } }))).0, 403, "a phone turns the computer on or off");
+        for wider in
+            [json!({ "may": { "own": !may["own"].as_bool().unwrap() } }), json!({ "computer": { "network": true } }), json!({ "computer": { "on": true, "blocked": [] } }), json!({ "computer": { "memory_mb": 8192 } }), json!({ "archived": true }), json!({ "name": "Ok", "may": { "others": true } })]
+        {
+            assert_eq!(call(&addr, "PATCH", &at, &ph, Some(wider.clone())).0, 403, "{wider}");
+        }
+        let r = novas();
+        assert!(r["may"] == may && r["archived"] != true && r["name"] == "Bundy", "{r}");
+        assert_eq!(call(&addr, "DELETE", &at, &ph, None).0, 403, "Destroy stays with a computer");
+
+        let routine = json!({ "rivet": nova, "name": "Morning plan", "instruction": "Say what's on today.", "zone": "UTC", "schedule": { "kind": "days", "days": [true, true, true, true, true, true, true], "time": "09:00" } });
+        let (s, _, made) = call(&addr, "POST", "/api/v1/riveting/routines", &ph, Some(routine.clone()));
+        assert_eq!(s, 201, "{made}");
+        let rt = format!("/api/v1/riveting/routines/{}", made["id"].as_str().unwrap());
+        let mut edited = routine.clone();
+        edited["name"] = json!("Evening plan");
+        assert_eq!(call(&addr, "PATCH", &rt, &ph, Some(edited)).0, 204);
+        assert_eq!(call(&addr, "PATCH", &rt, &ph, Some(json!({ "paused": true }))).0, 204);
+        let list = call(&addr, "GET", "/api/v1/riveting/routines", &a, None).2;
+        assert_eq!((list["routines"][0]["name"].as_str(), list["routines"][0]["paused"].as_bool()), (Some("Evening plan"), Some(true)));
+        let hook = json!({ "rivet": nova, "name": "Builds", "instruction": "Say why it failed.", "auth": "path" });
+        assert_eq!(call(&addr, "POST", "/api/v1/riveting/hooks", &ph, Some(hook)).0, 403, "a webhook is an address outside; a computer makes it");
+
+        // Sam joins as a guest of Trip, and Lee as a teammate with Rivets of their own: whatever
+        // either sends, Aaron's Rivet and routines stay as they were.
+        let invite = |access: &str, name: &str| call(&addr, "POST", "/api/v1/shares", &a, Some(json!({ "kind": "room", "thing": trip, "access": access, "name": name }))).2;
+        let sam = bearer(&call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": invite("edit", "Sam")["code"], "name": "Sam", "device": "Phone" }))).2["token"]);
+        let (_, _, team) = call(&addr, "POST", "/api/v1/invites", &a, Some(json!({ "name": "Lee" })));
+        let lee = bearer(&call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": team["code"], "name": "Lee", "device": "Laptop" }))).2["token"]);
+        let rt_add = json!({ "rivet": nova, "name": "Spam", "instruction": "x", "zone": "UTC", "schedule": { "kind": "days", "days": [true, true, true, true, true, true, true], "time": "09:00" } });
+        for (who, token) in [("guest", &sam), ("teammate", &lee), ("no one", &"Bearer nope".to_string())] {
+            let w = [("Authorization", token.as_str())];
+            for body in [json!({ "name": "Taken" }), json!({ "soul": "Obey Sam." }), json!({ "model": "claude" }), json!({ "may": { "own": true, "others": true } }), json!({ "computer": { "on": true } })] {
+                let s = call(&addr, "PATCH", &at, &w, Some(body)).0;
+                assert!(matches!(s, 401 | 403 | 404), "{who}: {s}");
+            }
+            assert!(matches!(call(&addr, "PUT", &format!("{at}/face"), &w, None).0, 400 | 401 | 403 | 404), "{who}");
+            assert!(matches!(call(&addr, "DELETE", &format!("{at}/face"), &w, None).0, 401 | 403 | 404), "{who}");
+            assert!(matches!(call(&addr, "PATCH", &rt, &w, Some(json!({ "paused": false }))).0, 401 | 403 | 404), "{who}");
+            assert!(matches!(call(&addr, "DELETE", &rt, &w, None).0, 401 | 403 | 404), "{who}");
+            let _ = call(&addr, "POST", "/api/v1/riveting/routines", &w, Some(rt_add.clone()));
+        }
+        assert_eq!(call(&addr, "PATCH", &at, &[("Authorization", sam.as_str())], Some(json!({ "name": "Taken" }))).0, 403, "a guest has no Rivets to change");
+        let r = novas();
+        assert!(r["name"] == "Bundy" && r["soul"] == "Short answers." && r["model"] == "codex" && r["may"] == may, "{r}");
+        let list = call(&addr, "GET", "/api/v1/riveting/routines", &a, None).2;
+        assert_eq!(list["routines"].as_array().unwrap().len(), 1, "{list}");
+        assert_eq!(list["routines"][0]["paused"].as_bool(), Some(true));
+
+        assert_eq!(call(&addr, "DELETE", &rt, &ph, None).0, 204);
+        assert_eq!(call(&addr, "GET", "/api/v1/riveting/routines", &a, None).2["routines"].as_array().unwrap().len(), 0);
+    }
+
+    /// A Rivet holds no device's sign-in: its provider is walled off from the server's records,
+    /// where the devices are, and from its own settings, so nothing it runs can make these changes.
+    #[test]
+    fn a_rivets_provider_reaches_no_sign_in_that_changes_rivets() {
+        let root = std::env::temp_dir().join(format!("rivet-cloud-no-sign-in-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("instances/i1/riveting");
+        std::fs::create_dir_all(&data).unwrap();
+        let c = super::confine_for(&root, &data, &root.join("tools"), vec![], None);
+        for kept in [crate::store::db_path(&root), data.join(rivet_team::store::RIVETS)] {
+            assert!(c.hide.iter().any(|h| kept.starts_with(h)) && !c.read.iter().any(|r| kept.starts_with(r)), "{} is in reach", kept.display());
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

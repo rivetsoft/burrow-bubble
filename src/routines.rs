@@ -531,7 +531,6 @@ async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>,
 /// A new routine from the editor. With `proposal`, the card it came from goes.
 async fn add(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
     let (s, i) = instance(&app, &headers).await?;
-    full(&s, "add a routine")?;
     let draft = Draft::from_json(&body).map_err(Error::BadRequest)?;
     let name = draft.name.clone();
     let proposal = body["proposal"].as_str().map(str::to_string);
@@ -550,13 +549,10 @@ async fn add(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>
     Ok((StatusCode::CREATED, Json(v)).into_response())
 }
 
-/// Changes a routine: the whole of it from the editor, or only `paused`, which a phone may do.
+/// Changes a routine: the whole of it from the editor, or only `paused`.
 async fn edit(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
     let (s, i) = instance(&app, &headers).await?;
     let only_pause = body.as_object().is_some_and(|o| o.len() == 1 && o.contains_key("paused"));
-    if !only_pause {
-        full(&s, "change a routine")?;
-    }
     let what = id.clone();
     i.call(move |p, _| {
         p.book.get(&id).ok_or(Error::NotFound)?;
@@ -580,7 +576,6 @@ async fn edit(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<S
 
 async fn remove(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<StatusCode, Error> {
     let (s, i) = instance(&app, &headers).await?;
-    full(&s, "delete a routine")?;
     let what = id.clone();
     i.call(move |p, _| {
         p.book.delete(&id).ok_or(Error::NotFound)?;
