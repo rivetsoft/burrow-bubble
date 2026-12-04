@@ -128,11 +128,11 @@ function rvRow(conv, people, name, title, it, ask, dim, place) {
   );
 }
 
-// The foot: archiving the open Rivet, or restoring or deleting it once it's archived.
+// The foot, under an archived Rivet's chat: restoring or deleting it. A Rivet is archived from
+// its row's menu, or from Destroy this Rivet in its details.
 function rvFoot() {
   const r = openRivet();
-  if (!r || !computer()) return "";
-  if (!r.archived) return '<div class="rv-foot"><button class="btn ghost" data-act="rv-archive">' + I("archive") + "Archive " + esc(r.name) + "…</button></div>";
+  if (!r || !r.archived || !computer()) return "";
   return '<div class="rv-foot"><button class="btn" data-act="rv-restore">Restore</button><button class="btn dangertext" data-act="rv-delete">' + I("trash") + "Delete…</button></div>";
 }
 
@@ -255,6 +255,8 @@ function rivetMenu(id) {
   items.push({ text: "New Section…", go: () => sectionWindow(null, id) });
   const leads = L.overall === id;
   items.push("-", { text: leads ? "Stop Leading Every Team" : "Lead Every Team", off: !leads && !L.sections.some(teamLead), go: () => changeLayout((L) => void (L.overall = leads ? null : id)) });
+  const r = rivetBy(id);
+  if (r && !r.archived && computer()) items.push("-", { text: "Archive…", go: () => archiveRivet(r) });
   return items;
 }
 
@@ -805,9 +807,11 @@ function providerMenu(el, r) {
 // Where a computer at Boat stands with Boat's 14 days: when Rivet Cloud last woke it so Boat
 // keeps its files, which Boat bills for, or that Boat may remove it.
 function boatLine(c) {
-  if (!c.keep_alive) return "At Boat, which may remove it after 14 days unused.";
-  if (!c.kept) return "At Boat. Woken for a minute every 10 days unused, which Boat bills for.";
-  return "At Boat. Last kept alive " + new Date(c.kept * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + "; Boat bills for that minute.";
+  // One made before computers were made with Boat's monitoring off.
+  const history = c.history ? " Boat keeps a 7-day history of what it prints until the owner makes it again." : "";
+  if (!c.keep_alive) return "At Boat, which may remove it after 14 days unused." + history;
+  if (!c.kept) return "At Boat. Woken for a minute every 10 days unused, which Boat bills for." + history;
+  return "At Boat. Last kept alive " + new Date(c.kept * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + "; Boat bills for that minute." + history;
 }
 
 // A Rivet's own computer, on a server whose owner set computers up: on or off, and whether it
@@ -1070,7 +1074,6 @@ async function rvClick(act, el) {
   if (act === "rv-details") return (RV.details = !RV.details), remember(DETAILS, RV.details), draw();
   if (act === "rv-sheet") return openSheet();
   if (act === "rv-sheet-close") return closeSheet();
-  if (act === "rv-archive" && r) return archiveRivet(r);
   if (act === "rv-destroy" && r) return archiveRivet(r, true);
   if (act === "rv-inline" && r) {
     RV.inline = el.dataset.key;

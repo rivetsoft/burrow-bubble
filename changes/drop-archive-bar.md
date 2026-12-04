@@ -1,0 +1,1 @@
+- The "Archive…" bar at the foot of the Rivets sidebar in the web app is gone, and the list has its space. Archive a Rivet from its menu (right-click it, or press and hold on a touch screen) or with Destroy this Rivet in its details.
