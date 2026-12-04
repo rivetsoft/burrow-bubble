@@ -30,6 +30,8 @@ const RV = {
   error: "",
   mem: {}, // whose -> { items, used, max, readers, add, error }
   shared: false, // the Memory view shows the shared memory rather than the conversation's own
+  memFor: "", // whose memory a phone's Memory screen is for, as "rivet:ID"; none for the shared one alone
+  memAt: null, // the line the Memory view was opened on, from a Rivet's details
   open: {}, // folded lines that are open, by conv key + index and kind
   react: "", // the line whose reactions are being picked, by conv key + index
   filter: "", // the board's conversation, or every one
@@ -47,8 +49,14 @@ const sharedShows = (what) => {
   const s = sharedRoom(S.conv);
   return s && s[what] ? s : null;
 };
-// The memory the Memory view shows: the conversation's own, or the shared one.
-const memWhose = () => (RV.shared && whoseOf() ? "shared" : whoseOf());
+// Whose memory the Memory view is for: the open conversation's in a wide window, and on a phone
+// the Rivet whose details opened it. With neither, the view shows the shared memory alone.
+const memOwn = () => {
+  const own = S.wide ? whoseOf() : RV.memFor;
+  return own && (own.startsWith("rivet:") ? rivetBy(own.slice(6)) : ((S.ov && S.ov.rooms) || []).some((x) => "room:" + x.id === own)) ? own : null;
+};
+// The memory the Memory view shows: that one, or the shared one.
+const memWhose = () => (RV.shared || !memOwn() ? "shared" : memOwn());
 // The views that list every Rivet's things rather than the open conversation's.
 const overview = () => RV.view === "board" || RV.view === "routines";
 const detailsRivet = () => {
@@ -69,15 +77,16 @@ function rivetingScreen() {
 // --- The left column ---------------------------------------------------------------------------
 
 function rvSide() {
-  const views = [["chat", "chat", "Chat", !!S.conv], ["board", "board", "Board", !guest() || !!sharedShows("board")], ["routines", "clock", "Routines", !guest()], ["memory", "brain", "Memory", !!whoseOf() || !!sharedShows("memory")]];
+  // Routines and memories open from a Rivet's details, and from the Rivets heading's menu.
+  const views = [["chat", "chat", "Chat", !!S.conv], ["board", "board", "Board", !guest() || !!sharedShows("board")]];
   let h = '<aside class="pane side rv-side"><nav class="rv-views" aria-label="Views">';
-  for (const [id, icon, label, on] of views) h += '<button class="btn ghost icon" data-act="rv-view" data-view="' + id + '" title="' + (id === "routines" ? "Routines: every Rivet's, and webhooks" : label) + '" aria-label="' + label + '"' + (on ? "" : " disabled") + ' aria-current="' + (RV.view === id) + '">' + I(icon) + "</button>";
+  for (const [id, icon, label, on] of views) h += '<button class="btn ghost icon" data-act="rv-view" data-view="' + id + '" title="' + label + '" aria-label="' + label + '"' + (on ? "" : " disabled") + ' aria-current="' + (RV.view === id) + '">' + I(icon) + "</button>";
   h += '</nav><div class="scroll" id="roster">';
   if (!S.ov) return h + '<div class="empty"><div class="spin"></div></div></div></aside>';
   if (guest()) return h + (S.shared.length ? rvShared() : '<p class="rv-none">Rooms people share with you show here.</p>') + "</div></aside>";
   if (S.ov.none) return h + '<p class="muted pad">' + esc(S.ov.none) + "</p></div></aside>";
   const shown = rivets().filter((x) => !x.archived);
-  h += rvHeading("Rivets", 0, computer() ? ["rv-add", "Add a Rivet", true] : null, shown.length ? ["rv-section-new", "New Section", true, "folder-new"] : null);
+  h += rvHeading("Rivets", 0, computer() ? ["rv-add", "Add a Rivet", true] : null, shown.length ? ["rv-section-new", "New Section", true, "folder-new"] : null, ["rv-more", "Routines and memories", true, "more", "menu"]);
   if (!shown.length) h += '<p class="rv-none">No Rivets yet. ' + (computer() ? "Add one to start a chat." : "Add one from a paired computer.") + "</p>";
   h += rvGrouped((x, group, i) => rvRow(x.conv, [x], x.name, x.title, x, askFor(x), false, [group, i, x.id]));
   const rooms = S.ov.rooms || [];
@@ -103,9 +112,9 @@ function rvShared() {
   return h;
 }
 
-function rvHeading(text, n, add, more) {
-  const button = (b) => (b ? '<button class="btn ghost icon rv-plus" data-act="' + b[0] + '" title="' + esc(b[1]) + '" aria-label="' + esc(b[1]) + '"' + (b[2] ? "" : " disabled") + ">" + I(b[3] || "plus") + "</button>" : "");
-  return '<div class="hd c' + n + ' rv-hd"><span class="t">' + text + '</span><span class="grow"></span>' + button(more) + button(add) + "</div>";
+function rvHeading(text, n, add, more, menu) {
+  const button = (b) => (b ? '<button class="btn ghost icon rv-plus" data-act="' + b[0] + '" title="' + esc(b[1]) + '" aria-label="' + esc(b[1]) + '"' + (b[4] ? ' aria-haspopup="' + b[4] + '"' : "") + (b[2] ? "" : " disabled") + ">" + I(b[3] || "plus") + "</button>" : "");
+  return '<div class="hd c' + n + ' rv-hd"><span class="t">' + text + '</span><span class="grow"></span>' + button(menu) + button(more) + button(add) + "</div>";
 }
 
 // A row's place, [group, index, rivet id], makes it one that can be dragged and right-clicked.
@@ -364,8 +373,8 @@ function rvMain() {
   if (RV.view === "memory" && sharedShows("memory")) return rvHeader(false) + '<div class="scroll" id="rv-mem">' + sharedMemory(sharedShows("memory")) + "</div>";
   if (RV.view === "board") return rvBoard();
   if (RV.view === "routines") return rtView(false);
+  if (RV.view === "memory" && !guest() && S.ov && !S.ov.none) return (memOwn() ? rvHeader(false) : bar("Memories", "What your Rivets share")) + rvMemory();
   if (!S.conv) return emptyPane("chat", "Choose a chat", "Pick a Rivet or a room to read the chat and write to it.");
-  if (RV.view === "memory" && whoseOf()) return rvHeader(false) + rvMemory();
   return rvHeader(true) + offlineBanner() + rvChat();
 }
 
@@ -381,6 +390,8 @@ function rvHeader(search) {
   const faces = r ? face(r) : members.length ? '<span class="faces">' + members.slice(0, 4).map((m) => face(m, true)).join("") + "</span>" : "";
   let tools = "";
   if (search) tools += searchBox("rv-search", "Search this chat", RV.query, "rv-search");
+  // A room has no details, so its memory opens from here; a shared room's does when its share shows it.
+  if (room || sharedShows("memory")) tools += '<button class="btn ghost icon" data-act="rv-view" data-view="memory" title="Room memory" aria-label="Room memory" aria-pressed="' + (RV.view === "memory") + '">' + I("brain") + "</button>";
   if (room && computer()) tools += '<button class="btn ghost icon" data-act="rv-room-settings" title="Room Settings" aria-label="Room Settings">' + I("cog") + "</button>";
   // Beside the chat the details show and hide; in a narrower window they open over it.
   const beside = fitsDetails();
@@ -514,14 +525,15 @@ function rvBoard() {
 // --- Memory ------------------------------------------------------------------------------------
 
 function rvMemory() {
+  const own = memOwn();
   const whose = memWhose();
   const shared = whose === "shared";
   const m = RV.mem[whose];
-  const r = openRivet();
-  const name = r ? r.name : openRoom().name;
+  const r = own && own.startsWith("rivet:") ? rivetBy(own.slice(6)) : null;
+  const name = r ? r.name : own ? ((S.ov && S.ov.rooms) || []).find((x) => "room:" + x.id === own).name : "";
   const tab = (on, text, title) => '<button type="button" data-act="rv-mem-tab" data-shared="' + (text === "Shared" ? 1 : 0) + '" aria-pressed="' + on + '" title="' + title + '">' + esc(text) + "</button>";
   let h = '<div class="scroll" id="rv-mem"><div class="rv-mem">';
-  h += '<div class="seg rv-mem-tabs" role="group" aria-label="Which memory">' + tab(!shared, r ? name : "Room", "This conversation's own memory") + tab(shared, "Shared", "The memory your Rivets share") + "</div>";
+  if (own) h += '<div class="seg rv-mem-tabs" role="group" aria-label="Which memory">' + tab(!shared, r ? name : "Room", r ? name + "'s own memory" : "This room's own memory") + tab(shared, "Shared", "The memory your Rivets share") + "</div>";
   const [title, hint] = shared
     ? ["Shared memory", "The Rivets you choose read this before every answer, for what all of them should know."]
     : r
@@ -537,19 +549,80 @@ function rvMemory() {
   h += '<p class="muted small tnum">' + (m.used / 1024).toFixed(1) + " KB of " + Math.round(m.max / 1024) + " KB</p>";
   const writer = shared ? "a Rivet that reads it" : r ? esc(name) : "a Rivet in it";
   if (!m.items.length) h += '<p class="muted">Nothing remembered yet. ' + (ro ? "" : "Add a line here, or " + writer + " adds one while it works.") + "</p>";
-  const order = m.items.map((it, i) => i).filter((i) => m.items[i].pinned).concat(m.items.map((it, i) => i).filter((i) => !m.items[i].pinned).reverse());
+  const order = memOrder(m);
   order.forEach((i, n) => {
     const it = m.items[i];
+    const at = !shared && RV.memAt === i ? " at" : "";
     if (n === 0 || it.pinned !== m.items[order[n - 1]].pinned) h += '<div class="hd rv-mem-hd">' + (it.pinned ? "Pinned" : "Newest first") + "</div>";
     h += ro
-      ? '<div class="rv-mem-line"><span class="grow">' + esc(it.text) + "</span></div>"
-      : '<div class="rv-mem-line"><input class="input" id="rv-mem-' + i + '" data-i="' + i + '" value="' + esc(m.drafts[i] != null ? m.drafts[i] : it.text) + '" aria-label="Memory line">' +
+      ? '<div class="rv-mem-line' + at + '" id="rv-mem-' + i + '" tabindex="-1"><span class="grow">' + esc(it.text) + "</span></div>"
+      : '<div class="rv-mem-line' + at + '"><input class="input" id="rv-mem-' + i + '" data-i="' + i + '" value="' + esc(m.drafts[i] != null ? m.drafts[i] : it.text) + '" aria-label="Memory line">' +
         '<button class="btn ghost" data-act="rv-pin" data-i="' + i + '" title="' + (it.pinned ? "Stop putting this line first" : "Show this line first, and keep Rivets from forgetting it") + '">' + (it.pinned ? "Unpin" : "Pin") + "</button>" +
         '<button class="btn ghost" data-act="rv-forget" data-i="' + i + '" title="Take this line out of the memory">Forget</button></div>';
   });
   if (!ro) h += '<form class="rv-mem-line rv-mem-add" id="rv-mem-form"><input class="input" id="rv-mem-add" placeholder="Something to remember" aria-label="New memory line" value="' + esc(m.add || "") + '"><button class="btn accent">Add</button></form>';
   if (m.error) h += '<p class="err" role="alert">' + esc(m.error) + "</p>";
   return h + "</div></div>";
+}
+
+// A memory's lines in the order they show: the pinned ones, then the newest first.
+const memOrder = (m) => m.items.map((it, i) => i).filter((i) => m.items[i].pinned).concat(m.items.map((it, i) => i).filter((i) => !m.items[i].pinned).reverse());
+
+// A Rivet's memories in its details: the first few lines, pinned ones before the newest, each a
+// row that opens the Memory view on that line, with how many there are and See All Memories.
+const MEM_ROWS = 4;
+function rvMemSide(r) {
+  const whose = "rivet:" + r.id;
+  const m = RV.mem[whose];
+  if (!m && !RV.loading[whose]) loadMemory(whose);
+  const n = m ? m.items.length : 0;
+  const rows = (m ? memOrder(m) : []).slice(0, MEM_ROWS).map((i) => {
+    const it = m.items[i];
+    return '<button class="rt-sopen rv-mrow" data-act="rv-mem-open" data-whose="' + esc(whose) + '" data-i="' + i + '" title="Open this line in ' + esc(r.name) + "'s memory" + '">' + (it.pinned ? '<span class="rv-mpin">' + I("tack", "sm") + "Pinned</span>" : "") + '<span class="rv-mtext">' + esc(it.text) + "</span></button>";
+  });
+  const none = m ? '<p class="rt-snone">Nothing remembered yet. ' + esc(r.name) + " adds a line while it works.</p>" : '<p class="rt-snone">' + (RV.loading[whose] ? "Reading…" : "") + "</p>";
+  const more = n > MEM_ROWS ? '<span class="rv-mmore tnum">' + (n - MEM_ROWS) + " more</span>" : "";
+  return (
+    '<section class="rv-mside" aria-label="Memories"><div class="rv-sec-hd">Memories' + (n ? '<span class="rv-sec-n tnum" aria-label="' + n + (n === 1 ? " line" : " lines") + '">(' + n + ")</span>" : "") + '</div><div class="rt-sbox">' + (n ? rows.join("") : none) +
+    '<div class="rt-sfoot">' + more + '<span class="grow"></span><button class="btn ghost small rt-all" data-act="rv-mem-all" data-whose="' + esc(whose) + '">See All Memories</button></div></div></section>'
+  );
+}
+
+// Opens the Memory view on a Rivet's or a room's own memory, or on the shared one, with the line
+// `at` brought into view. On a phone it's a screen of its own, and Back returns to the chat.
+async function rvShowMemory(whose, at) {
+  const sheet = RV.sheet && history.state && history.state.details;
+  RV.sheet = false;
+  RV.shared = whose === "shared";
+  RV.memAt = at == null ? null : at;
+  if (S.wide) {
+    // From the details sheet, its history entry becomes the chat's, so Back doesn't reopen it.
+    if (sheet) history.replaceState({ conv: S.conv }, "");
+    S.tab = "rivets";
+    RV.view = "memory";
+  } else {
+    history[sheet ? "replaceState" : "pushState"]({ conv: null, memory: true }, "");
+    RV.memFor = RV.shared ? "" : whose;
+    S.tab = "memory";
+    S.conv = null;
+  }
+  draw();
+  await loadMemory(memWhose());
+  const line = at != null && document.getElementById("rv-mem-" + at);
+  if (line) line.scrollIntoView({ block: "center" }), line.focus();
+}
+
+// The Memory view as a phone's screen, under a bar with Back.
+function rvMemScreen() {
+  const own = memOwn();
+  return bar("Memories", own ? "" : "What your Rivets share").replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="back" aria-label="Back">' + I("back") + "</button>") + offlineBanner() + rvMemory();
+}
+
+// A Rivet finished a turn and may have kept a line: the open Rivet's memories are read again for
+// its details, unless the Memory view is open, where a read would take what's being typed.
+function rvMemStale() {
+  const r = detailsRivet();
+  if (r && RV.mem["rivet:" + r.id] && RV.view !== "memory" && S.tab !== "memory" && !RV.loading["rivet:" + r.id]) loadMemory("rivet:" + r.id);
 }
 
 // Who reads the shared memory: every Rivet, or the ones chosen, as on a computer.
@@ -662,6 +735,7 @@ function rvDetails(r, sheet) {
     '<div class="rv-soul-at">' + prop("rv-soul", "Soul", soul ? esc(soul) : '<span class="muted">Not set</span>', "dialog") + (RV.soul && can ? rvSoulPop() : "") + "</div>" +
     "</div>" +
     rtSide(r) +
+    rvMemSide(r) +
     (can ? rvAdvanced(r) : '<p class="hint">Change this Rivet from a paired computer.</p>') +
     "</div></div></aside>"
   );
@@ -955,15 +1029,26 @@ function rvPaint(root) {
 // A conversation was opened from the list.
 function rvOpened() {
   if (overview()) RV.view = "chat";
+  // The Memory view follows to a Rivet or a room, and gives way to a conversation with no memory.
+  if (RV.view === "memory" && !whoseOf() && !sharedShows("memory")) RV.view = "chat";
   if (RV.view === "memory" && sharedShows("memory")) loadExtra(S.conv, "memory").then(draw, () => {});
+  RV.memAt = null;
   RV.react = "";
   RV.query = "";
 }
 
 async function rvClick(act, el) {
   const r = openRivet();
+  if (act === "rv-more") {
+    const at = el.getBoundingClientRect();
+    return rvMenu(at.left, at.bottom + 4, [{ text: "Routines", go: () => ((RT.rivet = ""), rtShow()) }, { text: "Memories", go: () => rvShowMemory(whoseOf() || "shared") }]);
+  }
+  if (act === "rv-mem-all") return rvShowMemory(el.dataset.whose);
+  if (act === "rv-mem-open") return rvShowMemory(el.dataset.whose, +el.dataset.i);
   if (act === "rv-view") {
-    RV.view = el.dataset.view;
+    // A room's memory button, pressed again, goes back to its chat.
+    RV.view = el.getAttribute("aria-pressed") === "true" ? "chat" : el.dataset.view;
+    if (RV.view === "memory") (RV.shared = false), (RV.memAt = null);
     draw();
     const lent = sharedShows(RV.view);
     if (lent) return loadExtra(S.conv, RV.view).then(draw, (e) => toast(e.message));

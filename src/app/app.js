@@ -384,7 +384,7 @@ function onEvent(ev) {
         c.count = Math.max(c.count, ev.index + 1);
       }
       setLast(ev.conv, ev.line);
-      if (ev.type === "ended") clearAsk(ev.line.speaker);
+      if (ev.type === "ended") clearAsk(ev.line.speaker), rvMemStale();
       // A Rivet moves its cards as it finishes, so a shared room's board is read again then.
       if (ev.type === "ended" && S.extra[ev.conv] && S.extra[ev.conv].board) loadExtra(ev.conv, "board").then(draw, () => {});
       break;
@@ -629,9 +629,9 @@ async function setWeb(key, value) {
 
 const guest = () => S.me && S.me.person.role === "guest";
 const appsShown = () => APPS.filter((a) => (guest() ? a.id === "notes" || (a.id === "todos" && S.lent.includes("vault")) || (a.id === "rivets" && S.shared.length > 0) || (a.id === "calendar" && S.lent.includes("calendar")) || (a.id === "contacts" && S.lent.includes("contacts")) || (a.id === "bookmarks" && S.lent.includes("bookmarks")) : S.web[a.id] !== "off"));
-// The board and the routines are part of Rivets: views in a wide window, screens of their own
-// on a phone.
-const inRivets = (id) => id === "board" || id === "routines";
+// The board, the routines and the memories are part of Rivets: views in a wide window, screens
+// of their own on a phone.
+const inRivets = (id) => id === "board" || id === "routines" || id === "memory";
 const shown = (id) => id === "prefs" || id === "home" || appsShown().some((a) => a.id === (inRivets(id) ? "rivets" : id));
 // The app the ribbon and the tabs mark, which is Rivets while its board or routines are open.
 const tabOf = () => (inRivets(S.tab) ? "rivets" : S.tab);
@@ -976,6 +976,7 @@ function appScreen() {
   if (!appsShown().length) return bar("Rivet Cloud") + '<div class="scroll"><div class="empty"><div class="big-ic">' + I("grid") + '</div><div class="ttl">Every app is off</div><p class="muted">Turn one on in Preferences, on the Apps page.</p><button class="btn accent" data-act="page" data-page="apps">' + I("cog") + "Open Apps</button></div></div>";
   if (inRivets(S.tab) && S.wide) (RV.view = S.tab), (S.tab = "rivets");
   if (S.tab === "routines") return rtView(true);
+  if (S.tab === "memory") return rvMemScreen();
   if (S.tab === "board") return bar("Board", "Cards move as your Rivets work on them.").replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="tab" data-tab="rivets" aria-label="Back to Rivets">' + I("back") + "</button>") + offlineBanner() + '<div class="scroll" id="board">' + boardList() + "</div>";
   if (S.tab === "calendar") return bar("Calendar", "The next two weeks") + offlineBanner() + '<div class="scroll" id="cal">' + agenda() + "</div>";
   if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
@@ -987,7 +988,7 @@ function appScreen() {
     if (!S.wide) return note || noteList();
     return '<div class="split"><aside class="pane side">' + noteList() + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", "It opens here, to read or to change.")) + "</section></div>";
   }
-  const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "", guest() ? "" : '<button class="btn ghost icon" data-act="tab" data-tab="board" title="Board" aria-label="Board">' + I("board") + '</button><button class="btn ghost icon" data-act="tab" data-tab="routines" title="Routines" aria-label="Routines">' + I("clock") + "</button>") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
+  const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "", guest() ? "" : '<button class="btn ghost icon" data-act="tab" data-tab="board" title="Board" aria-label="Board">' + I("board") + '</button><button class="btn ghost icon" data-act="tab" data-tab="routines" title="Routines" aria-label="Routines">' + I("clock") + '</button><button class="btn ghost icon" data-act="rv-mem-all" data-whose="shared" title="Memories" aria-label="Memories">' + I("brain") + "</button>") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
   return S.wide ? rivetingScreen() : head;
 }
 function lastLine(it) {
@@ -2321,7 +2322,10 @@ window.addEventListener("offline", () => setOnline(false));
 window.addEventListener("popstate", (e) => {
   const key = (e.state && e.state.conv) || null;
   const sheet = !!(e.state && e.state.details);
-  if (key === S.conv && sheet === RV.sheet) return;
+  // Back from a phone's Memory screen leaves it, for the chat it was opened from or the list.
+  const left = !S.wide && S.tab === "memory" && !(e.state && e.state.memory);
+  if (left) S.tab = "rivets";
+  if (key === S.conv && sheet === RV.sheet && !left) return;
   RV.sheet = sheet;
   if (key === S.conv) return draw();
   S.conv = key;
