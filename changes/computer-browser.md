@@ -2,4 +2,4 @@
 - While a Rivet's screen is running, its browser is a window there, so Watch Screen shows the pages it opens, and Take Over makes its browser tools wait with its screen tools.
 - The browser tools have their own Web browser group in a computer's tool switches, so one switch turns them all off.
 - The browser follows the computer's Internet switch: with it off, only pages inside the computer open. Sign-in to Google, sync, usage reports and the lookups Chromium makes by itself are off, and DuckDuckGo is its search. Cookies stay in the computer's home folder. Computers made before are made again on their next use, keeping their home folders.
-- Chromium runs without its own sandbox in a computer, because a computer doesn't allow what that sandbox needs. The computer itself is what keeps a page away from the server and your files.
+- Chromium always runs inside its own sandbox in a computer, and never without it: where the sandbox can't start, the browser tools say the browser can't run safely there and no browser runs. For that, a computer no longer drops the SYS_CHROOT capability; no program in it holds that capability, since a Rivet's programs run as a plain user.

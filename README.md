@@ -739,6 +739,26 @@ Rivet's first tool call after its computer starts, the server reads the computer
 (`/etc/rivet-computer-version`), and a computer from another version, or with none, is made again
 from the right image, keeping its home folder; what was installed outside it is gone.
 
+**Who a Rivet is in its computer.** Its programs run as a plain user, `rivet`, with the home
+folder `/home/rivet`: commands from `run`, the apps, the screen and the browser. That user holds
+no capability, there is no `sudo`, and nothing in the computer lets it become root. So a Rivet
+installs into its home folder, which is on its path: `pip install` (which goes to `~/.local`), a
+Python venv, `npm install -g` where there's Node, `cargo install`, or a program put in
+`~/.local/bin`. System packages come with the image: `apt-get install` and `sudo` answer with a
+sentence saying so and what to do instead, and a Rivet that needs one tells you. To add system
+packages for every computer, build an image from `rivet-computer`'s with them in it and name it
+in `RIVET_CLOUD_COMPUTER_IMAGE`. Before version 6 of the image a Rivet was root in its computer
+and could run `apt-get install` itself; what it installed that way was already lost whenever the
+computer was made again.
+
+A computer made before this is made again on its next use, and its home folder is handed to
+`rivet`. With a rootless Podman (4.3 or later) that takes no time at all: the user in the computer
+is the user that runs Podman, so the files are already its own. With Docker, a Podman that runs as
+root, or Incus, root in the computer changes the owner of what isn't `rivet`'s yet when the
+computer starts, the folder itself last, so a start that was cut short carries on from where it
+stopped; a shared folder is never touched. Only that step and installing the Rivet apps run as
+root, and neither is something a Rivet can ask for.
+
 **A screen (early).** Each computer from that image also has a screen: a desktop inside it,
 Softcore with Rivet Shell at 1280×800, drawn in software with no graphics card. A Rivet's first
 screen tool starts it, in a few seconds, and it stops after 5 minutes unused or when the computer
@@ -771,14 +791,26 @@ the profile are in the computer's home folder, so a site a Rivet signed in to st
 after the computer sleeps, and none of it leaves the computer. No sign-in of yours is put there:
 a Rivet is signed in only where it was given an account and signed in itself.
 
-Chromium runs with its own sandbox off (`--no-sandbox`). That sandbox needs to make namespaces and
-to chroot, and a computer allows neither: Chromium refuses to run as root with it on, and as
-another user it stops at the chroot, a capability every computer drops. So the computer is the
-boundary. A page that broke out of Chromium would be where the Rivet's own commands already run,
-with the Rivet's files and cookies and the same network, and no nearer to the server or to your
-files than `run` is. A computer at a provider puts a virtual machine around that.
+Chromium always runs inside its own sandbox, and is never started with it off. Each page's
+process is in namespaces of its own, with no network of its own, behind a filter on what it may
+ask the kernel. So a page that breaks Chromium's page process is still shut in there, and one that
+got out of that would be where the Rivet's own commands already run, with the Rivet's files and
+cookies and the same network, no nearer to the server or to your files than `run` is. On a
+computer where the sandbox can't start, there is no browser: the browser tools answer "The web
+browser can't run safely on this computer: its sandbox couldn't start here, and it never runs
+without one. Tell the person." That happens where programs still run as root, and on a machine
+that forbids user namespaces to plain users.
 
-A page costs memory: about 420 MB for the browser with one plain page, and 550 to 1000 MB with one
+That sandbox is why a computer keeps one capability in its allowed set that it used to drop,
+SYS_CHROOT. Chromium shuts a page in by making a user namespace and calling `chroot` inside it,
+and a container refuses that call to everything in it unless the capability is in its set. No
+program in the computer holds it: a Rivet's programs run as `rivet` with no capability and no way
+to gain one, so `chroot` fails for them as before, except inside a namespace the user made
+itself, where it reaches nothing the user couldn't already. The computer's root, which only
+starting the computer and installing the apps use, could chroot inside the computer, which gets
+it nowhere new. NET_RAW, MKNOD and AUDIT_WRITE stay dropped.
+
+A page costs memory: about 420 MB for the browser with one plain page, and 560 to 770 MB with one
 heavy page, beside about 150 MB for the screen. A computer with the default 2048 MB has room for a
 few tabs. In one with 1280 MB, one or two ordinary pages work and a heavy one can run out, and
 then the tool says the page crashed for memory and to close tabs. Drawing is in software, so
@@ -973,8 +1005,9 @@ another, such as `images:ubuntu/24.04`), and the first time it wakes, `rivet-com
 `image/bootstrap.sh` installs the Rivet apps in it, at the version this server was built with. On
 a machine with a fast connection that took under a minute, and the computer reaches the internet
 for it even when its Rivet's internet is off. Each time it wakes the server reads its version, and a
-computer from another version gets the apps again (about 15 seconds), keeping its files. Programs
-run as root inside the container, which Incus maps to an unprivileged user on the machine.
+computer from another version gets the apps again (about 15 seconds), keeping its files. A Rivet's
+programs run as the plain user `rivet` inside it. Setting it up runs as the container's root,
+which Incus maps to an unprivileged user on the machine.
 
 **Virtual machines.** Set `RIVET_CLOUD_INCUS_VM=1` and new computers are virtual machines instead,
 on a machine with KVM. Each starts in about 30 seconds, gets a disk of at least 10 GB, and has no
