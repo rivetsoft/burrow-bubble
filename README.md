@@ -631,7 +631,8 @@ OpenRouter's list; all are off until then. The server seals the key with
 Rivet's provider can read it, and never sends it back to a device. It opens the key only to start
 that person's Rivets' OpenCode and for Test, which asks OpenRouter whether the key works. Each
 person pays OpenRouter for what their Rivets use; nothing goes through Rivetsoft. OpenCode
-starts a helper of its own that listens inside the container only (127.0.0.1), a picture
+starts a helper of its own that listens inside the container only (127.0.0.1), behind a random
+password it makes for each run and gives to that Rivet's OpenCode alone; a picture
 attached to a message is named to the model and not sent, and a model that can't call tools is
 marked in the list and refused for a Rivet with a computer or integrations.
 
