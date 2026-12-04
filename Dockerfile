@@ -38,9 +38,11 @@ FROM debian:trixie-slim
 # curl and brotli are how the server fetches and unpacks the engines (claude, codex, grok) when
 # the owner installs them; they live in /data/tools, not in the image. podman-remote is only a
 # client: it reaches the rootless Podman socket the owner may give the server for Rivets'
-# computers (deploy/compose.computers.yaml), and runs no containers in this image.
+# computers (deploy/compose.computers.yaml), and runs no containers in this image. incus-client is
+# only the incus command, which reaches the owner's Incus over HTTPS when RIVET_CLOUD_INCUS_TOKEN
+# is set, with a certificate trusted for one restricted project.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates curl brotli podman-remote && \
+    apt-get install -y --no-install-recommends ca-certificates curl brotli podman-remote incus-client && \
     rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --user-group --home-dir /data --no-create-home rivet && \
     mkdir /data && chown rivet:rivet /data && chmod 700 /data

@@ -1,0 +1,3 @@
+- **Rivets' computers can run in your own Incus (early).** Make a trust token for one restricted Incus project, set it as RIVET_CLOUD_INCUS_TOKEN, and Incus shows up under Computers in Preferences beside This server and Boat. Each Rivet gets a container of its own there, or a virtual machine, with its own home folder, memory, processor and disk limits, and the Rivet apps installed the first time it wakes. Rivet Cloud's README says how to set up the project.
+- A computer in Incus reaches the internet but not the machine's own addresses, your network or another Rivet's computer, and a certificate with more power than one restricted project is refused.
+- A server without Incus set up shows nothing new.
