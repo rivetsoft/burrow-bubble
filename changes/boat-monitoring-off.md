@@ -1,0 +1,3 @@
+- **Computers at Boat are made with Boat's monitoring off.** Boat keeps no command history, process list or usage graphs for them, so what a Rivet's commands print and what its screen shows aren't kept at Boat. Boat's dashboard shows none of those for these computers.
+- Computers made before this keep Boat's 7-day history until they're made again. Preferences, under Computers, says how many there are, and Make Again copies each one with all its files once it's asleep, one at a time. Each copy counts as a start at Boat. A Rivet's details say when its computer is one of them.
+- Checked against Boat's documentation and a stand-in for its API, not yet at Boat itself.

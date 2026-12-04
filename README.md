@@ -40,6 +40,9 @@ Here now:
 - **Rivets on the server.** The same Rivets, chats, rooms, hand-offs, board and memory as Riveting
   on your computer, run by the same code, with every change sent to your devices as it happens.
   See [Rivets on the server](#rivets-on-the-server).
+- **Computers for Rivets (early).** A Linux computer of its own for each Rivet, with the Rivet apps,
+  a screen you can watch and take over, on this server, at Boat or in your own Incus. Off until
+  you set one of them up. See [Computers for Rivets](#computers-for-rivets).
 - **The web app**, in a browser and on your phone. See [In a browser](#in-a-browser) and
   [On your phone](#on-your-phone).
 - **Calendars and contacts.** See [Calendars and contacts](#calendars-and-contacts).
@@ -50,8 +53,7 @@ Here now:
 - **Teammates.** See [Teammates](#teammates).
 - **Shares.** See [Shares](#shares).
 
-Not yet, each in its own later version: Rivet computers on the server. Calendars and contacts don't have free/busy or invitations
-between people yet.
+Not yet: calendars and contacts don't have free/busy or invitations between people.
 
 ## Calendars and contacts
 
@@ -816,6 +818,31 @@ a Rivet, its provider or a computer, and isn't in any log or answer.
 computer at Boat stops after an hour unused, and Boat's own timer stops it two hours after the
 server last heard from it, so one is never left running if the server goes away.
 
+**Watching the screen and Take Over at Boat (early).** Watch Screen and Take Over work for a
+computer at Boat as they do for one on this server, and the computer still opens no port: the
+pictures come out through Boat's own command call, and your clicks and keys go in the same way.
+This part has been checked against Boat's documentation and a stand-in for its API, not yet at
+Boat itself; `boat-live.sh` below checks it with your key. What to expect: Boat lets one command
+run 10 minutes, so the view starts over about that often, which shows as the whole screen being
+sent again. Input takes one request to Boat for each batch, so it's slower than on this server.
+What you type is never kept at Boat, and for a computer made with monitoring off (below) neither
+are the screen's pictures.
+Watching never starts a stopped computer, which would count as a start at Boat: you wake it with
+Wake Computer. While someone watches, the computer isn't stopped for being unused, and Boat bills
+for that time as for any other.
+
+**Nothing kept at Boat.** Rivet Cloud makes each computer with Boat's monitoring off, so Boat keeps
+no command history, process list or CPU, memory and disk graphs for it, and its dashboard shows
+none: what a Rivet's commands print, and its screen while someone watches, pass through Boat
+without being kept. Running commands, the live view, stopping and waking don't need monitoring.
+Computers made before this keep Boat's history, 7 days of every command's output and of the
+screen's pictures while watched, until they're made again. The Computers page says how many
+there are, and Make Again copies each one at Boat with monitoring off and removes the old one:
+one at a time, only once it's stopped and nobody is using it, with everything on its disk kept.
+Each copy counts as a start at Boat and takes a few minutes, during which its Rivet waits. Like
+the rest of this section, it's written from Boat's documentation and checked against a stand-in
+for its API, not yet at Boat itself.
+
 **Boat's 14 days.** Boat may remove a computer unused for 14 days, with its files. With Keep unused
 computers on (the default), the server wakes each one for about a minute every 10 days, which Boat
 bills for; a Rivet's details say when it was last kept alive. It never wakes a computer whose Rivet
@@ -827,9 +854,10 @@ in your Boat account, where Boat removes them after 14 days unused; Remove Key a
 them at Boat too.
 
 Check a key end to end with `apps/rivet-cloud/tests/boat-live.sh KEYFILE` (or `BOAT_API_KEY` set),
-which makes a computer at Boat, runs commands and writes a file in it, stops and starts it,
-confirms it's closed to incoming connections, and removes it. It spends a little of the account's
-time.
+which makes a computer at Boat, runs commands and writes a file in it, follows a program live as
+the screen is watched, stops and starts it, confirms it's closed to incoming connections, and
+removes it. It spends a little of the account's time: a few minutes of a small computer, under a
+cent, and two starts.
 
 ### In Incus
 

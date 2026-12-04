@@ -3,7 +3,10 @@
 //! The screen comes through this server: the page talks only to it, signed in as the person whose
 //! Rivet it is, and the server talks to the computer only through its provider, by running
 //! "rivet-computer-session view" in it with its standard input and output piped. The computer
-//! never has a port open for it. That program writes a PNG of what changed on the screen, at most
+//! never has a port open for it. That holds wherever the computer runs: a container's pipe is
+//! Podman's or Incus's own, and at Boat both directions cross Boat's command call
+//! ([rivet_computer::Provider::pipe]), which is written from Boat's documentation and checked
+//! against a stand-in for its API only. That program writes a PNG of what changed on the screen, at most
 //! eight times a second and nothing while the screen is still; this server passes each one on in
 //! the view's event stream, and the person's input, sent here with POSTs, back to it.
 //!
@@ -25,7 +28,6 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,6 +37,7 @@ use axum::extract::{Json, Path as UrlPath, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{get, post};
+use rivet_computer::provider::{Piped, Stop};
 use rivet_computer::{Computer, Settings};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -79,8 +82,9 @@ struct Holder {
 }
 
 struct Inner {
-    stdin: Option<ChildStdin>,
-    child: Option<Child>,
+    stdin: Option<Box<dyn Write + Send>>,
+    /// Ends the program in the computer when dropped.
+    child: Option<Stop>,
     /// The device of each view open, once per view.
     viewers: Vec<String>,
     holder: Option<Holder>,
@@ -188,17 +192,9 @@ impl Hub {
         drop(stdin);
         let hub = self.clone();
         std::thread::spawn(move || {
-            // Its standard input closed, the program ends by itself; this makes sure.
-            if let Some(mut child) = child {
-                for _ in 0..30 {
-                    if matches!(child.try_wait(), Ok(Some(_))) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+            // Its standard input closed, the program ends by itself; this makes sure, however
+            // the computer's provider carries it.
+            drop(child);
             hub.all.unwatch(&hub.instance, &hub.rivet);
         });
     }
@@ -342,14 +338,12 @@ fn open(w: &Who) -> Result<Arc<Hub>, Value> {
     if !computer.has_screen() {
         return refused("no-screen", format!("{}'s computer has no screen: it was made without the Rivet apps.", w.name));
     }
-    let mut child = match computer.spawn(&PROGRAM, &[]) {
-        Ok(c) => c,
+    let Piped { input: stdin, output: stdout, stop: child } = match computer.pipe(&PROGRAM, &[]) {
+        Ok(p) => p,
+        // Stopped since this server last used it, by its provider or by hand: it stays stopped.
+        Err(e) if e == rivet_computer::provider::ASLEEP => return refused("asleep", format!("{}'s computer is asleep. Wake it to watch its screen.", w.name)),
         Err(e) if e == rivet_computer::provider::NOT_HERE => return refused("unavailable", "Watching isn't available yet for computers where this one runs.".into()),
         Err(e) => return refused("refused", format!("The screen couldn't be opened. {e}")),
-    };
-    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        let _ = child.kill();
-        return refused("refused", "The screen couldn't be opened.".into());
     };
     let hub = Arc::new(Hub {
         all: w.all.clone(),
@@ -629,11 +623,12 @@ mod tests {
 
     /// A stand-in for the view's program in the computer: it says the screen's size, sends a whole
     /// frame and one again when asked, a changed part after each click, and writes down each line.
+    /// Asked for text, as at Boat, each message is a line of base64.
     fn stand_in(dir: &std::path::Path) -> std::path::PathBuf {
         std::fs::create_dir_all(dir).unwrap();
         let (script, said) = (dir.join("view.sh"), dir.join("said"));
-        let whole = r#"printf '{"frame":0,"x":0,"y":0,"w":1280,"h":800,"full":true,"bytes":5}\nwhole'"#;
-        std::fs::write(&script, format!("printf '{{\"size\":[1280,800],\"started\":0.5,\"bytes\":0}}\\n'\n{whole}\nwhile IFS= read -r line; do\n  echo \"$line\" >> '{}'\n  case \"$line\" in\n    *'\"do\":\"full\"'*) {whole} ;;\n    *'\"do\":\"click\"'*) printf '{{\"frame\":1,\"x\":40,\"y\":50,\"w\":2,\"h\":2,\"full\":false,\"bytes\":4}}\\npart' ;;\n  esac\ndone\n", said.display())).unwrap();
+        let whole = r#"printf '{"frame":0,"x":0,"y":0,"w":1280,"h":800,"full":true,"bytes":5}\nwhole' | say"#;
+        std::fs::write(&script, format!("say() {{ if [ \"$RIVET_COMPUTER_PIPE\" = base64 ]; then base64 -w0; echo; else cat; fi; }}\nprintf '{{\"size\":[1280,800],\"started\":0.5,\"bytes\":0}}\\n' | say\n{whole}\nwhile IFS= read -r line; do\n  echo \"$line\" >> '{}'\n  case \"$line\" in\n    *'\"do\":\"full\"'*) {whole} ;;\n    *'\"do\":\"click\"'*) printf '{{\"frame\":1,\"x\":40,\"y\":50,\"w\":2,\"h\":2,\"full\":false,\"bytes\":4}}\\npart' | say ;;\n  esac\ndone\n", said.display())).unwrap();
         said
     }
 
@@ -755,6 +750,111 @@ mod tests {
             until(|| {
                 all.sweep();
                 fake.computers().values().all(|c| !c.running)
+            }),
+            "with no view, the idle computer is stopped as before"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The whole path at Boat, against the stand-in for Boat's API: the view's program really runs
+    /// (the stand-in above, in a home folder of its own), started, written to and stopped by the
+    /// commands the server sends the fake Boat. Nothing here ran at Boat.
+    #[test]
+    fn a_computer_at_boat_is_watched_and_taken_over_across_boats_command_call_and_never_woken_by_looking() {
+        use crate::computers::tests::{BOAT_KEY, at_boat};
+        use rivet_computer::Provider;
+        use rivet_computer::boat::Boat;
+        use rivet_computer::fake_boat::FakeBoat;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rivet-cloud-screen-boat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let said = stand_in(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        let program = dir.join("bin").join(PROGRAM[0]);
+        std::fs::write(&program, format!("#!/bin/sh\nexec sh '{}'\n", dir.join("view.sh").display())).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let pipes = dir.join("home/.cache/rivet-computer/pipes");
+        let fake = FakeBoat::start(BOAT_KEY);
+        fake.polls(0);
+        {
+            let d = dir.clone();
+            fake.running(move |command, env| {
+                if !command.contains("/pipes/") {
+                    return None;
+                }
+                let mut c = std::process::Command::new("sh");
+                c.arg("-c").arg(command).envs(env.iter().map(|(k, v)| (k, v))).env("HOME", d.join("home")).env("PATH", format!("{}:{}", d.join("bin").display(), std::env::var("PATH").unwrap_or_default()));
+                Some(c)
+            });
+        }
+        let held = Arc::new(Mutex::new(None));
+        let (addr, code, _) = {
+            let held = held.clone();
+            start_all("screen-boat", None, |data| {
+                let all = at_boat(data, &fake, crate::computers::Caps { boat_idle: Duration::ZERO, lease: Duration::from_millis(1500), ..Default::default() });
+                *lock(&held) = Some(all.clone());
+                Some(all)
+            })
+        };
+        let all: Arc<Computers> = lock(&held).clone().unwrap();
+        let (_, _, owner) = call(&addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Laptop" })));
+        let laptop = bearer(&owner["token"]);
+        let a = [("Authorization", laptop.as_str())];
+        assert_eq!(call(&addr, "PUT", "/api/v1/computers/boat-key", &a, Some(json!({ "key": BOAT_KEY }))).0, 200);
+        let (_, _, made) = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Ada", "title": "Researcher" })));
+        let id = made["id"].as_str().unwrap().to_string();
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{id}"), &a, Some(json!({ "computer": { "on": true } }))).0, 204);
+        let post = |what: &str, body: Option<Value>| call(&addr, "POST", &format!("/api/v1/riveting/rivets/{id}/screen/{what}"), &a, body);
+        let asleep = json!({ "type": "state", "state": "asleep", "rivet": "Ada", "sentence": "Ada's computer is asleep. Wake it to watch its screen." });
+        let resumes = || fake.requests().iter().filter(|r| r.ends_with("/resume")).count();
+
+        // Looking makes and starts nothing at Boat; the person's Wake does.
+        assert_eq!(next(&mut open_view(&addr, &laptop, &id), |_| true), asleep);
+        assert!(fake.sandboxes().is_empty(), "watching made no computer at Boat: {:?}", fake.requests());
+        assert_eq!(post("wake", None).0, 204);
+        let at = fake.sandboxes()[0].id.clone();
+        assert_eq!((fake.sandboxes().len(), fake.sandbox(&at).unwrap().starts), (1, 1));
+
+        // The screen crosses Boat's command call as text and arrives as the bytes it was.
+        let mut view = open_view(&addr, &laptop, &id);
+        assert_eq!(next(&mut view, |e| e["type"] == "state" && e["state"] == "watching")["size"], json!([1280, 800]));
+        assert_eq!(next(&mut view, |e| e["type"] == "frame")["png"], crate::engines::base64(b"whole"));
+        all.sweep();
+        assert!(fake.sandbox(&at).unwrap().stopped_at.is_none(), "a watched computer at Boat isn't stopped for being idle");
+
+        // Take Over: a click goes in as one short command and the changed part comes back.
+        assert_eq!(post("input", Some(json!({ "do": "click", "x": 1, "y": 1 }))).2["error"], "Take over the screen first.");
+        assert_eq!(post("take-over", None).0, 204);
+        assert_eq!(post("input", Some(json!({ "do": "click", "x": 40, "y": 50 }))).0, 204);
+        assert_eq!(next(&mut view, |e| e["type"] == "frame" && e["full"] == false)["png"], crate::engines::base64(b"part"));
+        assert!(until(|| std::fs::read_to_string(&said).unwrap_or_default().contains(r#"{"button":"left","count":1,"do":"click","x":40,"y":50}"#)), "{:?}", std::fs::read_to_string(&said));
+        let tag = lock(&all.screens).keys().next().cloned().unwrap();
+        let hub = lock(&all.screens)[&tag].clone();
+        assert!(hub.computer.taken_over());
+        assert_eq!(fake.sandbox(&at).unwrap().inbound, "boat-only", "the computer is closed to incoming connections throughout");
+
+        // The computer stops under the view (Boat's own timer, or its dashboard): the view ends,
+        // the take-over with it, and looking again doesn't start it.
+        Boat::new(BOAT_KEY).at(&fake.url).stop(&at).unwrap();
+        assert_eq!(next(&mut view, |e| e["state"] == "ended")["sentence"], "The screen stopped. Watch again to start it.");
+        assert!(until(|| lock(&all.screens).is_empty() && !hub.computer.taken_over()));
+        assert_eq!(next(&mut open_view(&addr, &laptop, &id), |_| true), asleep);
+        assert_eq!((fake.sandbox(&at).unwrap().starts, resumes()), (1, 0), "nothing but the person's Wake starts it: {:?}", fake.requests());
+
+        // Woken again and watched, then closed: the program in the computer is stopped, and the
+        // idle computer is stopped as before.
+        assert_eq!(post("wake", None).0, 204);
+        assert_eq!((fake.sandbox(&at).unwrap().starts, resumes()), (2, 1));
+        let mut view = open_view(&addr, &laptop, &id);
+        next(&mut view, |e| e["type"] == "frame");
+        assert_eq!(std::fs::read_dir(&pipes).unwrap().count(), 1, "one program runs for the screen");
+        drop(view);
+        assert!(until(|| lock(&all.screens).is_empty() && std::fs::read_dir(&pipes).unwrap().count() == 0), "closing the view ends the program at Boat");
+        assert!(
+            until(|| {
+                all.sweep();
+                fake.sandbox(&at).unwrap().stopped_at.is_some()
             }),
             "with no view, the idle computer is stopped as before"
         );
