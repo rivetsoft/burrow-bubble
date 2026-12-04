@@ -1824,7 +1824,7 @@ function lineHtml(key, i, l) {
   else body = rich(l.text) + (l.state === "working" ? '<span class="caret"></span>' : "");
   if (l.state === "failed" && !l.text) body = '<p class="muted">This reply didn\'t finish.</p>';
   const reacts = (l.reactions || []).length ? '<div class="reacts">' + l.reactions.map((x) => "<span>" + esc(x.emoji || x) + "</span>").join("") + "</div>" : "";
-  const files = filesHtml(key, l.files);
+  const files = filesHtml(key, l.files, l.sizes);
   if (me) return '<div class="ln me' + (l.state === "failed" ? " failed" : "") + '"><div class="body">' + (l.text || l.state !== "said" ? '<div class="bub">' + body + "</div>" : "") + files + reacts + '<span class="muted small">' + when(l.at) + "</span></div></div>";
   const r = speaker(key, l.speaker);
   return '<div class="ln them' + (l.state === "failed" ? " failed" : "") + '">' + face(r, true) + '<div class="body"><div class="who">' + esc(l.speaker) + '<span class="muted">' + when(l.at) + '</span></div><div class="bub">' + body + "</div>" + files + reacts + "</div></div>";
@@ -1839,15 +1839,24 @@ const attachmentUrl = (key, name) => convPath(key) + "/files/" + encodeURICompon
 // shared with them to talk in.
 const takesFiles = (key) => !sharedRoom(key) || sharedRoom(key).access === "edit";
 
+// A file's size as Riveting's window writes it: "240 KB".
+function fileSize(bytes) {
+  if (bytes === 1) return "1 byte";
+  if (bytes < 1024) return bytes + " bytes";
+  if (bytes < 1024 * 1024) return Math.ceil(bytes / 1024) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+}
+
 // A line's attachments: each picture shown, opening full size, and any other file as a chip
-// that downloads it.
-function filesHtml(key, files) {
+// that downloads it, with its size beside its name when the server gave one.
+function filesHtml(key, files, sizes) {
   if (!files || !files.length) return "";
-  return '<div class="att">' + files.map((f) => {
+  return '<div class="att">' + files.map((f, n) => {
     const name = String(f).split("/").pop();
     const url = attachmentUrl(key, name);
     if (PICTURE.test(name)) return '<a class="att-pic" href="' + url + '" target="_blank" rel="noopener" title="' + esc(name) + '"><img src="' + url + '" alt="' + esc(name) + '" loading="lazy"></a>';
-    return '<a class="chip att-file" href="' + url + '" download="' + esc(name) + '" title="Download ' + esc(name) + '">' + I("clip", "sm") + '<span class="ell">' + esc(name) + "</span></a>";
+    const size = sizes && Number.isFinite(sizes[n]) ? '<span class="muted att-size">' + fileSize(sizes[n]) + "</span>" : "";
+    return '<a class="chip att-file" href="' + url + '" download="' + esc(name) + '" title="Download ' + esc(name) + '">' + I("clip", "sm") + '<span class="ell">' + esc(name) + "</span>" + size + "</a>";
   }).join("") + "</div>";
 }
 
