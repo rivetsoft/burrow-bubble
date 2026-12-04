@@ -1111,9 +1111,10 @@ PAGES.look = async (box) => {
   }
 };
 
-// Where Rivets' computers run, for the owner: this server, or Boat, a computer service the owner
-// pays directly. The Boat key goes up once and is kept sealed on the server; no route sends it
-// back, so the page only knows whether one is saved.
+// Where Rivets' computers run, for the owner: this server, the owner's own Incus when the server
+// was joined to one, or Boat, a computer service the owner pays directly. The Boat key goes up
+// once and is kept sealed on the server; no route sends it back, so the page only knows whether
+// one is saved.
 const BOAT_KEY_COMMAND = "boat api-key create rivet-cloud --ttl never --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.delete-own,exec,network.write";
 
 const banner = (text, alert) => h("div", { class: "banner" + (alert ? "" : " info"), role: alert ? "alert" : "status" }, [h("span", { html: I("info") }), h("div", { class: "grow", text })]);
@@ -1132,14 +1133,15 @@ function boatKeyForm(replacing) {
 
 PAGES.computers = async (box) => {
   const c = await api("GET", "/api/v1/computers");
-  const b = c.boat || {}, server = c.server || {};
+  const b = c.boat || {}, server = c.server || {}, incus = c.incus || {};
   const gb = (mb) => +(mb / 1024).toFixed(1);
   const use = (where, label) => btn(label, "", () => act(() => api("PUT", "/api/v1/computers", { where })));
   put(box, intro("", "Each Rivet with its computer on gets a Linux computer of its own. Choose where they run."));
   put(box, heading("Where they run", 0), list([
     row("computer", "This server", c.where === "server" ? chip("In use") : null, server.available ? "Shares this server's memory and processors: " + server.most + " at a time, up to " + gb(server.memory_mb) + " GB each." : "Needs a rootless Podman socket on this server, as Rivet Cloud's README says.", server.available && c.where !== "server" ? use("server", "Use This Server") : null),
+    incus.available ? row("server", "Incus", c.where === "incus" ? chip("In use") : null, (incus.vm ? "A virtual machine" : "A container") + " of its own for each Rivet, in your own Incus: " + incus.most + " at a time, up to " + gb(incus.memory_mb) + " GB each.", c.where !== "incus" ? use("incus", "Use Incus") : null) : null,
     row("globe", "Boat", [chip("Recommended", "accent"), c.where === "boat" ? chip("In use") : null], "A machine of its own for each Rivet, with " + gb(b.memory_mb || 4096) + " GB and " + (b.cpus || 2) + " processors, in your own Boat account.", b.opens && c.where !== "boat" ? use("boat", "Use Boat") : null),
-  ]));
+  ].filter(Boolean)));
   if (!c.where) put(box, intro("", "No Rivet has a computer until one of these is set up."));
   put(box, heading("Boat", 1));
   if (!b.sealing) return put(box, banner("This server can't keep a key yet: it seals keys with RIVET_CLOUD_SECRET_KEY, which isn't set. Set it to a long random string where the server runs, then add the key here.", true));

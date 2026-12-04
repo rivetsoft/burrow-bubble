@@ -1,5 +1,5 @@
 //! Computers for the Rivets that run on this server: one each, at a provider (`rivet_computer`),
-//! off unless the owner sets it up. A computer runs in one of two places, which the owner
+//! off unless the owner sets it up. A computer runs in one of three places, which the owner
 //! chooses in the web app (Preferences, Computers):
 //!
 //! - This server: rootless Podman on the machine Rivet Cloud runs on, reached over the socket the
@@ -8,8 +8,12 @@
 //!   the owner pastes in, which is sealed at rest under `RIVET_CLOUD_SECRET_KEY` as integration
 //!   keys are, never sent back by any route, never logged and never put where a Rivet's
 //!   provider can read it. Rivetsoft hosts nothing: the owner pays Boat directly.
+//! - Incus: a container each (or a virtual machine), in one restricted project of the owner's own
+//!   Incus, on this machine or another. The server joins it once with a trust token the owner
+//!   makes for that project (`RIVET_CLOUD_INCUS_TOKEN`), which leaves a client certificate in the
+//!   data folder; one that reaches more than that project is refused.
 //!
-//! With neither, no Rivet has a computer and nothing here runs, as before. Computers made in one
+//! With none of them, no Rivet has a computer and nothing here runs, as before. Computers made in one
 //! place stay there when the owner picks the other: their files don't move.
 //!
 //! Boat removes a stopped computer's disk after 14 days unused, so unless the owner turns it off,
@@ -35,6 +39,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rivet_computer::boat::{self, Boat};
+use rivet_computer::incus::{self, Incus};
 use rivet_computer::{Computer, Image, Local, Provider, Runtime, Settings, State, mcp};
 use serde_json::{Value, json};
 
@@ -63,6 +68,21 @@ pub const BOAT_RUNNING_ENV: &str = "RIVET_CLOUD_BOAT_RUNNING";
 pub const BOAT_SIZE_ENV: &str = "RIVET_CLOUD_BOAT_SIZE";
 /// Another address for Boat's API, for a fake Boat in tests and screenshots.
 pub const BOAT_URL_ENV: &str = "RIVET_CLOUD_BOAT_URL";
+/// A trust token from the owner's Incus, made for one restricted project, which the server uses
+/// once to join it. Unset, Rivets have no computers in Incus.
+pub const INCUS_TOKEN_ENV: &str = "RIVET_CLOUD_INCUS_TOKEN";
+/// The Incus project computers are made in (by default rivet-computers).
+pub const INCUS_PROJECT_ENV: &str = "RIVET_CLOUD_INCUS_PROJECT";
+/// How many computers run at once in Incus (by default 2).
+pub const INCUS_RUNNING_ENV: &str = "RIVET_CLOUD_INCUS_RUNNING";
+/// The image computers in Incus are made from (by default images:debian/12).
+pub const INCUS_IMAGE_ENV: &str = "RIVET_CLOUD_INCUS_IMAGE";
+/// 1 for virtual machines in Incus instead of containers.
+pub const INCUS_VM_ENV: &str = "RIVET_CLOUD_INCUS_VM";
+/// The incus command's folder, in the data folder: the remote and the server's client certificate.
+const INCUS_DIR: &str = "incus";
+/// The remote's name in that folder.
+const INCUS_REMOTE: &str = "rivet-cloud";
 
 const USAGE_FILE: &str = "computers-usage";
 /// Where computers run, as the owner chose: server or boat.
@@ -102,11 +122,13 @@ pub struct Caps {
     pub boat_running: usize,
     pub boat_idle: Duration,
     pub boat_size: String,
+    /// How many run at once in Incus. Each gets this server's memory and processors.
+    pub incus_running: usize,
 }
 
 impl Default for Caps {
     fn default() -> Self {
-        Caps { running: 2, memory_mb: 2048, cpus: 2, idle: mcp::IDLE, wait: WAIT, image: Image::pulled(None), boat_running: 4, boat_idle: BOAT_IDLE, boat_size: boat::SIZES[0].into() }
+        Caps { running: 2, memory_mb: 2048, cpus: 2, idle: mcp::IDLE, wait: WAIT, image: Image::pulled(None), boat_running: 4, boat_idle: BOAT_IDLE, boat_size: boat::SIZES[0].into(), incus_running: 2 }
     }
 }
 
@@ -122,6 +144,7 @@ impl Caps {
             image: Image::pulled(std::env::var(IMAGE_ENV).ok().as_deref()),
             boat_running: num(BOAT_RUNNING_ENV).map_or(d.boat_running, |n| n as usize),
             boat_size: size.unwrap_or(d.boat_size.clone()),
+            incus_running: num(INCUS_RUNNING_ENV).map_or(d.incus_running, |n| n as usize),
             ..d
         }
     }
@@ -179,6 +202,8 @@ pub enum Place {
     /// This server, through its rootless Podman.
     Server,
     Boat,
+    /// The owner's Incus, through a certificate for one restricted project.
+    Incus,
 }
 
 impl Place {
@@ -186,6 +211,7 @@ impl Place {
         match self {
             Place::Server => "server",
             Place::Boat => "boat",
+            Place::Incus => "incus",
         }
     }
 
@@ -193,6 +219,7 @@ impl Place {
         match s.trim() {
             "server" => Some(Place::Server),
             "boat" => Some(Place::Boat),
+            "incus" => Some(Place::Incus),
             _ => None,
         }
     }
@@ -201,6 +228,9 @@ impl Place {
 pub struct Computers {
     /// This server's own provider, when the owner gave it a Podman socket.
     local: Option<Arc<dyn Provider>>,
+    /// The owner's Incus, when the server joined it, and whether it makes virtual machines.
+    incus: Option<Arc<dyn Provider>>,
+    incus_vm: bool,
     /// Boat with the owner's key, when one is saved and opens.
     boat: Mutex<Option<Arc<Boat>>>,
     /// Boat's API, and what seals the owner's key; None when the server has no secret to seal with.
@@ -243,50 +273,89 @@ impl Computers {
     pub fn from_env(data: &Path) -> Option<Arc<Computers>> {
         let caps = Caps::from_env();
         let sealer = Sealer::from_env();
-        let Some(socket) = std::env::var(SOCKET_ENV).ok().filter(|s| !s.trim().is_empty()).map(|s| PathBuf::from(s.trim())) else {
-            let all = Computers::assemble(None, data, caps, None, Some(sealer?));
-            if all.boat_here().is_some() {
-                eprintln!("Rivet Cloud: Rivets can have computers at Boat, with the owner's key: {} at once, each of size {}.", all.caps.boat_running, all.caps.boat_size);
-            }
-            return Some(all);
-        };
-        let runtime = match Runtime::at_socket(&socket) {
-            Ok(r) => r,
+        let socket = std::env::var(SOCKET_ENV).ok().filter(|s| !s.trim().is_empty()).map(|s| PathBuf::from(s.trim()));
+        let local = socket.as_ref().and_then(|socket| match Runtime::at_socket(socket) {
             Err(why) => {
                 eprintln!("Rivet Cloud: {SOCKET_ENV} is set, but Rivets get no computers on this server: {why}");
-                return sealer.map(|s| Computers::assemble(None, data, caps, None, Some(s)));
+                None
             }
-        };
-        if runtime.rootless() != Some(true) {
-            eprintln!("Rivet Cloud: the Podman on {} runs as root, so Rivets get no computers on this server: a computer there could take over the machine. Give the server a rootless Podman socket instead.", socket.display());
-            return sealer.map(|s| Computers::assemble(None, data, caps, None, Some(s)));
-        }
-        let local = Local::new(runtime);
-        let all = Computers::assemble(Some(Arc::new(local.clone())), data, caps.clone(), Some(socket.clone()), sealer);
-        eprintln!("Rivet Cloud: Rivets can have computers on this server, through the Podman on {}: {} at once, each with up to {} MB and {} processors.", socket.display(), caps.running, caps.memory_mb, caps.cpus);
-        // Fetched now rather than on a Rivet's first tool call. A pull that fails is said in the
-        // log, and computers are made from the plain image until one works.
-        std::thread::spawn(move || {
-            if let Err(e) = local.image(&caps.image) {
-                eprintln!("Rivet Cloud: no image for Rivets' computers yet: {e}");
+            Ok(runtime) if runtime.rootless() != Some(true) => {
+                eprintln!("Rivet Cloud: the Podman on {} runs as root, so Rivets get no computers on this server: a computer there could take over the machine. Give the server a rootless Podman socket instead.", socket.display());
+                None
             }
+            Ok(runtime) => Some(Local::new(runtime)),
         });
-        if !rivet_engine::hides_sockets() {
-            eprintln!(
-                "Rivet Cloud: WARNING: this kernel can't keep a provider from connecting to a socket, so a provider that got around its own limits could reach the Podman socket and through it every Rivet's computer. Rivets' providers run with their own tools off. Linux 7.1 or later closes this; until then, give the socket's user nothing else on the machine."
-            );
+        let incus = Computers::incus_from_env(data);
+        if local.is_none() && incus.is_none() && sealer.is_none() {
+            return None;
+        }
+        let vm = incus.as_ref().is_some_and(|i| i.is_vm());
+        let incus = incus.map(|i| (i as Arc<dyn Provider>, vm));
+        let hidden = local.as_ref().and(socket.clone());
+        let all = Computers::assemble(local.clone().map(|l| Arc::new(l) as Arc<dyn Provider>), data, caps.clone(), hidden, sealer, incus);
+        if let (Some(local), Some(socket)) = (local, socket) {
+            eprintln!("Rivet Cloud: Rivets can have computers on this server, through the Podman on {}: {} at once, each with up to {} MB and {} processors.", socket.display(), caps.running, caps.memory_mb, caps.cpus);
+            // Fetched now rather than on a Rivet's first tool call. A pull that fails is said in the
+            // log, and computers are made from the plain image until one works.
+            let image = caps.image.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = local.image(&image) {
+                    eprintln!("Rivet Cloud: no image for Rivets' computers yet: {e}");
+                }
+            });
+            if !rivet_engine::hides_sockets() {
+                eprintln!(
+                    "Rivet Cloud: WARNING: this kernel can't keep a provider from connecting to a socket, so a provider that got around its own limits could reach the Podman socket and through it every Rivet's computer. Rivets' providers run with their own tools off. Linux 7.1 or later closes this; until then, give the socket's user nothing else on the machine."
+                );
+            }
+        }
+        if all.incus.is_some() {
+            eprintln!("Rivet Cloud: Rivets can have computers in Incus: {} at once, each with up to {} MB and {} processors.", caps.incus_running, caps.memory_mb, caps.cpus);
+        }
+        if all.local.is_none() && all.boat_here().is_some() {
+            eprintln!("Rivet Cloud: Rivets can have computers at Boat, with the owner's key: {} at once, each of size {}.", all.caps.boat_running, all.caps.boat_size);
         }
         Some(all)
     }
 
-    /// Computers on this server, through `provider`.
-    pub fn new(provider: Arc<dyn Provider>, data: &Path, caps: Caps, hidden: Option<PathBuf>) -> Arc<Computers> {
-        Computers::assemble(Some(provider), data, caps, hidden, None)
+    /// The owner's Incus, when `RIVET_CLOUD_INCUS_TOKEN` is set: joined with the token the first
+    /// time, and checked each start to reach one restricted, closed project and nothing more.
+    /// What's wrong is said in the log, and leaves Incus out.
+    fn incus_from_env(data: &Path) -> Option<Arc<Incus>> {
+        let token = std::env::var(INCUS_TOKEN_ENV).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())?;
+        let conf = data.join(INCUS_DIR);
+        if let Err(e) = crate::store::make_private_dir(&conf) {
+            eprintln!("Rivet Cloud: {INCUS_TOKEN_ENV} is set, but Rivets get no computers in Incus: its folder couldn't be made: {e}");
+            return None;
+        }
+        let program = "incus";
+        if !Incus::joined(program, &conf, INCUS_REMOTE)
+            && let Err(e) = Incus::join(program, &conf, INCUS_REMOTE, &token)
+        {
+            eprintln!("Rivet Cloud: {INCUS_TOKEN_ENV} is set, but this server couldn't join Incus with it: {e}. A token works once; make a new one with incus config trust add, as the README says.");
+            return None;
+        }
+        let project = std::env::var(INCUS_PROJECT_ENV).ok().map(|p| p.trim().to_string()).filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or_else(|| incus::PROJECT.into());
+        let image = std::env::var(INCUS_IMAGE_ENV).ok().map(|i| i.trim().to_string()).filter(|i| !i.is_empty()).unwrap_or_else(|| incus::IMAGE.into());
+        let vm = std::env::var(INCUS_VM_ENV).is_ok_and(|v| v.trim() == "1");
+        let incus = Incus::new(program).at(&conf, INCUS_REMOTE).project(&project).image(&image).vm(vm);
+        match incus.check() {
+            Ok(_) => Some(Arc::new(incus)),
+            Err(why) => {
+                eprintln!("Rivet Cloud: {INCUS_TOKEN_ENV} is set, but Rivets get no computers in Incus: {why}");
+                None
+            }
+        }
     }
 
-    /// Computers on this server through `local`, when there is one, or at Boat with the key
-    /// `sealer` opens, when one is saved.
-    pub fn assemble(local: Option<Arc<dyn Provider>>, data: &Path, caps: Caps, hidden: Option<PathBuf>, sealer: Option<Sealer>) -> Arc<Computers> {
+    /// Computers on this server, through `provider`.
+    pub fn new(provider: Arc<dyn Provider>, data: &Path, caps: Caps, hidden: Option<PathBuf>) -> Arc<Computers> {
+        Computers::assemble(Some(provider), data, caps, hidden, None, None)
+    }
+
+    /// Computers on this server through `local`, when there is one, in Incus through `incus` (and
+    /// whether it makes virtual machines), or at Boat with the key `sealer` opens, when one is saved.
+    pub fn assemble(local: Option<Arc<dyn Provider>>, data: &Path, caps: Caps, hidden: Option<PathBuf>, sealer: Option<Sealer>, incus: Option<(Arc<dyn Provider>, bool)>) -> Arc<Computers> {
         let id_file = data.join(ID_FILE);
         let server = std::fs::read_to_string(&id_file).ok().map(|s| s.trim().to_string()).filter(|s| safe(s)).unwrap_or_else(|| {
             let id = format!("s{}", random_hex(5));
@@ -298,8 +367,11 @@ impl Computers {
         let keep = std::fs::read_to_string(data.join(KEEP_FILE)).map_or(true, |s| s.trim() != "off");
         let kept = std::fs::read_to_string(data.join(KEPT_FILE)).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).filter_map(|(t, at)| Some((t.to_string(), at.trim().parse().ok()?))).collect();
         let boat_url = std::env::var(BOAT_URL_ENV).ok().map(|u| u.trim().to_string()).filter(|u| !u.is_empty()).unwrap_or_else(|| boat::API.to_string());
+        let incus_vm = incus.as_ref().is_some_and(|(_, vm)| *vm);
         let all = Computers {
             local,
+            incus: incus.map(|(p, _)| p),
+            incus_vm,
             boat: Mutex::new(None),
             boat_url,
             sealer,
@@ -337,10 +409,12 @@ impl Computers {
     fn place(&self) -> Option<(Place, Arc<dyn Provider>)> {
         let local = || self.local.clone().map(|p| (Place::Server, p));
         let boat = || self.boat_here().map(|b| (Place::Boat, b as Arc<dyn Provider>));
+        let incus = || self.incus.clone().map(|p| (Place::Incus, p));
         match *lock(&self.chosen) {
             Some(Place::Server) => local(),
             Some(Place::Boat) => boat(),
-            None => local().or_else(boat),
+            Some(Place::Incus) => incus(),
+            None => local().or_else(incus).or_else(boat),
         }
     }
 
@@ -351,11 +425,15 @@ impl Computers {
 
     /// Every provider set up, for passes that look at all of this server's computers.
     fn providers(&self) -> Vec<Arc<dyn Provider>> {
-        self.local.iter().cloned().chain(self.boat_here().map(|b| b as Arc<dyn Provider>)).collect()
+        self.local.iter().cloned().chain(self.incus.iter().cloned()).chain(self.boat_here().map(|b| b as Arc<dyn Provider>)).collect()
     }
 
     fn running_cap(&self, place: Place) -> usize {
-        if place == Place::Boat { self.caps.boat_running } else { self.caps.running }
+        match place {
+            Place::Server => self.caps.running,
+            Place::Boat => self.caps.boat_running,
+            Place::Incus => self.caps.incus_running,
+        }
     }
 
     fn idle_for(&self, place: Place) -> Duration {
@@ -539,7 +617,7 @@ impl Computers {
             {
                 return Err(match place {
                     Place::Server => "This month's computer time on this server is used up, so your computer stays off until next month. Tell the person.",
-                    Place::Boat => "This month's computer time is used up, so your computer stays off until next month. Tell the person.",
+                    Place::Boat | Place::Incus => "This month's computer time is used up, so your computer stays off until next month. Tell the person.",
                 }
                 .into());
             }
@@ -569,6 +647,7 @@ impl Computers {
                     Place::Server if self.sealer.is_some() => format!("This server runs {} computers at a time, and all of them are in use. Try again in a few minutes. The owner can run computers at Boat instead, in Preferences under Computers.", self.caps.running),
                     Place::Server => format!("This server runs {} computers at a time, and all of them are in use. Try again in a few minutes.", self.caps.running),
                     Place::Boat => format!("Rivet Cloud runs {} computers at a time at Boat, and all of them are in use. Try again in a few minutes.", self.caps.boat_running),
+                    Place::Incus => format!("Rivet Cloud runs {} computers at a time in Incus, and all of them are in use. Try again in a few minutes.", self.caps.incus_running),
                 });
             }
             inner = self.freed.wait_timeout(inner, left).unwrap_or_else(|e| e.into_inner()).0;
@@ -585,12 +664,12 @@ impl Computers {
     }
 
     /// Puts a computer to sleep when no call runs in it. One at Boat is left to the idle sweep,
-    /// since waking it again is a start Boat limits.
+    /// since waking it again is a start Boat limits. One in Incus sleeps as one here does.
     fn rest(&self, tag: &str) {
         let stopped = {
             let mut inner = lock(&self.inner);
             self.count(&mut inner);
-            if inner.awake.get(tag).is_some_and(|a| a.calls == 0 && a.place == Place::Server) { inner.awake.remove(tag) } else { None }
+            if inner.awake.get(tag).is_some_and(|a| a.calls == 0 && a.place != Place::Boat) { inner.awake.remove(tag) } else { None }
         };
         if let Some(a) = stopped {
             let _ = a.computer.sleep();
@@ -756,10 +835,11 @@ impl Computers {
         json!({ "where": place.word(), "running": running, "most": self.running_cap(place), "memory_mb": memory_mb, "cpus": cpus, "keep_alive": place == Place::Boat && *lock(&self.keep), "hours_used": (used * 10.0).round() / 10.0, "hours": limit })
     }
 
-    /// A computer's memory and processors: within this server's limits here, the size at Boat.
+    /// A computer's memory and processors: within this server's limits here and in Incus, the
+    /// size at Boat.
     fn size(&self, place: Place, settings: Option<&Settings>) -> (u32, u32) {
         match place {
-            Place::Server => settings.map_or((self.caps.memory_mb, self.caps.cpus), |s| (s.memory_mb.min(self.caps.memory_mb), s.cpus.min(self.caps.cpus))),
+            Place::Server | Place::Incus => settings.map_or((self.caps.memory_mb, self.caps.cpus), |s| (s.memory_mb.min(self.caps.memory_mb), s.cpus.min(self.caps.cpus))),
             Place::Boat => match self.caps.boat_size.as_str() {
                 "large" => (16_384, 8),
                 "default" => (8192, 4),
@@ -793,6 +873,7 @@ impl Computers {
             "chosen": lock(&self.chosen).map(Place::word),
             "running": lock(&self.inner).awake.len(),
             "server": { "available": self.local.is_some(), "most": self.caps.running, "memory_mb": self.caps.memory_mb, "cpus": self.caps.cpus },
+            "incus": { "available": self.incus.is_some(), "most": self.caps.incus_running, "memory_mb": self.caps.memory_mb, "cpus": self.caps.cpus, "vm": self.incus_vm },
             "boat": { "sealing": self.sealer.is_some(), "key": saved, "opens": opens, "problem": problem, "size": self.caps.boat_size, "memory_mb": boat_mb, "cpus": boat_cpus, "most": self.caps.boat_running, "keep_alive": *lock(&self.keep) },
         })
     }
@@ -816,6 +897,7 @@ impl Computers {
         match place {
             Place::Server if self.local.is_none() => return Err("This server can't run computers itself yet: it needs a rootless Podman socket, as the README says under Computers for Rivets.".into()),
             Place::Boat if self.boat_here().is_none() => return Err("Add a Boat key first.".into()),
+            Place::Incus if self.incus.is_none() => return Err("This server isn't joined to an Incus yet: it needs RIVET_CLOUD_INCUS_TOKEN, as the README says under Computers for Rivets.".into()),
             _ => {}
         }
         if self.place().map(|(p, _)| p) != Some(place) {
@@ -920,11 +1002,11 @@ async fn overview(AxState(app): AxState<App>, headers: HeaderMap) -> Result<Json
     owner(&app, &headers)?;
     Ok(Json(match &app.rivetings.computers {
         Some(all) => all.owner_json(),
-        None => json!({ "set_up": false, "where": null, "server": { "available": false }, "boat": { "sealing": false, "key": false } }),
+        None => json!({ "set_up": false, "where": null, "server": { "available": false }, "incus": { "available": false }, "boat": { "sealing": false, "key": false } }),
     }))
 }
 
-/// Where computers run (`where`: server or boat) and the keep-alive (`keep_alive`).
+/// Where computers run (`where`: server, incus or boat) and the keep-alive (`keep_alive`).
 async fn change(AxState(app): AxState<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
     let s = owner(&app, &headers)?;
     let all = computers(&app)?;
@@ -933,10 +1015,18 @@ async fn change(AxState(app): AxState<App>, headers: HeaderMap, Json(body): Json
         audit(&app, &s, if on { "turned the computers' keep-alive on" } else { "turned the computers' keep-alive off" });
     }
     if let Some(w) = body.get("where").and_then(Value::as_str) {
-        let place = Place::parse(w).ok_or_else(|| Error::BadRequest("Computers run on this server or at Boat.".into()))?;
+        let place = Place::parse(w).ok_or_else(|| Error::BadRequest("Computers run on this server, in Incus or at Boat.".into()))?;
         let a = all.clone();
         blocking(move || a.choose(place)).await?;
-        audit(&app, &s, if place == Place::Boat { "made Rivets' computers run at Boat" } else { "made Rivets' computers run on this server" });
+        audit(
+            &app,
+            &s,
+            match place {
+                Place::Boat => "made Rivets' computers run at Boat",
+                Place::Incus => "made Rivets' computers run in Incus",
+                Place::Server => "made Rivets' computers run on this server",
+            },
+        );
     }
     Ok(Json(all.owner_json()))
 }
@@ -1396,7 +1486,7 @@ mod tests {
     /// Computers that can only run at Boat, the fake one, as on a server with a secret and no
     /// Podman socket.
     fn at_boat(data: &Path, fake: &FakeBoat, caps: Caps) -> Arc<Computers> {
-        let mut all = Computers::assemble(None, data, caps, None, Some(Sealer::new(SECRET)));
+        let mut all = Computers::assemble(None, data, caps, None, Some(Sealer::new(SECRET)), None);
         Arc::get_mut(&mut all).unwrap().boat_url = fake.url.clone();
         all
     }
@@ -1423,7 +1513,7 @@ mod tests {
         let (addr, code, data) = {
             let (held, url) = (held.clone(), fake.url.clone());
             start_all("computers-boat", None, move |data| {
-                let mut all = Computers::assemble(None, data, Caps { boat_idle: Duration::ZERO, ..Caps::default() }, None, Some(Sealer::new(SECRET)));
+                let mut all = Computers::assemble(None, data, Caps { boat_idle: Duration::ZERO, ..Caps::default() }, None, Some(Sealer::new(SECRET)), None);
                 Arc::get_mut(&mut all).unwrap().boat_url = url;
                 *lock(&held) = Some(all.clone());
                 Some(all)
@@ -1492,11 +1582,11 @@ mod tests {
         let all = at_boat(&data, &fake, Caps::default());
         all.save_boat_key(BOAT_KEY).unwrap();
         assert!(at_boat(&data, &fake, Caps::default()).active(), "the next start of the server opens it");
-        let mut other = Computers::assemble(None, &data, Caps::default(), None, Some(Sealer::new("another secret, also long enough")));
+        let mut other = Computers::assemble(None, &data, Caps::default(), None, Some(Sealer::new("another secret, also long enough")), None);
         Arc::get_mut(&mut other).unwrap().boat_url = fake.url.clone();
         assert!(!other.active());
         assert!(other.owner_json()["boat"]["problem"].as_str().unwrap().contains("RIVET_CLOUD_SECRET_KEY has changed"));
-        let none = Computers::assemble(None, &data, Caps::default(), None, None);
+        let none = Computers::assemble(None, &data, Caps::default(), None, None, None);
         assert_eq!(none.save_boat_key(BOAT_KEY).unwrap_err(), NO_SECRET);
         assert_eq!(all.remove_boat_key(false).unwrap(), 0);
         assert!(!all.active());
@@ -1509,7 +1599,7 @@ mod tests {
         let fake = FakeBoat::start(BOAT_KEY);
         fake.polls(0);
         let local = Arc::new(Fake::new());
-        let mut all = Computers::assemble(Some(local.clone()), &data, Caps::default(), None, Some(Sealer::new(SECRET)));
+        let mut all = Computers::assemble(Some(local.clone()), &data, Caps::default(), None, Some(Sealer::new(SECRET)), None);
         Arc::get_mut(&mut all).unwrap().boat_url = fake.url.clone();
         assert_eq!(all.owner_json()["where"], "server");
         assert_eq!(all.choose(Place::Boat).unwrap_err(), "Add a Boat key first.");
@@ -1526,6 +1616,48 @@ mod tests {
         assert_eq!(std::fs::read_to_string(data.join(PLACE_FILE)).unwrap(), "boat");
         all.remove_boat_key(false).unwrap();
         assert_eq!((all.owner_json()["where"].as_str(), fake.sandboxes().len()), (Some("server"), 1), "without the key it's this server again, and the Boat computer stays there");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn incus_is_a_third_place_with_its_own_cap_and_this_server_stays_the_default() {
+        let data = folder("incus-choice");
+        let local = Arc::new(Fake::new());
+        let incus = Arc::new(Fake::new());
+        let caps = Caps { incus_running: 1, wait: Duration::from_millis(50), ..Caps::default() };
+        let all = Computers::assemble(Some(local.clone()), &data, caps, None, None, Some((incus.clone(), false)));
+        let o = all.owner_json();
+        assert_eq!((o["where"].as_str(), o["incus"]["available"].as_bool(), o["incus"]["most"].as_u64(), o["incus"]["vm"].as_bool()), (Some("server"), Some(true), Some(1), Some(false)));
+        all.choose(Place::Incus).unwrap();
+        assert_eq!(std::fs::read_to_string(data.join(PLACE_FILE)).unwrap(), "incus");
+        let ada = Seat { instance: "i1".into(), person: "p1".into(), rivet: "ada".into(), settings: on() };
+        all.enter(&ada).unwrap().wake().unwrap();
+        assert_eq!((local.computers().len(), incus.computers().len()), (0, 1), "made in Incus");
+        assert_eq!(all.status("p1")["where"], "incus");
+        assert_eq!(all.rivet_json("i1", "ada", &on())["where"], "incus");
+        let kai = Seat { rivet: "kai".into(), ..ada.clone() };
+        let full = all.enter(&kai).unwrap_err();
+        assert!(full.contains("1 computers at a time in Incus"), "{full}");
+        all.leave("i1.ada");
+        all.rest("i1.ada");
+        assert!(incus.computers().values().all(|c| !c.running), "it sleeps as soon as its tool server closes, as one on this server does");
+        // Ada's instance is there, though its Rivets can't be read, so her computer stays.
+        std::fs::create_dir_all(data.join("instances/i1")).unwrap();
+        let gone = incus.create(&rivet_computer::Spec { server: all.server.clone(), rivet: "i2.gone".into(), settings: on(), image: Image::Plain }).unwrap().id;
+        assert_eq!(all.tidy().unwrap(), [gone], "the cleanup pass looks in Incus too");
+        all.end("i1", "ada", true);
+        assert!(incus.computers().is_empty(), "deleting the Rivet removes its computer in Incus");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_server_without_incus_shows_it_as_not_there_and_cant_choose_it() {
+        let data = folder("incus-none");
+        let all = Computers::new(Arc::new(Fake::new()), &data, Caps::default(), None);
+        assert_eq!(all.owner_json()["incus"]["available"], false);
+        assert!(all.choose(Place::Incus).unwrap_err().contains(INCUS_TOKEN_ENV));
+        assert_eq!(all.owner_json()["where"], "server");
+        assert_eq!(Place::parse("incus"), Some(Place::Incus));
         let _ = std::fs::remove_dir_all(&data);
     }
 

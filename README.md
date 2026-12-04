@@ -649,10 +649,12 @@ curl -H "$A" "$S/api/v1/riveting/chats/chat:nova/lines?from=0"
 
 Off unless you set it up. A server without it runs exactly as before, and no Rivet has a computer.
 
-A Rivet's computer runs in one of two places, which the owner chooses in Preferences, under
-Computers: **This server**, in a rootless Podman beside Rivet Cloud, or **Boat**, a virtual
-machine in your own Boat account. Boat is the one we recommend, because a computer there takes
-none of the server's memory or processors; This server is the default when its Podman is set up.
+A Rivet's computer runs in one of three places, which the owner chooses in Preferences, under
+Computers: **This server**, in a rootless Podman beside Rivet Cloud; **Incus**, a container in a
+project of your own Incus, on this machine or another (early); or **Boat**, a virtual machine in
+your own Boat account. Boat is the one we recommend, because a computer there takes none of the
+server's memory or processors; This server is the default when its Podman is set up, then Incus
+when the server is joined to one. The Incus row shows only on a server joined to one.
 Computers made in one place stay there when you switch, and new ones are made in the other.
 
 Set up on this server, each Rivet whose Computer you turn on gets a Linux computer of its own beside the
@@ -767,6 +769,101 @@ Check a key end to end with `apps/rivet-cloud/tests/boat-live.sh KEYFILE` (or `B
 which makes a computer at Boat, runs commands and writes a file in it, stops and starts it,
 confirms it's closed to incoming connections, and removes it. It spends a little of the account's
 time.
+
+### In Incus
+
+Early: the Incus place is new, and what's rough is listed at the end of this section. If you run
+[Incus](https://linuxcontainers.org/incus/) on this machine or another, Rivets' computers can be
+containers there, each in a project of their own, so they take none of Rivet Cloud's memory or
+processors and none of your Incus's other instances or settings. Rivetsoft hosts nothing here
+either: it's your machine.
+
+**How the server reaches Incus.** Over Incus's HTTPS API, with a client certificate that Incus
+trusts for one restricted project and nothing else. That's the least power that works from a
+container, on the same machine or another, and it's what the server needs: making, starting,
+stopping and removing instances in that one project. The other ways in give more:
+
+- The `incus-admin` group and the Incus socket, or a certificate trusted without `--restricted`,
+  are as good as root on the machine. The server refuses them: it asks Incus which projects it can
+  see, and gives Rivets no computers there if the default project is one of them.
+- `incus-user` (the `incus` group's socket) gives each user a restricted project, but one that
+  allows nesting, GPUs and the user's own home folder in an instance, and its network has no rule
+  keeping instances off the machine's own addresses. The server checks the project it's given and
+  refuses one that allows any of these.
+
+The project is restricted, so Incus itself refuses privileged or nested containers, folders and
+devices of the machine, and low-level settings, whatever the server asks for. Its network device
+carries a network ACL that turns away private addresses, so a computer can reach the internet but
+not this machine, your network or another Rivet's computer. The server refuses a project whose
+network device has no ACL.
+
+1. On the Incus machine (Incus 6.0 or later, with a storage pool and the `incusbr0` bridge from
+   `incus admin init`), as an Incus admin, make the project, its network rule and its profile:
+
+   ```sh
+   incus project create rivet-computers \
+     -c features.images=true -c features.profiles=true -c features.storage.volumes=true \
+     -c features.networks=false -c restricted=true -c restricted.networks.access=incusbr0
+   incus network acl create rivet-computers
+   incus network acl rule add rivet-computers egress action=reject \
+     destination=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,127.0.0.0/8,0.0.0.0/8,224.0.0.0/4,fc00::/7,fe80::/10,::1/128,ff00::/8
+   incus network acl rule add rivet-computers egress action=allow
+   incus profile device add default root disk path=/ pool=default --project rivet-computers
+   incus profile device add default eth0 nic network=incusbr0 security.acls=rivet-computers --project rivet-computers
+   ```
+
+   If the machine has a public address of its own, add it to the reject rule too
+   (`destination=203.0.113.7/32`), so computers can't reach programs listening on it.
+   On a machine with ufw, let the bridge through: `ufw allow in on incusbr0`,
+   `ufw route allow in on incusbr0` and `ufw route allow out on incusbr0`.
+2. Let Incus listen on the network, if it doesn't yet, and make a trust token for the server,
+   restricted to the project:
+
+   ```sh
+   incus config set core.https_address :8443
+   incus config trust add rivet-cloud --projects rivet-computers --restricted
+   ```
+
+   The token holds the machine's addresses and its certificate's fingerprint, and works once.
+3. Start Rivet Cloud with `RIVET_CLOUD_INCUS_TOKEN` set to it (in Coolify, under Environment
+   Variables). The first time, the server joins Incus with it, which keeps a client certificate in
+   `/data/incus`; the token isn't used again. The image has the `incus` command for this. The
+   log says "Rivets can have computers in Incus", or why they can't.
+4. On a paired computer, open Preferences, then Computers, and choose Use Incus.
+
+To take the server's access away, remove its certificate on the Incus machine
+(`incus config trust list`, then `incus config trust remove`); unset `RIVET_CLOUD_INCUS_TOKEN` and
+the server stops using Incus. A server whose data folder is new needs a new token.
+
+**Limits.** `RIVET_CLOUD_INCUS_RUNNING` is how many run at once (2). Each gets the memory and
+processors `RIVET_CLOUD_COMPUTER_MEMORY_MB` and `RIVET_CLOUD_COMPUTER_CPUS` say (2048 and 2), 1024
+processes, and a disk and home folder of the Rivet's size where the storage pool can cap them
+(btrfs, ZFS, LVM, Ceph; on a `dir` pool the home folder's size is checked after each tool call
+instead). The project can also carry limits of its own (`limits.instances`, `limits.memory`,
+`limits.disk`), which Incus enforces for all of them together. A restricted project can't turn swap
+off, so a computer may swap. A computer in Incus stops after 10 minutes with nothing to do, as one on
+this server does, and its home folder is a volume of its own that outlives the stop.
+
+**What's in one.** A computer is made from `images:debian/12` (`RIVET_CLOUD_INCUS_IMAGE` names
+another, such as `images:ubuntu/24.04`), and the first time it wakes, `rivet-computer`'s
+`image/bootstrap.sh` installs the Rivet apps in it, at the version this server was built with. On
+a machine with a fast connection that took under a minute, and the computer reaches the internet
+for it even when its Rivet's internet is off. Each time it wakes the server reads its version, and a
+computer from another version gets the apps again (about 15 seconds), keeping its files. Programs
+run as root inside the container, which Incus maps to an unprivileged user on the machine.
+
+**Virtual machines.** Set `RIVET_CLOUD_INCUS_VM=1` and new computers are virtual machines instead,
+on a machine with KVM. Each starts in about 30 seconds, gets a disk of at least 10 GB, and has no
+process limit. Computers already made stay what they are.
+
+**Cleaning up.** Each instance carries `user.rivet.server` and `user.rivet.rivet`, and the
+hourly pass and deleting a Rivet remove them as they do here. Instances are named `rivet-` and a
+hash of the server and the Rivet.
+
+**Rough edges.** It's new: it has been checked against Incus 7.7 with a btrfs pool, containers and
+virtual machines, but not yet with a cluster, OVN networks, ZFS or LVM pools, or Rivet Cloud running
+in Docker on another machine. Turning a running computer's internet back on restarts it. The live
+check is `crates/rivet-computer/tests/incus_live.rs`; its comment says how to run it.
 
 ## What it keeps
 
