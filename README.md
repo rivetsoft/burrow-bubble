@@ -713,8 +713,10 @@ memory the machine has free (`MemAvailable` in `/proc/meminfo`). If you set neit
 with 2048 MB each don't fit, it runs 1 computer at a time instead, with up to 2048 MB or, on less,
 what's free less 256 MB, in steps of 256 MB; the log says what it chose. With under 1280 MB free it
 gives Rivets no computers and the log says why. What you set yourself always stands, and the log
-warns when it's more than the machine has free. To choose for a machine with about 1.6 GB free,
-set both where the server runs (in Coolify, under Environment Variables):
+warns when it's more than the machine has free. `compose.computers.yaml` passes both through
+empty unless you set them, so a server under compose or Coolify sizes itself too. To choose for a
+machine with about 1.6 GB free, set both where the server runs (in Coolify, under Environment
+Variables):
 
 ```sh
 RIVET_CLOUD_COMPUTERS_RUNNING=1
