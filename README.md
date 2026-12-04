@@ -397,7 +397,9 @@ four views in Menu's order. The ribbon in a wide window always shows every view.
 
 **Rivets** in a wide window is laid out like Riveting's window. On the left is a row of icons for
 the views (Chat, Board and Memory, each named when you point at it), then your Rivets and rooms, each with a + to add one, and your archived Rivets
-in a list that folds open. Archive, or Restore and Delete for an archived Rivet, sit at the foot.
+in a list that folds open. Right-click a Rivet, or press and hold it on a touch screen, for its menu:
+Pin, Move to section, Lead Every Team and Archive. Restore and Delete sit at the foot while an
+archived Rivet's chat is open.
 The chat shows each Rivet's face and name, how long it thought (click to read its reasoning), the
 messages two Rivets sent each other folded under one line, attachments, reactions (add one from
 the smile beside a message), Undo on a line a Rivet noted, the Needs you card, where a computer
@@ -406,7 +408,7 @@ them on the chat; they wait under the message field until you send, and pictures
 in it. In a room, typing @ offers the Rivets in it. Search in the
 header finds messages in the open chat. From 1240 pixels wide, the open Rivet's details sit on the
 right: its color, name, title, provider, replies and soul, each saved as you change it, and
-Archive; the button in the header shows or hides them. Memory reads and changes the open Rivet's
+Destroy this Rivet, which archives it; the button in the header shows or hides them. Memory reads and changes the open Rivet's
 or room's memory (pin, forget, change or add a line), and Board shows the cards, from one
 conversation or all of them, with the columns side by side. Add a Rivet, New Room and Room Settings open as dialogs. Changing
 anything needs a browser paired as a computer; a phone's browser reads it all. Riveting's Files

@@ -255,6 +255,23 @@ async function main() {
     await page.locator("#hm-todos .hm-th").click();
     await page.waitForTimeout(500);
     ok((await page.locator('.ribbon [data-tab=todos][aria-current="page"]').count()) === 1, "a tile's header doesn't open its app");
+    // The Rivets sidebar has no bar at its foot under a Rivet's chat: Archive is in the row's menu.
+    await page.locator(".ribbon [data-tab=rivets]").click();
+    await page.locator("[data-act=open][data-rivet='" + rivets.Mara + "']").first().click();
+    await page.waitForTimeout(300);
+    ok((await page.locator(".rv-foot").count()) === 0, "the Rivets sidebar still has a bar at its foot");
+    await page.locator("[data-act=open][data-rivet='" + rivets.Mara + "']").first().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Archive…" }).click();
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await page.waitForTimeout(500);
+    ok((await page.locator("[data-act=open][data-rivet='" + rivets.Mara + "']").count()) === 0 && (await page.locator("[data-act=rv-archived]").count()) === 1, "Archive in a Rivet's menu didn't archive it");
+    // Its chat, opened from Archived, has Restore and Delete at the foot.
+    await page.locator("[data-act=rv-archived]").click();
+    await page.getByRole("button", { name: /Mara/ }).first().click();
+    ok((await page.locator(".rv-foot [data-act=rv-restore]").count()) === 1 && (await page.locator(".rv-foot [data-act=rv-delete]").count()) === 1, "an archived Rivet's chat has no Restore and Delete");
+    await page.locator(".rv-foot [data-act=rv-restore]").click();
+    await page.waitForTimeout(500);
+    ok((await page.locator("[data-act=open][data-rivet='" + rivets.Mara + "']").count()) > 0, "Restore didn't bring the Rivet back");
     await page.context().close();
   }
 
@@ -280,6 +297,11 @@ async function main() {
       } else {
         await page.evaluate(() => (document.querySelector("#home").scrollTop = 99999));
         await page.screenshot({ path: path.join(shots, tag + "-home-end.png") });
+        // The Rivets sidebar with a chat open, down to its foot.
+        await page.locator(".ribbon [data-tab=rivets]").click();
+        await page.locator("[data-act=open][data-rivet='" + rivets.James + "']").first().click();
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: path.join(shots, tag + "-rivets.png") });
       }
       await page.context().close();
     }
