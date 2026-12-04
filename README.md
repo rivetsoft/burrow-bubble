@@ -40,6 +40,9 @@ Here now:
 - **Rivets on the server.** The same Rivets, chats, rooms, hand-offs, board and memory as Riveting
   on your computer, run by the same code, with every change sent to your devices as it happens.
   See [Rivets on the server](#rivets-on-the-server).
+- **Computers for Rivets (early).** A Linux computer of its own for each Rivet, with the Rivet apps,
+  a screen you can watch and take over, on this server, at Boat or in your own Incus. Off until
+  you set one of them up. See [Computers for Rivets](#computers-for-rivets).
 - **The web app**, in a browser and on your phone. See [In a browser](#in-a-browser) and
   [On your phone](#on-your-phone).
 - **Calendars and contacts.** See [Calendars and contacts](#calendars-and-contacts).
@@ -50,8 +53,7 @@ Here now:
 - **Teammates.** See [Teammates](#teammates).
 - **Shares.** See [Shares](#shares).
 
-Not yet, each in its own later version: Rivet computers on the server. Calendars and contacts don't have free/busy or invitations
-between people yet.
+Not yet: calendars and contacts don't have free/busy or invitations between people.
 
 ## Calendars and contacts
 
