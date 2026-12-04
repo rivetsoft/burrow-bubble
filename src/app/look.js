@@ -246,7 +246,7 @@ const RivetLook = (function () {
   // Look's other options, each empty until it's chosen: rows, text, widths, corners, the light
   // and dark hours, Retro's Loud, chat without bubbles, faces as initials, Home's pattern, how many
   // items each of Home's sections shows (5 unless chosen), motion.
-  const OPTIONS = { density: ["compact"], size: ["s", "l", "xl"], font: ["system"], note_font: ["mono", "serif"], width: ["narrow", "full"], retro: ["loud"], chat: ["flat"], faces: ["initials"], pattern: ["rays", "dots"], home_rows: ["3", "8"], motion: ["reduce"] };
+  const OPTIONS = { density: ["compact"], size: ["s", "l", "xl"], font: ["system"], note_font: ["mono", "serif"], width: ["narrow", "full"], retro: ["loud"], chat: ["flat"], faces: ["initials"], pattern: ["rays", "dots", "picture"], home_rows: ["3", "8"], motion: ["reduce"] };
   const isTime = (t) => typeof t === "string" && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(t);
   function options(from) {
     const o = from || json("rivet-cloud-options") || {};
@@ -256,6 +256,11 @@ const RivetLook = (function () {
     out.round = o.round != null && o.round !== "" && round >= 0 && round <= 2 ? round : 1;
     out.light_at = isTime(o.light_at) ? o.light_at : "07:00";
     out.dark_at = isTime(o.dark_at) ? o.dark_at : "19:00";
+    // The person's own picture behind Home, by the stamp the server gave it, and how much of the
+    // view's color lies over it, in hundredths.
+    out.picture = /^[0-9a-f]{16}$/.test(o.picture || "") ? o.picture : "";
+    const dim = Number(o.dim);
+    out.dim = o.dim != null && o.dim !== "" && dim >= 0 && dim <= 80 ? Math.round(dim) : 30;
     return out;
   }
   // Light or dark at a time of day ("HH:MM"), on a schedule that turns light at one time and
@@ -315,9 +320,13 @@ const RivetLook = (function () {
     const r = resolve(choice(), { look: q.get("look"), theme: q.get("theme"), ownLook: read("rivet-cloud-look"), ownTheme: own, systemLight: matchMedia("(prefers-color-scheme: light)").matches, loud: o.retro === "loud" });
     html.dataset.look = r.look;
     html.dataset.theme = r.theme;
-    const data = { density: o.density, size: o.size, font: o.font, noteFont: o.note_font, width: o.width, retro: r.look === "retro" ? o.retro : "", chat: o.chat, faces: o.faces, pattern: o.pattern, homeRows: o.home_rows, motion: o.motion };
+    const data = { density: o.density, size: o.size, font: o.font, noteFont: o.note_font, width: o.width, retro: r.look === "retro" ? o.retro : "", chat: o.chat, faces: o.faces, pattern: o.pattern === "picture" && !o.picture ? "" : o.pattern, homeRows: o.home_rows, motion: o.motion };
     for (const [k, v] of Object.entries(data)) v ? (html.dataset[k] = v) : delete html.dataset[k];
     o.round === 1 ? html.style.removeProperty("--round") : html.style.setProperty("--round", String(o.round));
+    if (data.pattern === "picture") {
+      html.style.setProperty("--home-picture", 'url("/api/v1/look/picture/' + o.picture + '")');
+      html.style.setProperty("--home-dim", o.dim + "%");
+    } else for (const n of ["--home-picture", "--home-dim"]) html.style.removeProperty(n);
     for (const n of NAMES) html.style.removeProperty(n);
     for (const [n, v] of Object.entries(r.vars)) html.style.setProperty(n, v);
     const meta = document.querySelector('meta[name="theme-color"]');

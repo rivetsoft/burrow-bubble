@@ -40,5 +40,8 @@ rivet-marks = { path = "../../crates/rivet-marks" }
 rivet-merge = { path = "../../crates/rivet-merge" }
 # Integrations: the same catalog, records and tool server as Riveting on a computer.
 rivet-integrations = { path = "../../crates/rivet-integrations" }
+# Home's own picture in the web app: read as a PNG, JPEG or WebP, made smaller and kept as a JPEG
+# (MIT OR Apache-2.0; already in the lockfile through the apps).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # HTTP through curl and URL encoding, for signing in to Activepieces from the web app.
 rivet-accounts = { path = "../../crates/rivet-accounts" }

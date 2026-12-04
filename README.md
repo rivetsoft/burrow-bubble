@@ -464,7 +464,16 @@ changes until you choose something:
   chat run in a wide window (Narrow, Medium or Full); and corners from square to round.
 - **Style**: Modern or Retro; Retro Calm or Loud, where Loud is Retro with ink outlines, hard
   shadows and tilted stickers everywhere; chat as bubbles or as flat lines like a transcript;
-  Rivets' faces as their pictures or as initials on their colors; and rays or dots behind Home.
+  Rivets' faces as their pictures or as initials on their colors; and rays, dots or a picture of
+  your own behind Home. Choose a PNG, JPEG or WebP file up to 16 MB: the server turns it upright,
+  makes it at most 2560 pixels on its longer side and keeps it as a JPEG of at most 1 MB, without
+  the camera's details, in your own storage (`src/picture.rs`). Only your own devices are sent it:
+  a teammate has their own and a guest has none. Dim the picture lays more or less of the page's
+  color over it. The sections keep their own surfaces and the greeting sits on a frosted panel, so
+  no words are drawn on the picture itself, and it stays still while Home scrolls. The app keeps
+  the last picture for when the connection drops, and drops it when someone else signs in on the
+  same browser. `tests/web/picture.mjs` checks all of this, and reads every piece of Home's text
+  against the pixels behind it over a bright, a dark and a busy picture.
 - **Motion**: Reduce motion turns sliding and fading off here, whatever the device's own setting.
 
 Light or dark has a Schedule beside Auto, Light and Dark: light from one time and dark from
