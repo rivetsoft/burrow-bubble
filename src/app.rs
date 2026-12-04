@@ -24,6 +24,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("computer-tools.js", "text/javascript; charset=utf-8", include_bytes!("app/computer-tools.js")),
     ("start.js", "text/javascript; charset=utf-8", include_bytes!("app/start.js")),
     ("riveting.js", "text/javascript; charset=utf-8", include_bytes!("app/riveting.js")),
+    ("screen.js", "text/javascript; charset=utf-8", include_bytes!("app/screen.js")),
     ("routines.js", "text/javascript; charset=utf-8", include_bytes!("app/routines.js")),
     ("models.js", "text/javascript; charset=utf-8", include_bytes!("app/models.js")),
     ("schemes.js", "text/javascript; charset=utf-8", include_bytes!(concat!(env!("OUT_DIR"), "/schemes.js"))),

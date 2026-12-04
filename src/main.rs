@@ -26,6 +26,7 @@ mod people;
 mod push;
 mod riveting;
 mod routines;
+mod screen;
 mod settings;
 mod shares;
 mod store;

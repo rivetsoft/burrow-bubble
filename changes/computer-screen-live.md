@@ -1,0 +1,2 @@
+- **Watch a Rivet's screen live (early).** In the web app, Watch Screen in a Rivet's details shows its computer's screen as it changes, on a computer or a phone. An asleep computer stays asleep until you wake it.
+- **Take Over.** On a paired computer, Take Over lets you click, type and scroll on the Rivet's screen while its screen tools wait, and Hand Back gives it back. Closing the view, or losing the connection for 20 seconds, hands it back too.
