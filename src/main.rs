@@ -79,6 +79,12 @@ RIVET_CLOUD_COMPUTERS_RUNNING
           How many computers run at once (by default 2). The next one waits for one to stop.
 RIVET_CLOUD_COMPUTER_MEMORY_MB, RIVET_CLOUD_COMPUTER_CPUS
           The most memory and processors one computer gets (by default 2048 and 2).
+RIVET_CLOUD_INCUS_TOKEN
+          A trust token from your Incus, made for one restricted project, so Rivets can have
+          computers there. Used once to join it; a certificate with more power is refused.
+RIVET_CLOUD_INCUS_RUNNING, RIVET_CLOUD_INCUS_IMAGE, RIVET_CLOUD_INCUS_PROJECT, RIVET_CLOUD_INCUS_VM
+          How many run at once in Incus (2), its image (images:debian/12), its project
+          (rivet-computers), and 1 for virtual machines instead of containers.
 RIVET_CLOUD_ACTIVEPIECES_URL
           Where Activepieces runs beside the server, as an https address, so the Rivets can use
           its apps. compose.activepieces.yaml sets it.

@@ -24,6 +24,10 @@ services:
       # how many run at once, and their size (small, default or large).
       - RIVET_CLOUD_BOAT_RUNNING=${RIVET_CLOUD_BOAT_RUNNING:-4}
       - RIVET_CLOUD_BOAT_SIZE=${RIVET_CLOUD_BOAT_SIZE:-small}
+      # Rivets' computers in your own Incus: a trust token for one restricted project (the README's
+      # "In Incus" says how to make it), used once, and how many run at once there.
+      - RIVET_CLOUD_INCUS_TOKEN=${RIVET_CLOUD_INCUS_TOKEN:-}
+      - RIVET_CLOUD_INCUS_RUNNING=${RIVET_CLOUD_INCUS_RUNNING:-2}
     volumes:
       - rivet-cloud-data:/data
     # A ceiling, so the server can never take a host's memory or processors from what else runs
