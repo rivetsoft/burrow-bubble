@@ -780,7 +780,7 @@ impl Place {
     }
 
     fn board(&self) -> Value {
-        let tasks: Vec<Value> = self.desk.tasks.iter().map(|t| json!({ "title": t.title, "rivet": t.rivet, "state": t.state.name(), "column": t.state.label(), "conv": t.conv })).collect();
+        let tasks: Vec<Value> = self.desk.tasks.iter().map(rivet_team::desk::Task::json).collect();
         json!({ "tasks": tasks })
     }
 
@@ -1625,7 +1625,10 @@ async fn shared_card(State(app): State<App>, headers: HeaderMap, UrlPath(share):
         if !rivet.is_empty() && !p.desk.members(&room).iter().any(|r| r.name == rivet) {
             return Err(Error::BadRequest(format!("{rivet} isn't in this room. Choose one of its Rivets.")));
         }
-        p.desk.tasks.push(rivet_team::desk::Task { title, rivet, state: rivet_team::desk::TaskState::ToDo, conv: Conv::Room(room).key() });
+        // A guest is neither the person nor a Rivet, so the card doesn't say who made it.
+        let conv = Conv::Room(room);
+        let line = p.desk.lines(&conv).len().checked_sub(1);
+        p.desk.add_card(&title, &rivet, rivet_team::desk::TaskState::ToDo, &conv.key(), rivet_team::card::Who::Unknown, line);
         p.save();
         Ok(Value::Null)
     })
@@ -3219,7 +3222,7 @@ pub(crate) mod tests {
         let (addr, code, data) = start_in("riveting-board");
         let auth = owner(&addr, &code);
         let a = [("Authorization", auth.as_str())];
-        fake_claude(&data, "On it.\n```tasks\nworking: Plan three days in Lisbon\ntodo Nova: Pick the May dates\n```");
+        fake_claude(&data, "On it.\n```tasks\nworking: Plan three days in Lisbon\ntodo Nova: Pick the May dates | high | due 2026-12-10 14:00 | Sam is away the second week\n```");
         let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Travel", "model": "claude" }))).2;
         let conv = nova["conv"].as_str().unwrap().to_string();
         let mut events = follow(&addr, &auth, None);
@@ -3228,7 +3231,15 @@ pub(crate) mod tests {
         let (_, _, lines) = call(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/lines?from=1"), &a, None);
         assert_eq!(lines["lines"][0]["line"]["text"], "On it.", "the block is hidden from the chat");
         let (_, _, board) = call(&addr, "GET", "/api/v1/riveting/board", &a, None);
-        assert_eq!(board["tasks"], json!([{ "title": "Plan three days in Lisbon", "rivet": "Nova", "state": "working", "column": "Working", "conv": conv }, { "title": "Pick the May dates", "rivet": "Nova", "state": "todo", "column": "To do", "conv": conv }]), "{board}");
+        // The keys the board has always had, as an older Riveting and the web app read them.
+        let first: Vec<Value> = board["tasks"].as_array().unwrap().iter().map(|t| json!({ "title": t["title"], "rivet": t["rivet"], "state": t["state"], "column": t["column"], "conv": t["conv"] })).collect();
+        assert_eq!(json!(first), json!([{ "title": "Plan three days in Lisbon", "rivet": "Nova", "state": "working", "column": "Working", "conv": conv }, { "title": "Pick the May dates", "rivet": "Nova", "state": "todo", "column": "To do", "conv": conv }]), "{board}");
+        // And what a card holds beside them, added to each.
+        let card = &board["tasks"][1];
+        assert_eq!((&card["priority"], &card["due"], &card["notes"], &card["by"], &card["waiting"], &card["history"]), (&json!("high"), &json!("2026-12-10 14:00"), &json!("Sam is away the second week"), &json!({ "who": "rivet", "name": "Nova" }), &json!(""), &json!([])), "{card}");
+        assert!(card["id"].as_str().is_some_and(|id| id.len() == 10) && card["id"] != board["tasks"][0]["id"], "{card}");
+        assert!(card["made"].as_u64().is_some_and(|at| at > 0) && card["made"] == card["moved"] && card["line"].as_u64().is_some(), "{card}");
+        assert_eq!(card.as_object().unwrap().len(), 15, "{card}");
         let _ = std::fs::remove_dir_all(&data);
     }
 
