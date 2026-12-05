@@ -10,6 +10,7 @@ mod ai;
 mod app;
 mod auth;
 mod bookmarks;
+mod computer_files;
 mod computers;
 mod conflicts;
 mod dav;
@@ -32,6 +33,7 @@ mod services;
 mod settings;
 mod shares;
 mod store;
+mod terminal;
 mod todos;
 
 use std::io::{Read, Write};

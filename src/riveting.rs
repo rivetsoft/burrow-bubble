@@ -1039,6 +1039,14 @@ async fn overview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
     let limits = lock_cloud(&app.cloud).limits_of(&s.person)?;
     v["engines"] = allowed(engines_of(&app, &i), &limits);
     v["attachment_max"] = json!(app.rivetings.attachment_max);
+    // What this device may do with a Rivet's computer beyond watching its screen, so a window
+    // never offers what the server would refuse: a terminal and writing files take a paired
+    // computer, and a phone reads files.
+    if let Some(computers) = v["computers"].as_object_mut() {
+        let full = s.scope == Scope::Full;
+        computers.insert("terminal".into(), json!(full));
+        computers.insert("files".into(), json!(if full { "write" } else { "read" }));
+    }
     Ok(Json(v))
 }
 
@@ -1732,7 +1740,7 @@ pub(crate) fn decoded(q: &Option<String>, key: &str) -> Option<String> {
 
 /// A file name for a header's `filename*`: letters, digits and a few marks as they are, the
 /// rest percent-encoded.
-fn encoded(name: &str) -> String {
+pub(crate) fn encoded(name: &str) -> String {
     name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 

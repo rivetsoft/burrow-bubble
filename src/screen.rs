@@ -69,7 +69,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/riveting/rivets/{id}/screen/input", post(input))
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -286,16 +286,17 @@ impl Hub {
 }
 
 /// The Rivet asked about, for one of the person's devices.
-struct Who {
-    all: Arc<Computers>,
-    session: Session,
-    instance: String,
-    rivet: String,
-    name: String,
-    settings: Settings,
+pub(crate) struct Who {
+    pub(crate) all: Arc<Computers>,
+    pub(crate) session: Session,
+    pub(crate) instance: String,
+    pub(crate) rivet: String,
+    pub(crate) name: String,
+    pub(crate) settings: Settings,
 }
 
-async fn who(app: &App, headers: &HeaderMap, id: &str) -> Result<Who, Error> {
+/// `to` ends the sentence for a computer that's off: "to watch its screen".
+pub(crate) async fn who(app: &App, headers: &HeaderMap, id: &str, to: &str) -> Result<Who, Error> {
     let (session, i) = crate::riveting::instance(app, headers).await?;
     let all = app.rivetings.computers.clone().ok_or_else(|| Error::Conflict(NO_COMPUTERS.into()))?;
     let rivet = id.to_string();
@@ -308,7 +309,7 @@ async fn who(app: &App, headers: &HeaderMap, id: &str) -> Result<Who, Error> {
     let name = found["name"].as_str().unwrap_or_default().to_string();
     let settings = Settings::parse(found["settings"].as_str().unwrap_or_default());
     if !settings.on {
-        return Err(Error::Conflict(format!("{name}'s computer is off. Turn it on under Computer in {name}'s details to watch its screen.")));
+        return Err(Error::Conflict(format!("{name}'s computer is off. Turn it on under Computer in {name}'s details {to}.")));
     }
     let instance = session.instance.clone().ok_or(Error::NotFound)?;
     Ok(Who { all, session, instance, rivet: id.to_string(), name, settings })
@@ -376,11 +377,11 @@ impl Drop for Viewer {
     }
 }
 
-fn chunk(data: &str) -> Bytes {
+pub(crate) fn chunk(data: &str) -> Bytes {
     Bytes::from(format!("data: {data}\n\n"))
 }
 
-fn event_stream(body: Body) -> Response {
+pub(crate) fn event_stream(body: Body) -> Response {
     let mut res = Response::new(body);
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("text/event-stream"));
@@ -393,7 +394,7 @@ fn event_stream(body: Body) -> Response {
 /// whenever the screen changes, and the state again whenever it changes. A computer that's
 /// asleep, or can't be watched, gets one state saying so, and the stream ends.
 async fn watch(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<Response, Error> {
-    let w = who(&app, &headers, &id).await?;
+    let w = who(&app, &headers, &id, "to watch its screen").await?;
     let token = crate::http::token_of(&headers).ok_or(Error::Unauthorized)?;
     let device = w.session.device.clone();
     let opened = tokio::task::spawn_blocking(move || open(&w)).await.map_err(|e| Error::Internal(e.to_string()))?;
@@ -441,20 +442,22 @@ async fn watch(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<
 
 /// POST .../screen/wake: wakes the computer, at the person's word, so it can be watched.
 async fn wake(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<StatusCode, Error> {
-    let w = who(&app, &headers, &id).await?;
-    tokio::task::spawn_blocking(move || {
-        let computer = w.all.watch(&w.instance, &w.session.person, &w.rivet, &w.settings, true).map_err(|why| Error::Conflict(why.unwrap_or_default()))?;
-        let woken = computer.wake();
-        w.all.unwatch(&w.instance, &w.rivet);
-        w.all.started(&format!("{}.{}", w.instance, w.rivet), &computer);
-        woken.map_err(|e| match computer.last_start() {
-            Some(Err(said)) => Error::Conflict(format!("{}'s computer couldn't start, and the server's owner needs to look at it. {said}", w.name)),
-            _ => Error::Conflict(format!("{}'s computer couldn't wake. {e}", w.name)),
-        })
-    })
-    .await
-    .map_err(|e| Error::Internal(e.to_string()))??;
+    let w = who(&app, &headers, &id, "to watch its screen").await?;
+    tokio::task::spawn_blocking(move || wake_now(&w)).await.map_err(|e| Error::Internal(e.to_string()))??;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Wakes the computer at the person's word, making it first when it was never made. It takes a
+/// place among the running computers as a tool call does, and waits for one when all are taken.
+pub(crate) fn wake_now(w: &Who) -> Result<(), Error> {
+    let computer = w.all.watch(&w.instance, &w.session.person, &w.rivet, &w.settings, true).map_err(|why| Error::Conflict(why.unwrap_or_default()))?;
+    let woken = computer.wake();
+    w.all.unwatch(&w.instance, &w.rivet);
+    w.all.started(&format!("{}.{}", w.instance, w.rivet), &computer);
+    woken.map_err(|e| match computer.last_start() {
+        Some(Err(said)) => Error::Conflict(format!("{}'s computer couldn't start, and the server's owner needs to look at it. {said}", w.name)),
+        _ => Error::Conflict(format!("{}'s computer couldn't wake. {e}", w.name)),
+    })
 }
 
 /// The hub of a screen this device is watching.
@@ -478,7 +481,7 @@ fn holds(hub: &Hub, device: &str) -> bool {
 /// POST .../screen/take-over: this device has the screen from now, and the Rivet's screen tools
 /// wait. A paired computer only.
 async fn take_over(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<StatusCode, Error> {
-    let w = who(&app, &headers, &id).await?;
+    let w = who(&app, &headers, &id, "to watch its screen").await?;
     if w.session.scope != Scope::Full {
         return Err(Error::Forbidden("Only a paired computer can take over a Rivet's screen. A phone can watch it.".into()));
     }
@@ -491,7 +494,7 @@ async fn take_over(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlP
 
 /// POST .../screen/hand-back: the Rivet has its screen again. Any of the person's devices may.
 async fn hand_back(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<StatusCode, Error> {
-    let w = who(&app, &headers, &id).await?;
+    let w = who(&app, &headers, &id, "to watch its screen").await?;
     let hub = lock(&w.all.screens).get(&format!("{}.{}", w.instance, w.rivet)).cloned();
     if let Some(hub) = hub
         && lock(&hub.inner).holder.take().is_some()
@@ -504,14 +507,14 @@ async fn hand_back(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlP
 
 /// POST .../screen/still: the page that has the screen is still there, which keeps the lease.
 async fn still(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<StatusCode, Error> {
-    let w = who(&app, &headers, &id).await?;
+    let w = who(&app, &headers, &id, "to watch its screen").await?;
     let hub = watched(&w)?;
     if holds(&hub, &w.session.device) { Ok(StatusCode::NO_CONTENT) } else { Err(Error::Conflict(format!("{} has the screen again.", w.name))) }
 }
 
 /// POST .../screen/input: a click, a key or typing, for the device that has the screen.
 async fn input(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
-    let w = who(&app, &headers, &id).await?;
+    let w = who(&app, &headers, &id, "to watch its screen").await?;
     if w.session.scope != Scope::Full {
         return Err(Error::Forbidden("Only a paired computer can use a Rivet's screen. A phone can watch it.".into()));
     }
@@ -574,7 +577,7 @@ fn checked(e: &Value, (w, h): (u32, u32)) -> Result<Value, Error> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::http::tests::{bearer, call, start_all};
     use rivet_computer::fake::Fake;
@@ -583,9 +586,14 @@ mod tests {
 
     /// The event stream of a screen, read a line at a time.
     fn open_view(addr: &str, auth: &str, rivet: &str) -> BufReader<TcpStream> {
+        open_stream(addr, auth, &format!("/api/v1/riveting/rivets/{rivet}/screen"))
+    }
+
+    /// An event stream at `path`, read a line at a time.
+    pub(crate) fn open_stream(addr: &str, auth: &str, path: &str) -> BufReader<TcpStream> {
         let mut s = TcpStream::connect(addr).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        write!(s, "GET /api/v1/riveting/rivets/{rivet}/screen HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {auth}\r\n\r\n").unwrap();
+        write!(s, "GET {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {auth}\r\n\r\n").unwrap();
         let mut r = BufReader::new(s);
         let mut line = String::new();
         r.read_line(&mut line).unwrap();
@@ -598,7 +606,7 @@ mod tests {
     }
 
     /// The next event that matches, skipping the others.
-    fn next(r: &mut BufReader<TcpStream>, want: impl Fn(&Value) -> bool) -> Value {
+    pub(crate) fn next(r: &mut BufReader<TcpStream>, want: impl Fn(&Value) -> bool) -> Value {
         loop {
             let mut line = String::new();
             assert!(r.read_line(&mut line).unwrap() > 0, "the stream ended");
@@ -611,7 +619,7 @@ mod tests {
         }
     }
 
-    fn until(what: impl Fn() -> bool) -> bool {
+    pub(crate) fn until(what: impl Fn() -> bool) -> bool {
         for _ in 0..200 {
             if what() {
                 return true;
