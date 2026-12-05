@@ -49,6 +49,8 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .route("/api/v1/app-passwords/{id}", delete(revoke_app_password))
         .merge(crate::riveting::routes())
         .merge(crate::screen::routes())
+        .merge(crate::terminal::routes())
+        .merge(crate::computer_files::routes())
         .merge(crate::routines::routes())
         .merge(crate::integrations::routes())
         .merge(crate::computers::routes())

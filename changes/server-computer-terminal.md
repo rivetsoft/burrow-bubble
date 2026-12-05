@@ -1,0 +1,3 @@
+- **A terminal in a Rivet's computer, from Riveting (early).** A paired computer can open a shell in a Rivet's computer on the server, as the computer's plain user. A phone, a guest and an agent's token are refused, each open is in the activity log, and a terminal closes when its window does, 20 seconds after the window stops answering, and after 15 minutes with nothing typed.
+- **The files in a Rivet's computer, from Riveting (early).** Your devices can list the home folder and read a file; a paired computer can write one. Nothing outside the home folder is reached, by a path or through a link.
+- Neither needs a new computer image, and no computer is made again for them. The web app has neither yet, and at Boat they have not been run.

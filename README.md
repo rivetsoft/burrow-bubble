@@ -419,7 +419,7 @@ conversation or all of them, with the columns side by side. Add a Rivet, New Roo
 browser changes a Rivet's details (name, title, face, provider, replies, computer on or off, soul)
 and its routines, and answers a Rivet's cards, Make Rivet included; adding Rivets and rooms, Room Settings, memories, webhooks, a computer's internet
 and tools, and Advanced need a browser paired as a computer. Riveting's Files
-view isn't here yet, since the server doesn't offer a Rivet's files, and cards move only as the
+view isn't here yet (the server offers the files in a Rivet's computer, and only Riveting shows them so far), and cards move only as the
 Rivets move them, as in Riveting.
 
 **Preferences** has a page for each part of the server: Apps, Devices, People, Shares, Providers,
@@ -934,6 +934,30 @@ a Rivet, its provider or a computer, and isn't in any log or answer.
 `RIVET_CLOUD_BOAT_SIZE` their size, `small`, `default` or `large` as Boat names them (`small`). A
 computer at Boat stops after an hour unused, and Boat's own timer stops it two hours after the
 server last heard from it, so one is never left running if the server goes away.
+
+**A terminal and the files, from Riveting (early).** For a Rivet on this server, Riveting's
+Computer section has Open Terminal and Show Files beside Watch Screen. Both come through this
+server as the screen does, so the computer still opens no port, and both use the `python3` every
+computer already has, so no computer is made again for them.
+
+Open Terminal is a login shell as the computer's plain user `rivet`, never root, in a
+pseudo-terminal inside the computer. It's for a paired computer only: a phone, a guest and an
+agent's token are refused, and Riveting on a device paired as a phone doesn't show the button.
+Each open is written to the activity log. A computer has one terminal per Rivet; it ends when its
+window closes, 20 seconds after that window stops answering, and after 15 minutes with nothing
+typed. While it's open the computer stays awake and its time counts toward the person's hours.
+The Rivet keeps using its computer meanwhile: a terminal is beside the Rivet, not instead of it.
+
+Show Files lists the computer's home folder, a folder at a time, and reads one file up to the
+attachment size. Any of the person's devices may; writing a file takes a paired computer and room
+in the person's space. Paths are resolved inside the computer and held to the home folder, links
+followed and checked, so nothing outside it is listed, read or written. There is no delete, move
+or folder download yet. An asleep computer says it's asleep and is never woken by looking.
+
+At Boat the same requests are carried over Boat's command call, where every minute awake is
+billed. That part was written from Boat's documentation and has not been run at Boat. The web app
+has neither yet. `tests/terminal-live.py SOCKET IMAGE` checks both on a scratch server with a real
+Podman socket, through Riveting's own client code.
 
 **Watching the screen and Take Over at Boat (early).** Watch Screen and Take Over work for a
 computer at Boat as they do for one on this server, and the computer still opens no port: the

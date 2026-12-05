@@ -135,13 +135,16 @@ pub struct Caps {
     pub boat_size: String,
     /// How many run at once in Incus. Each gets this server's memory and processors.
     pub incus_running: usize,
-    /// How long a person's take-over of a screen lasts after the last sign of their view.
+    /// How long a person's take-over of a screen lasts after the last sign of their view, and a
+    /// terminal after the last sign of its window.
     pub lease: Duration,
+    /// How long a person's terminal stays open with nothing typed.
+    pub terminal_idle: Duration,
 }
 
 impl Default for Caps {
     fn default() -> Self {
-        Caps { running: 2, memory_mb: 2048, cpus: 2, idle: mcp::IDLE, wait: WAIT, image: Image::pulled(None), boat_running: 4, boat_idle: BOAT_IDLE, boat_size: boat::SIZES[0].into(), incus_running: 2, lease: crate::screen::LEASE }
+        Caps { running: 2, memory_mb: 2048, cpus: 2, idle: mcp::IDLE, wait: WAIT, image: Image::pulled(None), boat_running: 4, boat_idle: BOAT_IDLE, boat_size: boat::SIZES[0].into(), incus_running: 2, lease: crate::screen::LEASE, terminal_idle: crate::terminal::IDLE }
     }
 }
 
@@ -203,6 +206,7 @@ impl Caps {
             boat_running: num(BOAT_RUNNING_ENV).map_or(d.boat_running, |n| n as usize),
             boat_size: size.unwrap_or(d.boat_size.clone()),
             incus_running: num(INCUS_RUNNING_ENV).map_or(d.incus_running, |n| n as usize),
+            terminal_idle: num(crate::terminal::IDLE_TEST_ENV).map_or(d.terminal_idle, |s| Duration::from_secs(u64::from(s))),
             ..d
         }
     }
@@ -339,6 +343,8 @@ pub struct Computers {
     now: fn() -> i64,
     /// The screens being watched, by the computer's tag ([crate::screen]).
     pub(crate) screens: Mutex<HashMap<String, Arc<crate::screen::Hub>>>,
+    /// The terminals open, by the computer's tag and the device ([crate::terminal]).
+    pub(crate) terminals: Mutex<HashMap<(String, String), Arc<crate::terminal::Terminal>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -489,6 +495,7 @@ impl Computers {
             sends: OnceLock::new(),
             now: crate::http::now,
             screens: Mutex::default(),
+            terminals: Mutex::default(),
         };
         // The key saved before, opened with the server's secret. One that no longer opens is
         // left as it is, and the owner's Computers page says why.
@@ -884,6 +891,10 @@ impl Computers {
         let watched = lock(&self.screens).remove(&tag);
         if let Some(hub) = watched {
             hub.end(if remove { "This Rivet's computer was removed, so its screen closed." } else { "This Rivet's computer was turned off, so its screen closed." });
+        }
+        let open: Vec<_> = lock(&self.terminals).iter().filter(|((of, _), _)| *of == tag).map(|(_, t)| t.clone()).collect();
+        for terminal in open {
+            terminal.end(if remove { "This Rivet's computer was removed, so the terminal closed." } else { "This Rivet's computer was turned off, so the terminal closed." });
         }
         let awake = {
             let mut inner = lock(&self.inner);
