@@ -487,7 +487,14 @@ async function main() {
   ok(await until(async () => (await data(small, "pattern")) === ""), "the phone still has the picture after it was removed");
   await toHome(wide);
   expect("no attribute is left", await wide.evaluate(() => Object.keys(document.documentElement.dataset).sort().join(",")), "look,theme");
-  ok((await wide.screenshot()).equals(plain), "with the picture removed, Home isn't drawn exactly as before one was chosen");
+  // Home is drawn again after the tab opens (its lists load, a fade ends), so this waits until
+  // it is drawn as it was instead of taking one picture a fixed moment after the click.
+  const same = await until(async () => (await wide.screenshot()).equals(plain));
+  if (!same) {
+    const now = await wide.evaluate(() => ({ focus: document.activeElement && document.activeElement.tagName + "." + document.activeElement.className, scroll: document.querySelector("#home").scrollTop, moving: document.getAnimations().length, tiles: document.querySelectorAll("#home .hm-tile").length }));
+    console.log("  Home as it is now: " + JSON.stringify(now));
+  }
+  ok(same, "with the picture removed, Home isn't drawn exactly as before one was chosen");
   await browser.close();
 }
 
