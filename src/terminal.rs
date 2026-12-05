@@ -356,18 +356,18 @@ mod tests {
     use std::net::TcpStream;
 
     fn has_python() -> bool {
-        std::process::Command::new("python3").arg("--version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+        ["python3", "bash"].iter().all(|p| std::process::Command::new(p).arg("--version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()))
     }
 
     /// Computers whose terminal really runs, here: the program the server would start in the
-    /// computer, with `sh` for its login shell and `home` as its home folder.
+    /// computer, with a plain `bash` for its login shell and `home` as its home folder.
     fn real_shells(home: &std::path::Path) -> Arc<Fake> {
         let home = home.to_path_buf();
         std::fs::create_dir_all(&home).unwrap();
         Arc::new(Fake::new().spawning(move |argv| {
             assert_eq!((argv[0], argv[1], &argv[5..]), ("python3", "-c", &["bash", "-l"][..]), "a login shell, through the python3 the computer has");
             let mut c = std::process::Command::new("python3");
-            c.args(&argv[1..5]).arg("sh").env("HOME", &home).env("PS1", "$ ").env_remove("ENV").current_dir(&home);
+            c.args(&argv[1..5]).args(["bash", "--norc", "--noprofile"]).env("HOME", &home).env("PS1", "$ ").env_remove("ENV").current_dir(&home);
             c
         }))
     }
@@ -494,7 +494,7 @@ mod tests {
     #[test]
     fn a_command_typed_runs_in_the_computer_and_the_terminal_follows_its_size_and_ends_with_its_stream() {
         if !has_python() {
-            eprintln!("skipped: no python3 on this machine");
+            eprintln!("skipped: no python3 or bash on this machine");
             return;
         }
         let s = scene("terminal", crate::computers::Caps { idle: Duration::ZERO, ..Default::default() });
@@ -567,7 +567,7 @@ mod tests {
     #[test]
     fn a_terminal_ends_when_its_viewer_goes_quiet_and_when_nothing_is_typed_for_a_while() {
         if !has_python() {
-            eprintln!("skipped: no python3 on this machine");
+            eprintln!("skipped: no python3 or bash on this machine");
             return;
         }
         let s = scene("terminal-quiet", crate::computers::Caps { lease: Duration::from_millis(1500), terminal_idle: Duration::from_secs(6), ..Default::default() });
