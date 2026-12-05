@@ -623,9 +623,20 @@ async function setWeb(key, value) {
   const ms = Math.floor(Date.now() + S.skew * 1000);
   WEB_LAST.n = ms > WEB_LAST.ms ? 0 : WEB_LAST.n + 1;
   WEB_LAST.ms = Math.max(ms, WEB_LAST.ms);
-  const clock = String(WEB_LAST.ms).padStart(13, "0") + "." + String(WEB_LAST.n).padStart(4, "0") + "." + device;
+  const stamp = () => String(WEB_LAST.ms).padStart(13, "0") + "." + String(WEB_LAST.n).padStart(4, "0") + "." + device;
   try {
-    await api("POST", "/api/v1/settings/" + WEB + "/changes", { since: 0, changes: [{ key, value, clock }] });
+    // The server keeps the change with the later clock. This device's clock is the server's to
+    // the second only, so a change made a moment after another device's can carry the earlier
+    // one and be left out. The server answers with the clock it kept: a change it left out is
+    // sent again from just after that one, as the later change it is.
+    for (let tries = 0; tries < 3; tries++) {
+      const clock = stamp();
+      const got = await api("POST", "/api/v1/settings/" + WEB + "/changes", { since: 0, changes: [{ key, value, clock }] });
+      const kept = ((got && got.changes) || []).find((c) => c.key === key);
+      if (!kept || kept.clock <= clock || S.web[key] !== value) break;
+      WEB_LAST.ms = Math.max(WEB_LAST.ms, parseInt(kept.clock, 10) || 0);
+      WEB_LAST.n = (parseInt(kept.clock.split(".")[1], 10) || 0) + 1;
+    }
   } catch (e) {
     if (was == null) delete S.web[key];
     else S.web[key] = was;

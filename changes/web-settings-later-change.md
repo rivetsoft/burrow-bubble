@@ -1,0 +1,1 @@
+- A change to the web app's look or its other settings made a moment after one on another device is kept. Before, it could be left out without a word, so the other devices never showed it.

@@ -285,6 +285,11 @@ async function main() {
   expect("and the one followed stays followed", await VAR(wide, "--view"), "#eff1f5");
 
   // ---- 3. The person's look, and a device with its own ----
+  // Another device's change carries a clock a few seconds ahead of the laptop's, as a clock
+  // known only to the second can. The laptop's change after it is the later one, and is kept.
+  const held = (await call("POST", "/api/v1/settings/rivet-cloud-web/changes", tower, { since: 0, changes: [] })).changes.find((c) => c.key === "look");
+  const ahead = String(Date.now() + 4000).padStart(13, "0") + ".0000.ahead";
+  expect("a change with a later clock is taken", (await call("POST", "/api/v1/settings/rivet-cloud-web/changes", tower, { since: 0, changes: [{ key: "look", value: held.value, clock: ahead }] })).taken, 1);
   await press(wide, "A Palette");
   await wide.getByRole("radio", { name: "Dracula", exact: true }).click();
   await small.waitForFunction(() => document.documentElement.style.getPropertyValue("--view") === "#282a36", null, { timeout: 30000 }).catch(() => {});
