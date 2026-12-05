@@ -1067,11 +1067,12 @@ async fn add_rivet(State(app): State<App>, headers: HeaderMap, Json(body): Json<
     Ok((StatusCode::CREATED, Json(v)).into_response())
 }
 
-/// The person's answer to a Rivet's suggestion, from any device: `make` true adds the Rivet,
-/// within the person's limit, and the Rivet who suggested it asks it what it wanted first.
+/// The person's answer to a Rivet's suggestion, from any of their devices, their phone too:
+/// `make` true adds the Rivet the card showed, within the person's limit, and the Rivet who
+/// suggested it asks it what it wanted first. The card is only ever shown to the person, so
+/// every device that sees it can answer it.
 async fn answer_offer(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
     let (s, i) = instance(&app, &headers).await?;
-    full(&s, "make a Rivet")?;
     let make = body["make"] == true;
     let (most, owner) = {
         let c = lock_cloud(&app.cloud);
@@ -2523,6 +2524,47 @@ pub(crate) mod tests {
         assert_eq!(overview["rivets"][1]["name"], "Juno");
         assert_eq!(overview["offers"], json!([]));
         assert_eq!(call(&addr, "POST", "/api/v1/riveting/offers/juno", &a, Some(json!({ "make": true }))).0, 404, "a card is answered once");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_phone_makes_the_rivet_its_card_suggests_and_no_guest_can() {
+        let (addr, code, data) = start_in("riveting-offer-phone");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        fake_claude(&data, "Reviews need someone.\n```rivet\nname: Juno\ntitle: Reviews\nsoul: Careful.\nwhy: Nobody reads reviews.\n```");
+        let nova = rivet(&addr, &auth, "Nova");
+        let kai = rivet(&addr, &auth, "Kai");
+        let trip = room(&addr, &auth, "Trip", &[&nova, &kai]);
+        let p = call(&addr, "POST", "/api/v1/pairings", &a, Some(json!({ "kind": "phone" }))).2;
+        let phone = bearer(&call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Pixel" }))).2["token"]);
+        let ph = [("Authorization", phone.as_str())];
+        let mut events = follow(&addr, &auth, None);
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/chat:{nova}/messages"), &ph, Some(json!({ "text": "Make me a Rivet for reviews." }))).0, 202);
+        until(&mut events, |e| e["type"] == "offers" && e["offers"][0]["name"] == "Juno");
+
+        // Sam, a guest of Trip, and Lee, a teammate, can't answer Aaron's card, and never see it.
+        let invite = call(&addr, "POST", "/api/v1/shares", &a, Some(json!({ "kind": "room", "thing": trip, "access": "edit", "name": "Sam" }))).2;
+        let sam = bearer(&call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": invite["code"], "name": "Sam", "device": "Phone" }))).2["token"]);
+        let team = call(&addr, "POST", "/api/v1/invites", &a, Some(json!({ "name": "Lee" }))).2;
+        let lee = bearer(&call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": team["code"], "name": "Lee", "device": "Laptop" }))).2["token"]);
+        for (who, token) in [("guest", &sam), ("teammate", &lee)] {
+            let w = [("Authorization", token.as_str())];
+            let s = call(&addr, "POST", "/api/v1/riveting/offers/juno", &w, Some(json!({ "make": true }))).0;
+            assert!(matches!(s, 401 | 403 | 404), "{who}: {s}");
+            let (_, _, theirs) = call(&addr, "GET", "/api/v1/riveting", &w, None);
+            assert!(theirs["offers"].as_array().is_none_or(|o| o.is_empty()), "{who} sees no card: {theirs}");
+        }
+
+        // Aaron answers on his phone, and the Rivet the card showed is made.
+        let (s, _, why) = call(&addr, "POST", "/api/v1/riveting/offers/juno", &ph, Some(json!({ "make": true })));
+        assert_eq!(s, 204, "the owner's phone makes the Rivet its card offered: {why}");
+        let (_, _, overview) = call(&addr, "GET", "/api/v1/riveting", &ph, None);
+        let juno = overview["rivets"].as_array().unwrap().iter().find(|r| r["name"] == "Juno").cloned().expect("Juno is made");
+        assert_eq!((juno["title"].as_str(), juno["soul"].as_str()), (Some("Reviews"), Some("Careful.")));
+        assert_eq!(overview["offers"], json!([]));
+        let (_, _, lines) = call(&addr, "GET", &format!("/api/v1/riveting/chats/chat:{nova}/lines"), &ph, None);
+        assert!(lines["lines"].as_array().unwrap().iter().any(|l| l["line"]["text"] == "You made Juno, as Nova suggested. It's in the sidebar."), "{lines}");
         let _ = std::fs::remove_dir_all(&data);
     }
 

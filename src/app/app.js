@@ -2184,9 +2184,10 @@ app.addEventListener("click", async (e) => {
     const id = el.dataset.id;
     el.setAttribute("aria-busy", "true");
     api("POST", "/api/v1/riveting/offers/" + encodeURIComponent(id), { make: el.dataset.make === "true" })
-      .catch((e) => (e.status === 409 || e.status === 400) && toast(e.message))
+      .then(() => S.ov && (S.ov.offers = (S.ov.offers || []).filter((o) => o.id !== id)))
+      .catch((e) => (e.status === 404 ? S.ov && (S.ov.offers = (S.ov.offers || []).filter((o) => o.id !== id)) : toast(e.message || "The suggestion wasn't answered. Try again.")))
       .finally(() => {
-        if (S.ov) S.ov.offers = (S.ov.offers || []).filter((o) => o.id !== id);
+        el.removeAttribute("aria-busy");
         draw();
       });
     return;
