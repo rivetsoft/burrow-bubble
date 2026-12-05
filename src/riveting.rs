@@ -1067,11 +1067,12 @@ async fn add_rivet(State(app): State<App>, headers: HeaderMap, Json(body): Json<
     Ok((StatusCode::CREATED, Json(v)).into_response())
 }
 
-/// The person's answer to a Rivet's suggestion, from any device: `make` true adds the Rivet,
-/// within the person's limit, and the Rivet who suggested it asks it what it wanted first.
+/// The person's answer to a Rivet's suggestion, from any of their devices, their phone too:
+/// `make` true adds the Rivet the card showed, within the person's limit, and the Rivet who
+/// suggested it asks it what it wanted first. The card is only ever shown to the person, so
+/// every device that sees it can answer it.
 async fn answer_offer(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
     let (s, i) = instance(&app, &headers).await?;
-    full(&s, "make a Rivet")?;
     let make = body["make"] == true;
     let (most, owner) = {
         let c = lock_cloud(&app.cloud);

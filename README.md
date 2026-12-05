@@ -417,7 +417,7 @@ Destroy this Rivet, which archives it; the button in the header shows or hides t
 or room's memory (pin, forget, change or add a line), and Board shows the cards, from one
 conversation or all of them, with the columns side by side. Add a Rivet, New Room and Room Settings open as dialogs. A phone's
 browser changes a Rivet's details (name, title, face, provider, replies, computer on or off, soul)
-and its routines; adding Rivets and rooms, Room Settings, memories, webhooks, a computer's internet
+and its routines, and answers a Rivet's cards, Make Rivet included; adding Rivets and rooms, Room Settings, memories, webhooks, a computer's internet
 and tools, and Advanced need a browser paired as a computer. Riveting's Files
 view isn't here yet, since the server doesn't offer a Rivet's files, and cards move only as the
 Rivets move them, as in Riveting.
