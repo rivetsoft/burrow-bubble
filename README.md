@@ -1147,8 +1147,8 @@ that its own script can't read.
 | `GET /api/v1/shared-rooms/ID/lines` | A shared room's lines, as `/api/v1/riveting/chats/CONV/lines` gives them, with the sharer's lines under the sharer's name |
 | `POST /api/v1/shared-rooms/ID/messages` | `{"text", "files"}` under your name, shared to write only (403 otherwise); the room's Rivets answer on the sharer's sign-ins. `files` names attachments already sent |
 | `GET /api/v1/shared-rooms/ID/memory` | The room's memory (`items` with `text` and `pinned`, `used`, `max`), when the share shows it (404 otherwise) |
-| `GET /api/v1/shared-rooms/ID/board` | The room's cards (`title`, `rivet`, `state`, `column`), when the share shows the board (404 otherwise) |
-| `POST /api/v1/shared-rooms/ID/board` | `{"title", "rivet"}`: a card in To do for one of the room's Rivets or none, shared to write and showing the board only |
+| `GET /api/v1/shared-rooms/ID/board` | The room's cards as their faces show them (`id`, `title`, `rivet`, `state`, `column`, `priority`, `due`, `waiting`, `moved`), when the share shows the board (404 otherwise). Never a card's notes, its history or who made it |
+| `POST /api/v1/shared-rooms/ID/board` | `{"title", "rivet"}`: a card in To do for one of the room's Rivets or none, shared to write and showing the board only. The owner's board says which guest made it |
 | `PUT /api/v1/room-limits/ROOM` | `{"per_day": N}` or `{"per_day": null}`: the most messages a day everyone one of your rooms is shared with may write in it, from a computer. Past it, their messages get 429 |
 | `POST /api/v1/shared-rooms/ID/files` | The file's bytes as the body, `?name=NAME`: keeps an attachment in the shared room, shared to write only (403 otherwise), up to `attachment_max` from `GET /api/v1/shared-rooms`, and answers the name it's kept under |
 | `GET /api/v1/shared-rooms/ID/files/NAME` | An attachment a line of the shared room names, as `/api/v1/riveting/chats/CONV/files/NAME` gives it |
@@ -1156,7 +1156,7 @@ that its own script can't read.
 | `GET /api/v1/audit` | The activity log, newest first: everyone's for the owner and admins, your own otherwise |
 | `DELETE /api/v1/devices/ID` | Forgets a device; a phone may forget only itself |
 | `PATCH /api/v1/devices/ID` | From a computer: renames a device (`name`), or makes a computer a phone (`kind: "phone"`), which narrows its token at once. A phone can't become a computer; pair it again instead. Your last computer can't become a phone |
-| `GET /api/v1/events` | Server-Sent Events: every change to your Rivets as it happens, each with an id. Send `Last-Event-ID` (or `?last=ID`) to get what you missed; `reload` means read everything again. Each request still waiting on you (`ask`, `missing`) comes first, with no id; `answered` closes one |
+| `GET /api/v1/events` | Server-Sent Events: every change to your Rivets as it happens, each with an id. Send `Last-Event-ID` (or `?last=ID`) to get what you missed; `reload` means read everything again. A `board` event carries the cards that changed (`cards`, each whole) and the ones taken off (`gone`, each `id` and `conv`), whoever changed them: a Rivet, you on any device, or a guest of a shared room. A shared room's stream says only that its cards changed (`{"type": "board", "conv"}`), and the guest reads its board again. Each request still waiting on you (`ask`, `missing`) comes first, with no id; `answered` closes one |
 | `GET /api/v1/riveting` | Your Rivets and rooms with each one's last line (and each Rivet's face), the providers (`engines`), and the newest event's id. `me` is the name on your own lines; `asks` holds each request still waiting on you |
 | `POST /api/v1/riveting/rivets` | `{"name", "title", "soul", "model"}`, from a computer: adds a Rivet. `model` is `claude`, `codex`, `grok`, `claude:MODEL` or empty for the first installed |
 | `POST /api/v1/riveting/rooms` | `{"name", "members", "lead"}` by Rivet name, from a computer: makes a room |
@@ -1167,6 +1167,10 @@ that its own script can't read.
 | `POST /api/v1/riveting/chats/CONV/stop` | Stops every turn that conversation started |
 | `POST /api/v1/riveting/rivets/ID/token` | `{"token"}`, from a computer: answers a Rivet's `ask` event; empty to close it |
 | `GET /api/v1/riveting/board` | The board's cards |
+| `POST /api/v1/riveting/board/cards` | New Card: `{"title", "rivet"}` (a Rivet's id or name) and, when it has them, `priority` (`low`, `high`, `urgent`), `due` (`2026-12-10` or `2026-12-10 14:00`, on your clock) and `notes`. The card goes in To do and its Rivet is told in its chat, which starts its turn. 201 with `{"id", "card"}`. Any of your devices |
+| `PATCH /api/v1/riveting/board/cards/ID` | Changes a card: any of `title`, `notes`, `priority`, `due` (null takes it off), `rivet` (gives it to that Rivet, who is told in its chat) and `state` (`todo`, `working`, `needs`, `done`: moves it). Each change is a step in the card's history. 200 with `{"card"}`; 400 with a sentence, and nothing changed, when any part can't be read. Any of your devices |
+| `DELETE /api/v1/riveting/board/cards/ID` | Takes a card off the board for good. A paired computer only |
+| `PUT /api/v1/riveting/zone` | `{"zone": "America/New_York"}`: your time zone, as the web app and Riveting send it, so a Rivet's "due tomorrow" is your tomorrow and not the server's. The overview's `zone` is the one kept, null until a device sends one |
 | `GET /api/v1/riveting/memory/WHOSE` | A Rivet's (`rivet:ID`) or a room's (`room:ID`) memory: its lines with which are pinned, and how much of the 4 KB file it uses. `PUT` with `{"text"}`, from a computer, writes it |
 | `GET /api/v1/riveting/engines` | Each provider: installed, version, and whether you're signed in |
 | `POST /api/v1/riveting/engines/NAME/install` | The owner, from a computer: installs or updates `claude`, `codex`, `grok` or `opencode` |

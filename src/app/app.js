@@ -298,6 +298,10 @@ async function refresh() {
     }
     for (const r of S.shared) if (r.busy) ov.busy.push(r.conv);
     S.ov = ov;
+    // The server reads a due day such as "tomorrow" on the person's clock, so it's told the
+    // time zone this device is in. One from before it kept a zone isn't asked.
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (ov.board && zone && ov.zone !== zone) api("PUT", "/api/v1/riveting/zone", { zone }).then(() => (ov.zone = zone), () => {});
     S.asks = {};
     for (const a of ov.asks || []) S.asks[a.rivet] = a.type === "integration_ask" ? integrationAsk(a) : { sentence: a.sentence, kind: a.type === "ask" ? "token" : "missing" };
     for (const key of Object.keys(S.convs)) if (key !== S.conv) delete S.convs[key];
@@ -449,6 +453,21 @@ function onEvent(ev) {
       break;
     case "routines":
       return void loadRoutines().then(draw);
+    // Cards changed, by a Rivet or on any device. The person's own board takes the cards the
+    // event carries; a shared room's is read again, as its share shows it now.
+    case "board": {
+      if (ev.conv) return void (S.extra[ev.conv] && S.extra[ev.conv].board && loadExtra(ev.conv, "board").then(draw, () => {}));
+      if (!S.board) return;
+      const gone = (ev.gone || []).map((g) => g.id);
+      const tasks = (S.board.tasks || []).filter((t) => !gone.includes(t.id));
+      for (const card of ev.cards || []) {
+        const at = tasks.findIndex((t) => t.id === card.id);
+        if (at < 0) tasks.push(card);
+        else tasks[at] = card;
+      }
+      S.board.tasks = tasks;
+      break;
+    }
     case "reload":
       return refresh();
     case "engine":

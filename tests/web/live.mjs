@@ -11,6 +11,8 @@
 //   deleted says so, until it's put back;
 // - a client that was offline, or behind another app on a phone, catches up when it's back;
 // - the tree and Todos follow the same way, and a guest reading a share sees changes and can't make any.
+// - the board follows too: a card added, moved or deleted on another device shows on an open board
+//   in a wide window and on a phone, and a guest's board of a shared room follows with no notes.
 //
 //   cargo build -p rivet-cloud
 //   npm install --no-save playwright && npx playwright install chromium
@@ -389,6 +391,78 @@ async function main() {
     ok("a note deleted by its owner says so to the guest", (await until(() => g.page.evaluate(() => Boolean(document.getElementById("ed-gone"))))) > 0);
     await g.ctx.close();
   }
+
+  // The board follows the server's board events: a card another device adds, moves or deletes
+  // shows on a board that's open, in a wide window and on a phone, with nothing read again; and a
+  // guest's board of a shared room follows through the share, with only what a card's face shows.
+  {
+    const rivets = {};
+    for (const name of ["Nova", "Kai"]) rivets[name] = (await call("POST", "/api/v1/riveting/rivets", token, { name, title: "Travel", model: "claude" })).id;
+    const room = await call("POST", "/api/v1/riveting/rooms", token, { name: "Trip", members: [rivets.Nova, rivets.Kai], lead: rivets.Nova });
+    const invite = await call("POST", "/api/v1/shares", token, { kind: "room", thing: room.id, access: "edit", board: true, name: "Ana" });
+    const ana = (await call("POST", "/api/v1/join", null, { code: invite.code, name: "Ana", device: "Phone" })).token;
+    const board = async (size, tok, go) => {
+      const ctx = await browser.newContext(sizes[size]);
+      await ctx.addCookies([{ name: "rivet_cloud", value: tok, url: base }]);
+      const page = await ctx.newPage();
+      page.on("pageerror", (e) => failures.push(size + " board: page error " + e.message));
+      await page.goto(base + "/");
+      await page.waitForFunction(() => typeof S !== "undefined" && S.ov);
+      await page.evaluate(go);
+      await page.waitForSelector("#board");
+      // The board is read before anything changes, so what shows afterwards came by its events.
+      await page.waitForFunction(() => S.board || (S.conv && S.extra[S.conv] && S.extra[S.conv].board));
+      // Set once the board is up: a page that loads again loses it.
+      await page.evaluate(() => (window.keptSince = 1));
+      return { ctx, page };
+    };
+    const own = () => openTab("board");
+    // A wide window keeps the board among the Rivets' views, opened from the sidebar.
+    const w = await board("wide", desk, async () => {
+      await openTab("rivets");
+      document.querySelector('[data-act="rv-view"][data-view="board"]').click();
+    });
+    const p = await board("phone", phone, own);
+    const column = (page, title) => page.evaluate((t) => [...document.querySelectorAll("#board .col")].filter((c) => [...c.querySelectorAll(".bcard .ttl")].some((x) => x.textContent === t)).map((c) => c.querySelector(".hd .t").textContent).join(), title);
+    const same = (page) => page.evaluate(() => window.keptSince === 1);
+    ok("the server says what each device may do to cards", JSON.stringify(await w.page.evaluate(() => S.ov.board)) === JSON.stringify({ add: true, change: true, delete: true }) && (await p.page.evaluate(() => S.ov.board.delete)) === false);
+    ok("and is told the zone the device is in", (await until(async () => (await call("GET", "/api/v1/riveting", token)).zone === (await w.page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)))) > 0);
+
+    const made = await call("POST", "/api/v1/riveting/board/cards", token, { title: "Order the cake", rivet: rivets.Nova, priority: "high", notes: "No nuts." });
+    for (const [name, c] of [["a wide window", w], ["a phone", p]]) {
+      const took = await until(async () => (await column(c.page, "Order the cake")) === "To do");
+      ok("a card added elsewhere shows on " + name + "'s open board", took > 0 && took < 3000, took + " ms");
+    }
+    await call("PATCH", "/api/v1/riveting/board/cards/" + made.id, phone, { state: "working", title: "Order the chocolate cake" });
+    for (const [name, c] of [["a wide window", w], ["a phone", p]]) ok("a card moved and renamed elsewhere moves on " + name, (await until(async () => (await column(c.page, "Order the chocolate cake")) === "Working")) > 0 && (await column(c.page, "Order the cake")) === "");
+
+    // Ana, a guest of Trip, with its board open on her phone.
+    const g = await board("phone", ana, async () => {
+      const key = S.shared[0].conv;
+      S.pane[key] = "board";
+      await openConv(key);
+      await loadExtra(key, "board");
+      draw();
+    });
+    const share = await g.page.evaluate(() => S.shared[0].share);
+    await call("POST", "/api/v1/shared-rooms/" + share + "/board", ana, { title: "Find a dinner place", rivet: "Kai" });
+    ok("a guest's board of a shared room shows a card added to it", (await until(async () => (await column(g.page, "Find a dinner place")) === "To do")) > 0);
+    ok("and the owner's open boards show it too", (await until(async () => (await column(w.page, "Find a dinner place")) === "To do" && (await column(p.page, "Find a dinner place")) === "To do")) > 0);
+    const dinner = (await call("GET", "/api/v1/riveting/board", token)).tasks.find((t) => t.title === "Find a dinner place");
+    ok("the owner sees which guest made it", dinner && dinner.by && dinner.by.who === "guest" && dinner.by.name === "Ana", JSON.stringify(dinner && dinner.by));
+    // The owner's notes on the room's card, and a move: the guest sees the move and never the notes.
+    await call("PATCH", "/api/v1/riveting/board/cards/" + dinner.id, token, { notes: "Budget secret: 600.", state: "done", priority: "urgent" });
+    ok("a change the owner makes to the room's card reaches the guest's board", (await until(async () => (await column(g.page, "Find a dinner place")) === "Done")) > 0);
+    const seen = await g.page.evaluate(() => JSON.stringify([S.extra, S.board, S.ov]));
+    ok("a guest's page holds no notes, no history and none of the owner's own cards", !/secret|600|notes|history|chocolate|No nuts/.test(seen), seen.slice(0, 300));
+    ok("and a guest can't change or delete a card", (await send("PATCH", "/api/v1/riveting/board/cards/" + dinner.id, ana, { state: "todo" })).status >= 403 && (await send("DELETE", "/api/v1/riveting/board/cards/" + made.id, ana)).status >= 403);
+
+    ok("a phone's pairing can't delete a card", (await send("DELETE", "/api/v1/riveting/board/cards/" + made.id, phone)).status === 403);
+    await call("DELETE", "/api/v1/riveting/board/cards/" + made.id, desk);
+    for (const [name, c] of [["a wide window", w], ["a phone", p]]) ok("a card deleted elsewhere leaves " + name + "'s board", (await until(async () => (await column(c.page, "Order the chocolate cake")) === "")) > 0);
+    ok("none of the three pages was loaded again", (await same(w.page)) && (await same(p.page)) && (await same(g.page)));
+    for (const c of [w, p, g]) await c.ctx.close();
+  }
   await browser.close();
 }
 
@@ -403,4 +477,4 @@ if (failures.length) {
   console.error(failures.length + " of " + checked + " checks failed:\n  " + failures.join("\n  "));
   process.exit(1);
 }
-console.log("All " + checked + " checks passed: an open note, the tree and Todos follow changes made elsewhere, typing is never replaced, and a guest sees them and can't make any.");
+console.log("All " + checked + " checks passed: an open note, the tree, Todos and the board follow changes made elsewhere, typing is never replaced, and a guest sees them and can't make any.");

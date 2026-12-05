@@ -47,6 +47,10 @@ const KEPT: usize = 1000;
 /// move or are set aside.
 const PROVIDERS_FILE: &str = "providers";
 
+/// The person's time zone by its IANA name, beside their Riveting folder, as their device last
+/// said it. Due days and what a Rivet is told of today are read in it.
+const ZONE_FILE: &str = "zone";
+
 /// How often the stream sends a comment, so proxies keep it open, and checks the device is still paired.
 pub(crate) const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(25);
 
@@ -330,6 +334,11 @@ pub struct Place {
     pub(crate) events: Arc<Events>,
     /// Each conversation's lines as the clients last heard them, by key.
     shown: HashMap<String, Vec<Line>>,
+    /// The board's cards as the clients last heard them.
+    cards: Vec<rivet_team::desk::Task>,
+    /// Where the person's time zone is kept, beside their Riveting folder: it's theirs, not
+    /// the Rivets', so it stays put when the Rivets move.
+    zone_file: PathBuf,
     /// The chats and rooms with a turn running, by key.
     busy: BTreeSet<String>,
     /// Each Rivet's open request to the person (an `ask` or `missing` event), by its id, sent
@@ -363,6 +372,8 @@ impl Instance {
         store::read_data(&mut desk, store::Old::default(), &data);
         desk.person = person.to_string();
         desk.files = data.join("files");
+        let zone_file = dir.join(ZONE_FILE);
+        desk.zone = std::fs::read_to_string(&zone_file).ok().map(|z| z.trim().to_string()).filter(|z| rivet_team::routines::known_zone(z));
         let events = Arc::new(Events::new());
         engines.listen(&events);
         let (tx, rx) = mpsc::channel();
@@ -390,9 +401,28 @@ impl Instance {
         hooks.interrupted("The server stopped before it finished.");
         // A Rivet whose computer was on where it came from has none here until the owner sets them up.
         desk.no_computers = !seats.as_ref().is_some_and(|s| s.all.active());
-        let mut place =
-            Place { desk, team, data, events: events.clone(), shown: HashMap::new(), busy: BTreeSet::new(), asks: BTreeMap::new(), alert, integrations, book, hooks, proposals: Vec::new(), providers: providers.clone(), seats, service_keys: service_keys.clone(), tried_keys: BTreeSet::new() };
+        let mut place = Place {
+            desk,
+            team,
+            data,
+            events: events.clone(),
+            shown: HashMap::new(),
+            cards: Vec::new(),
+            zone_file,
+            busy: BTreeSet::new(),
+            asks: BTreeMap::new(),
+            alert,
+            integrations,
+            book,
+            hooks,
+            proposals: Vec::new(),
+            providers: providers.clone(),
+            seats,
+            service_keys: service_keys.clone(),
+            tried_keys: BTreeSet::new(),
+        };
         place.shown = place.convs().into_iter().map(|c| (c.key(), place.desk.lines(&c).to_vec())).collect();
+        place.cards = place.desk.tasks.clone();
         std::thread::Builder::new().name("riveting".into()).spawn(move || place.run(rx, jobs)).map_err(|e| Error::Internal(format!("starting Riveting: {e}")))?;
         Ok(Instance { tx, events, signins, providers, providers_file, service_keys })
     }
@@ -527,9 +557,38 @@ impl Place {
                 }
             }
         }
+        self.publish_board();
         if finished {
             self.save();
         }
+    }
+
+    /// Tells the clients which cards changed since they last heard, whoever changed them: a
+    /// Rivet's block, the person on any device, or someone a room is shared with. `cards` are
+    /// the new and changed ones, whole; `gone` the ones taken off, each with the conversation
+    /// it came from. A client from before this event doesn't know its type and passes it by.
+    fn publish_board(&mut self) {
+        if self.desk.tasks == self.cards {
+            return;
+        }
+        let cards: Vec<Value> = self.desk.tasks.iter().filter(|t| !self.cards.contains(t)).map(rivet_team::desk::Task::json).collect();
+        let gone: Vec<Value> = self.cards.iter().filter(|old| self.desk.card(&old.id).is_none()).map(|old| json!({ "id": old.id, "conv": old.conv })).collect();
+        self.cards = self.desk.tasks.clone();
+        if !cards.is_empty() || !gone.is_empty() {
+            self.events.send(json!({ "type": "board", "cards": cards, "gone": gone }));
+        }
+    }
+
+    /// Takes the person's time zone, as one of their devices says it, and keeps it.
+    pub(crate) fn set_zone(&mut self, zone: &str) -> Result<(), Error> {
+        if !rivet_team::routines::known_zone(zone) {
+            return Err(Error::BadRequest("That isn't a time zone this server knows. Send one by its name, such as America/New_York.".into()));
+        }
+        if self.desk.zone.as_deref() != Some(zone) {
+            store::put(&self.zone_file, &format!("{zone}\n")).map_err(|e| Error::Internal(format!("saving the time zone: {e}")))?;
+            self.desk.zone = Some(zone.to_string());
+        }
+        Ok(())
     }
 
     /// Saves after a change to the Rivets or the rooms, and tells the clients what they are now.
@@ -545,8 +604,10 @@ impl Place {
         store::read_data(&mut desk, store::Old::default(), &self.data);
         desk.person = std::mem::take(&mut self.desk.person);
         desk.files = self.data.join("files");
+        desk.zone = self.desk.zone.take();
         self.desk = desk;
         self.shown = self.convs().into_iter().map(|c| (c.key(), self.desk.lines(&c).to_vec())).collect();
+        self.cards = self.desk.tasks.clone();
         self.busy.clear();
         self.asks.clear();
         self.book = rivet_team::routines::Book::read(&self.data);
@@ -755,7 +816,7 @@ impl Place {
             .collect();
         let rooms: Vec<Value> = self.desk.rooms.iter().map(|r| json!({ "id": r.id, "name": r.name, "members": r.members, "lead": r.lead, "conv": Conv::Room(r.id.clone()).key(), "lines": r.lines.len(), "last": last(&r.lines) })).collect();
         let computers = self.seats.as_ref().map(|s| s.all.status(&s.person));
-        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "computers": computers, "rivets": rivets, "rooms": rooms, "layout": self.desk.layout.json(), "busy": self.busy, "asks": self.asks.values().collect::<Vec<_>>(), "offers": self.offers(), "changes": self.changes() })
+        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "computers": computers, "rivets": rivets, "rooms": rooms, "layout": self.desk.layout.json(), "zone": self.desk.zone, "busy": self.busy, "asks": self.asks.values().collect::<Vec<_>>(), "offers": self.offers(), "changes": self.changes() })
     }
 
     /// Rivets' changes to Rivets, as every device shows them: the cards waiting, and the ones
@@ -785,7 +846,7 @@ impl Place {
     }
 
     /// A conversation the person can read: a Rivet's chat, a room, or two Rivets' side conversation.
-    fn known(&self, conv: &Conv) -> Result<(), Error> {
+    pub(crate) fn known(&self, conv: &Conv) -> Result<(), Error> {
         let known = match conv {
             Conv::Chat(id) => self.desk.rivet(id).is_some(),
             Conv::Room(id) => self.desk.room(id).is_some(),
@@ -912,11 +973,17 @@ fn guest_line(mut v: Value, owner: &str) -> Value {
 }
 
 /// What a stream through a share carries of an event: the shared room's lines and whether it's
-/// working, under the share's key, and the word to read everything again. Nothing else.
+/// working, under the share's key, that the room's cards changed, and the word to read
+/// everything again. Nothing else.
 struct Through {
     share: String,
     room: String,
     owner: String,
+}
+
+/// Whether a board event names a card of this conversation, changed or taken off.
+fn board_touches(event: &Value, conv: &str) -> bool {
+    ["cards", "gone"].iter().any(|k| event[*k].as_array().is_some_and(|l| l.iter().any(|c| c["conv"] == conv)))
 }
 
 impl Through {
@@ -924,6 +991,9 @@ impl Through {
         let mut v: Value = serde_json::from_str(data).ok()?;
         match v["type"].as_str()? {
             "reload" => {}
+            // The room's cards changed: only that they did, never the cards. The guest reads the
+            // room's board again, which answers with what the share shows them now.
+            "board" if board_touches(&v, &self.room) => v = json!({ "type": "board", "conv": format!("share:{}", self.share) }),
             "line" | "ended" | "count" | "busy" | "idle" if v["conv"] == self.room.as_str() => {
                 v["conv"] = json!(format!("share:{}", self.share));
                 if v.get("line").is_some() {
@@ -1042,6 +1112,7 @@ async fn overview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
     // What this device may do with a Rivet's computer beyond watching its screen, so a window
     // never offers what the server would refuse: a terminal and writing files take a paired
     // computer, and a phone reads files.
+    v["board"] = crate::board::may(&s);
     if let Some(computers) = v["computers"].as_object_mut() {
         let full = s.scope == Scope::Full;
         computers.insert("terminal".into(), json!(full));
@@ -1589,7 +1660,7 @@ async fn shared_board(State(app): State<App>, headers: HeaderMap, UrlPath(share)
     let key = Conv::Room(g.thing).key();
     let mut v = i
         .call(move |p, _| {
-            let tasks: Vec<Value> = p.desk.tasks.iter().filter(|t| t.conv == key).map(|t| json!({ "title": t.title, "rivet": t.rivet, "state": t.state.name(), "column": t.state.label() })).collect();
+            let tasks: Vec<Value> = p.desk.tasks.iter().filter(|t| t.conv == key).map(crate::board::guest_card).collect();
             Ok(json!({ "tasks": tasks }))
         })
         .await?;
@@ -1604,7 +1675,7 @@ const CARD_MAX: usize = 80;
 /// A card someone a room is shared with to talk in puts on its board, in To do, for one of the
 /// room's Rivets (`rivet`, by name) or for no one.
 async fn shared_card(State(app): State<App>, headers: HeaderMap, UrlPath(share): UrlPath<String>, Json(body): Json<Value>) -> Result<Response, Error> {
-    let (_, g, i) = shared(&app, &headers, &share)?;
+    let (s, g, i) = shared(&app, &headers, &share)?;
     if !g.board {
         return Err(Error::NotFound);
     }
@@ -1625,10 +1696,10 @@ async fn shared_card(State(app): State<App>, headers: HeaderMap, UrlPath(share):
         if !rivet.is_empty() && !p.desk.members(&room).iter().any(|r| r.name == rivet) {
             return Err(Error::BadRequest(format!("{rivet} isn't in this room. Choose one of its Rivets.")));
         }
-        // A guest is neither the person nor a Rivet, so the card doesn't say who made it.
+        // The card says which guest made it, by the name they joined under.
         let conv = Conv::Room(room);
         let line = p.desk.lines(&conv).len().checked_sub(1);
-        p.desk.add_card(&title, &rivet, rivet_team::desk::TaskState::ToDo, &conv.key(), rivet_team::card::Who::Unknown, line);
+        p.desk.add_card(&title, &rivet, rivet_team::desk::TaskState::ToDo, &conv.key(), rivet_team::card::Who::Guest(s.person_name.clone()), line);
         p.save();
         Ok(Value::Null)
     })
@@ -2158,18 +2229,18 @@ pub(crate) mod tests {
         program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='{reply}'\nexec python3 '{}' claude ok \"$@\"\n", py.display()));
     }
 
-    fn owner(addr: &str, code: &str) -> String {
+    pub(crate) fn owner(addr: &str, code: &str) -> String {
         let (status, _, owner) = call(addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Laptop" })));
         assert_eq!(status, 201);
         bearer(&owner["token"])
     }
 
     /// The event stream, read a line at a time.
-    fn follow(addr: &str, auth: &str, last: Option<u64>) -> BufReader<TcpStream> {
+    pub(crate) fn follow(addr: &str, auth: &str, last: Option<u64>) -> BufReader<TcpStream> {
         follow_at(addr, auth, "/api/v1/events", last)
     }
 
-    fn follow_at(addr: &str, auth: &str, path: &str, last: Option<u64>) -> BufReader<TcpStream> {
+    pub(crate) fn follow_at(addr: &str, auth: &str, path: &str, last: Option<u64>) -> BufReader<TcpStream> {
         let mut s = TcpStream::connect(addr).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         let last = last.map(|l| format!("Last-Event-ID: {l}\r\n")).unwrap_or_default();
@@ -2186,7 +2257,7 @@ pub(crate) mod tests {
     }
 
     /// Events until one matches, with their ids.
-    fn until(r: &mut BufReader<TcpStream>, done: impl Fn(&Value) -> bool) -> Vec<(u64, Value)> {
+    pub(crate) fn until(r: &mut BufReader<TcpStream>, done: impl Fn(&Value) -> bool) -> Vec<(u64, Value)> {
         let (mut seen, mut id) = (Vec::new(), 0);
         loop {
             let mut line = String::new();
@@ -2214,13 +2285,13 @@ pub(crate) mod tests {
         }
     }
 
-    fn rivet(addr: &str, auth: &str, name: &str) -> String {
+    pub(crate) fn rivet(addr: &str, auth: &str, name: &str) -> String {
         let (s, _, made) = call(addr, "POST", "/api/v1/riveting/rivets", &[("Authorization", auth)], Some(json!({ "name": name, "title": "Travel", "model": "claude" })));
         assert_eq!(s, 201, "{made}");
         made["id"].as_str().unwrap().to_string()
     }
 
-    fn room(addr: &str, auth: &str, name: &str, members: &[&str]) -> String {
+    pub(crate) fn room(addr: &str, auth: &str, name: &str, members: &[&str]) -> String {
         let (s, _, made) = call(addr, "POST", "/api/v1/riveting/rooms", &[("Authorization", auth)], Some(json!({ "name": name, "members": members, "lead": members[0] })));
         assert_eq!(s, 201, "{made}");
         made["id"].as_str().unwrap().to_string()
@@ -2930,7 +3001,9 @@ pub(crate) mod tests {
         assert_eq!(call(&addr, "PATCH", &format!("/api/v1/shares/{id}"), &a, Some(json!({ "board": true }))).0, 204);
         let (s, _, b) = call(&addr, "GET", &at("board"), &sa, None);
         assert_eq!(s, 200, "{b}");
-        assert_eq!(b["tasks"], json!([{ "title": "Book the hotel", "rivet": "Nova", "state": "working", "column": "Working" }]), "only the room's cards, not Kai's in Plans");
+        let (card, moved) = (b["tasks"][0]["id"].clone(), b["tasks"][0]["moved"].clone());
+        assert!(card.as_str().is_some_and(|id| id.len() == 10) && moved.as_u64().is_some_and(|t| t > 0), "{b}");
+        assert_eq!(b["tasks"], json!([{ "id": card, "title": "Book the hotel", "rivet": "Nova", "state": "working", "column": "Working", "priority": "", "due": null, "waiting": "", "moved": moved }]), "only the room's cards, not Kai's in Plans, and only what a card's face shows");
         let card = |body: Value| call(&addr, "POST", &at("board"), &sa, Some(body));
         let (s, _, err) = card(json!({ "title": "Find a dinner place", "rivet": "Kai" }));
         assert_eq!(s, 403);
