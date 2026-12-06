@@ -135,6 +135,8 @@ pub struct Rivetings {
     sealer: Option<crate::integrations::Sealer>,
     /// The Rivets' computers, when the owner set them up ([`crate::computers`]).
     pub computers: Option<Arc<crate::computers::Computers>>,
+    /// Composio under the owner's key ([`crate::composio`]).
+    pub composio: Arc<crate::composio::Here>,
 }
 
 /// What the owner sets to change the biggest attachment, in MB.
@@ -176,7 +178,16 @@ impl Rivetings {
             (None, "") => {}
             (None, given) => eprintln!("Rivet Cloud: RIVET_CLOUD_ACTIVEPIECES_URL is {given}, which isn't an https address, so Activepieces is left out."),
         }
-        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false), attachment_max, sealer: crate::integrations::Sealer::from_env().or(Self::check_sealer()), computers: None }
+        let sealer = crate::integrations::Sealer::from_env().or(Self::check_sealer());
+        let composio = Arc::new(crate::composio::Here::new(&data, sealer.clone()));
+        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false), attachment_max, sealer, computers: None, composio }
+    }
+
+    /// Reaching Composio's API at `url`, a stand-in's, for checks.
+    #[cfg(test)]
+    pub fn with_composio_url(mut self, url: &str) -> Rivetings {
+        self.composio = Arc::new(crate::composio::Here::new(&self.data, self.sealer.clone()).with_url(url));
+        self
     }
 
     /// With the Rivets' computers the owner set up, or none.
@@ -247,7 +258,7 @@ impl Rivetings {
         let (pushes, whose) = (push.clone(), person.clone());
         let alert: Alert = Box::new(move |title, body, conv, tag, urgent| push.notify(crate::push::Note { person: person.clone(), title, body, conv, tag, urgent, board: None }));
         let told: Told = Box::new(move |title, body, conv, card| pushes.notify(crate::push::Note { person: whose.clone(), title, body, conv, tag: if card.is_empty() { "late".into() } else { format!("late-{card}") }, urgent: false, board: Some(card) }));
-        let i = Arc::new(Instance::open(&self.data, &crate::store::instance_dir(&self.data, id), name, self.engines.clone(), (alert, told), self.sealer.clone(), seats)?);
+        let i = Arc::new(Instance::open(self, &crate::store::instance_dir(&self.data, id), name, (alert, told), seats)?);
         open.insert(id.to_string(), i.clone());
         Ok(i)
     }
@@ -369,8 +380,9 @@ pub struct Place {
 }
 
 impl Instance {
-    /// The instance in `dir`, inside the server's data folder `root`.
-    fn open(root: &Path, dir: &Path, person: &str, engines: Arc<Engines>, (alert, told): (Alert, Told), sealer: Option<crate::integrations::Sealer>, seats: Option<Seats>) -> Result<Instance, Error> {
+    /// The instance in `dir`, inside the server's data folder.
+    fn open(cloud: &Rivetings, dir: &Path, person: &str, (alert, told): (Alert, Told), seats: Option<Seats>) -> Result<Instance, Error> {
+        let (root, engines, sealer, composio) = (cloud.data.as_path(), cloud.engines.clone(), cloud.sealer.clone(), &cloud.composio);
         let data = dir.join("riveting");
         let signins = dir.join("signins");
         for d in [&data, &signins] {
@@ -392,7 +404,7 @@ impl Instance {
         let team = Team::new(Memories::at(data.join("memory")), Some(wake));
         let asking = tx.clone();
         let service_keys = crate::services::Keys::new(dir, sealer.clone());
-        let integrations = crate::integrations::Held::open(dir, &data, sealer, move || {
+        let integrations = crate::integrations::Held::open(dir, &data, sealer, Some(composio), move || {
             let _ = asking.send(Cmd::Wake);
         });
         let paths = integrations.paths();

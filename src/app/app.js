@@ -272,6 +272,14 @@ async function boot() {
     openPage("integrations");
     P.error = said;
   }
+  // Back from connecting an app at Composio: its page, with what went wrong if something did.
+  if (location.hash.startsWith("#composio=")) {
+    const back = new URLSearchParams(location.hash.slice(1));
+    history.replaceState(null, "", location.pathname + location.search);
+    openPage("integrations");
+    cpOpen("app", back.get("composio") || "");
+    P.error = back.get("said") || "";
+  }
   // A notification opened the app: show its conversation, or the board at a late card.
   const linked = location.hash.startsWith("#conv=") ? decodeURIComponent(location.hash.slice(6)) : "";
   if (linked) {

@@ -1944,3 +1944,39 @@ button.hm-th:hover { background: var(--faint); }
 .rv-props .rv-watch { width: 100%; justify-content: flex-start; min-height: 40px; padding: 8px 10px; border-radius: 0; background: none; color: var(--link); font-size: calc(14px * var(--ts)); }
 .rv-props .rv-watch:hover { background: var(--btn); }
 
+
+/* Composio's apps on the Integrations page: the library's cards, an app's page and its tools. */
+.cp-bar { padding: 10px 8px 0; }
+.cp-search { padding: 8px 12px; }
+.cp-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 0 12px; }
+.cp-cats { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 320px; }
+.cp-cat { border: var(--line-w) solid var(--line); background: var(--surface); color: var(--fg); border-radius: var(--r-btn); min-height: 32px; padding: 0 10px; font-size: calc(13px * var(--ts)); }
+.cp-cat[aria-pressed="true"] { background: var(--sel); border-color: var(--sel); color: var(--strong); }
+.cp-more { width: auto; min-height: 32px; padding: 4px 8px; font-size: calc(13px * var(--ts)); }
+.cp-all { flex: none; }
+.cp-count { padding: 0 16px; margin: 12px 0 8px; }
+.cp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; padding: 0 12px 12px; }
+.cp-card { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 10px; min-width: 0; border-radius: var(--r-md); border: var(--line-w) solid var(--line); background: var(--surface); color: var(--fg); font: inherit; }
+.cp-card:hover { border-color: var(--accent); }
+.cp-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cp-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.cp-name { font-weight: 600; color: var(--strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-about { font-size: calc(13px * var(--ts)); color: var(--weak); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cp-line { font-size: calc(12px * var(--ts)); color: var(--weak); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-line.warn, .cp-warn { color: var(--warn); }
+.cp-warn { margin: 0; font-weight: 500; }
+.cp-wait { margin: 0; color: var(--strong); }
+.cp-tile { background: var(--faint); border: var(--line-w) solid var(--line); }
+.cp-tile.big { width: 52px; height: 52px; font-size: calc(18px * var(--ts)); }
+.cp-tile .cp-mark { position: absolute; inset: 18%; width: 64%; height: 64%; object-fit: contain; }
+.cp-tile.has-mark .cp-letters { visibility: hidden; }
+.cp-head { display: flex; gap: 12px; align-items: center; padding: 14px 16px 4px; }
+.cp-title { margin: 0; font-size: calc(20px * var(--ts)); color: var(--strong); }
+.cp-head .sub { margin: 2px 0 0; font-size: calc(13px * var(--ts)); color: var(--weak); }
+.cp-note { margin: 0 16px 10px; }
+.cp-desc { margin-top: 8px; }
+.cp-tools .cp-tool { padding: 8px 14px; }
+.cp-tool .sub { font-size: calc(13px * var(--ts)); color: var(--weak); }
+.cp-tool .sub.cp-del { color: var(--warn); }
+[data-look="retro"] .cp-card { border-color: var(--outline); }
+[data-look="retro"] .cp-title { font-family: var(--mono); font-size: calc(18px * var(--ts)); }
