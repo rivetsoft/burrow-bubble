@@ -865,6 +865,7 @@ function draw() {
   const focused = active && (active.id === "say" || active.id === "mark-q" || active.id === "ct-q" || active.id === "note-q" || active.id === "td-q" || active.id === "td-add" || active.id === "tf-title" || active.id === "tf-notes" || active.id === "tf-tag" || active.id.startsWith("rv-")) ? active.id : "";
   const sel = focused && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
   const card = active && active.classList.contains("tcard") ? [active.dataset.path, active.dataset.line] : null;
+  const onBoard = bdFocused();
 
   if (S.conv && (!S.wide || S.tab === "rivets")) hmSee(S.conv);
   app.innerHTML = layout();
@@ -889,6 +890,7 @@ function draw() {
   }
   const again = card && [...app.querySelectorAll(".tcard")].find((c) => c.dataset.path === card[0] && c.dataset.line === card[1]);
   if (again) again.focus();
+  bdDrawn(onBoard);
   edMount();
   const first = $("#m-name");
   if (first && !same) first.focus();
@@ -1017,7 +1019,7 @@ function appScreen() {
   if (inRivets(S.tab) && S.wide) (RV.view = S.tab), (S.tab = "rivets");
   if (S.tab === "routines") return rtView(true);
   if (S.tab === "memory") return rvMemScreen();
-  if (S.tab === "board") return bar("Board", "Cards move as your Rivets work on them.").replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="tab" data-tab="rivets" aria-label="Back to Rivets">' + I("back") + "</button>") + offlineBanner() + '<div class="scroll" id="board">' + boardList() + "</div>";
+  if (S.tab === "board") return bar("Board", "Cards move as your Rivets work on them.").replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="tab" data-tab="rivets" aria-label="Back to Rivets">' + I("back") + "</button>") + offlineBanner() + '<div class="scroll" id="board">' + bdBody() + "</div>";
   if (S.tab === "calendar") return bar("Calendar", "The next two weeks") + offlineBanner() + '<div class="scroll" id="cal">' + agenda() + "</div>";
   if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
   if (S.tab === "contacts") return contactsScreen();
@@ -1086,32 +1088,6 @@ function sharedRoster() {
   return h + "</div>";
 }
 
-// The cards in columns, from one conversation (its key) or from every one.
-// The board's cards in columns: the person's own board, or a shared room's with its Rivets
-// found by `who`.
-function boardList(only, board = S.board, who = rivetBy) {
-  if (!board) return '<div class="empty"><div class="spin"></div></div>';
-  const tasks = (board.tasks || []).filter((t) => !only || t.conv === only);
-  if (!tasks.length) return '<div class="empty"><div class="big-ic">' + I("board") + '</div><div class="ttl">No cards yet</div><p class="muted">Cards appear here when a Rivet puts one on the board.</p></div>';
-  // The columns in the board's own order, as the desktop shows them.
-  const rank = ["todo", "working", "needs", "done"];
-  const order = [];
-  for (const t of tasks) if (!order.some((c) => c.column === t.column)) order.push({ column: t.column, state: t.state });
-  order.sort((a, b) => (rank.indexOf(a.state) + 5) % 5 - (rank.indexOf(b.state) + 5) % 5);
-  let h = '<div class="cols">';
-  order.forEach((col, n) => {
-    const these = tasks.filter((t) => t.column === col.column);
-    h += '<section class="col"><div class="hd c' + (n % 4) + '"><span class="t">' + esc(col.column) + '</span><span class="sub">' + these.length + '</span></div><div class="list">';
-    for (const t of these) {
-      const r = who(t.rivet);
-      const cls = /need|wait|block/i.test(t.state) ? "needs" : /work|doing|progress/i.test(t.state) ? "working" : /done/i.test(t.state) ? "done" : "";
-      h += '<button class="bcard ' + cls + '"' + (t.conv ? ' data-act="open" data-conv="' + esc(t.conv) + '"' : "") + '><span class="ttl">' + esc(t.title) + "</span>" + (r ? '<span class="row small muted">' + face(r, true) + esc(r.name) + "</span>" : "") + "</button>";
-    }
-    h += "</div></section>";
-  });
-  return h + "</div>";
-}
-
 // --- A shared room's memory and board, when its share shows them ------------------------------
 
 async function loadExtra(key, what) {
@@ -1129,7 +1105,7 @@ function sharedBoard(room) {
     const pick = '<option value="">For any of them</option>' + (room.members || []).map((m) => '<option value="' + esc(m.name) + '">For ' + esc(m.name) + "</option>").join("");
     h += '<form class="card-add" id="card-form"><input class="input" id="card-title" maxlength="80" placeholder="A card for this room" aria-label="Card title"><select class="input" id="card-rivet" aria-label="Which Rivet">' + pick + '</select><button class="btn accent"' + (S.sending ? " disabled" : "") + ">Add Card</button></form>";
   }
-  return h + boardList(null, got, (name) => (room.members || []).find((m) => m.name === name));
+  return h + bdShared(got, (name) => (room.members || []).find((m) => m.name === name));
 }
 
 // A shared room's memory, to read: pinned lines first, then the newest.
@@ -1774,7 +1750,7 @@ function chatPane() {
     if (c.from > 0) h += '<div class="day">Earlier messages are in Riveting on a computer.</div>';
     const idx = Object.keys(c.lines).map(Number).sort((a, b) => a - b);
     if (!idx.length) h += '<div class="empty"><div class="ttl">No messages yet</div><p class="muted">' + (r ? "Say hello to " + esc(r.name) + "." : "Write to the room to start.") + "</p></div>";
-    for (const i of idx) h += lineHtml(key, i, c.lines[i]);
+    for (const i of idx) h += bdLine(key, i, lineHtml(key, i, c.lines[i]));
   }
   const ask = r && askFor(r);
   if (ask) h += askCard(r, ask);
@@ -2129,8 +2105,9 @@ app.addEventListener("click", async (e) => {
   if (act.startsWith("mp-")) return mpClick(act, el);
   if (act.startsWith("rt-")) return rtClick(act, el);
   if (act.startsWith("hm-")) return hmClick(act, el);
+  if (act.startsWith("bd-")) return bdClick(act, el);
   if (act === "menu") return openDrawer();
-  if (act === "open") return openConv(el.dataset.conv);
+  if (act === "open") return (S.cardLine = null), openConv(el.dataset.conv);
   if (act === "back") return history.back();
   if (act === "pane") {
     const what = el.dataset.pane;

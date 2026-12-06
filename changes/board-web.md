@@ -1,0 +1,3 @@
+- **The web app's board works like Riveting's.** A card shows its priority, its due date (a late one in the warning color), its Rivet and, when it needs you, the question. Each column is ordered by priority, then due date, and Done cards older than a week wait behind Show Older. You can show one Rivet's cards.
+- **A click opens the card,** in a sheet on a phone and a panel on a wide screen, with its notes and history. Change its title, priority, due date, column and Rivet there, answer a Needs you card, or go to the message it came from with Open Conversation.
+- **New Card gives a Rivet a card from the web app.** Deleting a card takes a paired computer, so a phone doesn't show Delete. When the server refuses a change, the card goes back to how it was and says why.

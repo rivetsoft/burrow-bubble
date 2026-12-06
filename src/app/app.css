@@ -295,6 +295,73 @@ a { color: var(--link); }
 .cols { display: flex; flex-direction: column; gap: 4px; padding-bottom: 20px; }
 .cols .list > * + * { margin-top: 10px; }
 
+/* A card's face: its title, what a Needs you card asks, its priority and due day, its Rivet, and
+   where it came from with how long it has been in its column. A late card's due day is in the
+   warning color. Text is --fg or stronger, which reads at AA on every surface. */
+button.bcard { cursor: pointer; }
+button.bcard:hover { border-color: var(--btn-h); }
+.bcard:focus-visible, .bd-older:focus-visible, .bd-tools .btn:focus-visible, .bd-panel .btn:focus-visible, .bd-new .btn:focus-visible, .bd-confirm .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bcard .ttl { overflow-wrap: anywhere; }
+.bd-ask { font-size: calc(13px * var(--ts)); color: var(--strong); background: color-mix(in srgb, var(--warning) 14%, var(--surface)); border-radius: var(--r-sm); padding: 6px 8px; overflow-wrap: anywhere; }
+.bd-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: calc(12px * var(--ts)); }
+.bd-pri { padding: 1px 7px; border-radius: var(--r-sm); border: var(--line-w) solid var(--line); color: var(--fg); font-weight: 600; }
+.bd-pri.high { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--surface)); color: var(--strong); }
+.bd-pri.urgent { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 30%, var(--surface)); color: var(--strong); }
+.bd-pri.low { border-style: dashed; }
+.bd-due { color: var(--fg); }
+.bd-due.late { color: var(--warn); font-weight: 650; }
+.bd-who { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: calc(13px * var(--ts)); color: var(--fg); }
+.bd-foot { font-size: calc(12px * var(--ts)); color: var(--fg); }
+.bd-none { margin: 0; padding: 4px 2px 8px; font-size: calc(13px * var(--ts)); color: var(--fg); }
+.bd-older { width: 100%; font-size: calc(13px * var(--ts)); }
+.bd-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px 0; }
+.bd-tools select.input { width: auto; max-width: 100%; min-height: 40px; padding: 6px 34px 6px 10px; font-size: calc(15px * var(--ts)); }
+.wide .bd-tools { padding: 14px 16px 2px; }
+
+/* The open card: a sheet from the foot of a phone, a panel down the right of a wide window. */
+.bd-panel { width: 100%; max-width: 560px; max-height: 92%; overflow: auto; background: var(--pop); color: var(--fg); border-radius: 18px 18px 0 0; padding: 12px 18px max(22px, env(safe-area-inset-bottom)); box-shadow: var(--shadow); overscroll-behavior: contain; }
+[data-look="retro"] .bd-panel { border: var(--line-w) solid var(--outline); border-radius: 6px 6px 0 0; }
+[data-look="retro"][data-theme="dark"] .bd-panel { background: var(--chrome); }
+@media (min-width: 900px) {
+  .sheet-wrap.bd-wrap { justify-content: flex-end; align-items: stretch; background: color-mix(in srgb, var(--ink) 22%, transparent); }
+  .bd-panel, [data-look="retro"] .bd-panel { width: 400px; max-width: 100%; max-height: none; height: 100%; border-radius: 0; border: 0; border-left: var(--line-w) solid var(--line); padding-bottom: 24px; }
+  [data-look="retro"] .bd-panel { border-left-color: var(--outline); }
+}
+@media (prefers-reduced-motion: no-preference) { .bd-panel { animation: bd-in .15s ease-out; } }
+@keyframes bd-in { from { opacity: 0; } }
+.bd-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.bd-top h2 { margin: 0; font-size: calc(13px * var(--ts)); font-weight: 650; color: var(--fg); }
+[data-look="retro"] .bd-top h2 { font-family: var(--mono); text-transform: lowercase; }
+.bd-panel .bd-title { font-size: calc(18px * var(--ts)); font-weight: 650; color: var(--strong); }
+.bd-panel p.bd-title { margin: 2px 0 10px; overflow-wrap: anywhere; }
+.bd-asks { margin: 12px 0; padding: 10px 12px; border-radius: var(--r-md); border: var(--line-w) solid var(--warning); background: color-mix(in srgb, var(--warning) 12%, var(--pop)); }
+[data-look="retro"] .bd-asks { border: 1.5px solid var(--ink-line); }
+.bd-asks-hd { font-size: calc(13px * var(--ts)); font-weight: 700; color: var(--strong); }
+.bd-question { margin: 4px 0 10px; font-size: calc(15px * var(--ts)); color: var(--strong); overflow-wrap: anywhere; }
+.bd-asks textarea { resize: vertical; min-height: 64px; }
+.bd-send { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+.bd-send .hint { margin: 0; color: var(--fg); }
+.bd-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px 14px; margin: 14px 0 6px; }
+.bd-row { display: contents; }
+.bd-row > label, .bd-key { font-size: calc(14px * var(--ts)); color: var(--fg); }
+.bd-val { min-width: 0; font-size: calc(15px * var(--ts)); color: var(--strong); }
+.bd-val > .ell { display: block; }
+.bd-when { display: flex; gap: 8px; }
+.bd-when .input { flex: 1 1 0; min-width: 0; }
+.bd-late { display: block; margin-top: 4px; font-size: calc(13px * var(--ts)); font-weight: 650; color: var(--warn); }
+.bd-conv { margin-top: 6px; }
+.bd-sec { display: block; margin: 18px 0 6px; font-size: calc(14px * var(--ts)); font-weight: 650; color: var(--strong); }
+.bd-panel textarea#bd-notes { resize: vertical; min-height: 96px; }
+.bd-notes { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bd-history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: calc(14px * var(--ts)); }
+.bd-history li { display: flex; justify-content: space-between; gap: 12px; }
+.bd-at { flex: none; font-size: calc(13px * var(--ts)); color: var(--fg); }
+.bd-delete { margin-top: 18px; }
+.bn-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.bd-new .field > span, .bd-new .hint { color: var(--fg); }
+.bd-new .field > .bd-when { display: flex; margin-bottom: 0; }
+.bd-new .acts, .bd-confirm .acts { flex-direction: row-reverse; justify-content: flex-start; }
+
 /* Pairing */
 .site { flex: 1; overflow-y: auto; }
 .site-top { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 16px; background: var(--chrome); border-bottom: var(--line-w) solid var(--line); }

@@ -34,7 +34,6 @@ const RV = {
   memAt: null, // the line the Memory view was opened on, from a Rivet's details
   open: {}, // folded lines that are open, by conv key + index and kind
   react: "", // the line whose reactions are being picked, by conv key + index
-  filter: "", // the board's conversation, or every one
   loading: {},
   token: "", // the API key being typed into a Needs you card
 };
@@ -427,7 +426,7 @@ function rvChat() {
     else if (!idx.length) h += '<div class="empty"><div class="ttl">No messages yet</div><p class="muted">' + (r ? "Say hello to " + esc(r.name) + "." : "Name a Rivet with @, or write @everyone and the lead splits the work.") + "</p></div>";
     let prev = null;
     for (const i of hits) {
-      h += rvLine(key, i, c.lines[i], !q && prev && prev.speaker === c.lines[i].speaker && prev.state !== "note" && !prev.aside);
+      h += bdLine(key, i, rvLine(key, i, c.lines[i], !q && prev && prev.speaker === c.lines[i].speaker && prev.state !== "note" && !prev.aside));
       prev = c.lines[i];
     }
   }
@@ -517,14 +516,7 @@ function rvAsk(r, ask) {
 }
 
 function rvBoard() {
-  const tasks = (S.board && S.board.tasks) || [];
-  const convs = [];
-  for (const t of tasks) if (t.conv && !convs.includes(t.conv)) convs.push(t.conv);
-  const titleOf = (k) => (rivets().concat((S.ov && S.ov.rooms) || []).find((x) => x.conv === k) || {}).name || "";
-  const named = convs.filter(titleOf);
-  if (RV.filter && !named.includes(RV.filter)) RV.filter = "";
-  const pick = named.length > 1 ? '<label class="rv-filter">Show cards from <select class="input" id="rv-filter"><option value="">Every conversation</option>' + named.map((k) => '<option value="' + esc(k) + '"' + (RV.filter === k ? " selected" : "") + ">" + esc(titleOf(k)) + "</option>").join("") + "</select></label>" : "";
-  return bar("Board", "Cards move as your Rivets work on them.", pick) + offlineBanner() + '<div class="scroll" id="board">' + boardList(RV.filter) + "</div>";
+  return bar("Board", "Cards move as your Rivets work on them.") + offlineBanner() + '<div class="scroll" id="board">' + bdBody() + "</div>";
 }
 
 // --- Memory ------------------------------------------------------------------------------------
@@ -1148,7 +1140,6 @@ rvRoot.addEventListener("input", (e) => {
 
 rvRoot.addEventListener("change", (e) => {
   const t = e.target;
-  if (t.id === "rv-filter") return (RV.filter = t.value), draw();
   const sm = RV.mem.shared;
   if (t.name === "rv-readers" && sm) return putMemory("shared", sm.items, t.value === "chosen" ? rivets().filter((x) => !x.archived).map((x) => x.id) : null);
   if (t.classList.contains("rv-reader") && sm) return putMemory("shared", sm.items, setReader(sm, t.dataset.rivet, t.checked));
