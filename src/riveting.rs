@@ -216,8 +216,9 @@ impl Rivetings {
         self.stopping.subscribe()
     }
 
-    /// Opens every instance with a routine that will run, so routines run whether or not a
-    /// device is connected. Called once the server is up.
+    /// Opens every instance with a routine that will run or a card that will turn late, so
+    /// routines run and late cards are told whether or not a device is connected. Called once
+    /// the server is up.
     pub fn open_scheduled(&self, cloud: &crate::http::Shared) {
         let people: Vec<(String, String, String)> = {
             let c = lock_cloud(cloud);
@@ -226,10 +227,10 @@ impl Rivetings {
         };
         for (instance, person, name) in people {
             let data = crate::store::instance_dir(&self.data, &instance).join("riveting");
-            if rivet_team::routines::Book::read(&data).next_due().is_some()
+            if (rivet_team::routines::Book::read(&data).next_due().is_some() || rivet_team::late::waiting(&data))
                 && let Err(e) = self.open(&instance, &person, &name)
             {
-                eprintln!("Rivet Cloud: opening {name}'s Riveting for its routines: {e:?}");
+                eprintln!("Rivet Cloud: opening {name}'s Riveting for its routines and due cards: {e:?}");
             }
         }
     }
@@ -254,8 +255,10 @@ impl Rivetings {
         }
         let (push, person) = (self.push.clone(), person.to_string());
         let seats = self.computers.clone().map(|all| Seats { all, instance: id.to_string(), person: person.clone() });
-        let alert: Alert = Box::new(move |title, body, conv, tag, urgent| push.notify(crate::push::Note { person: person.clone(), title, body, conv, tag, urgent }));
-        let i = Arc::new(Instance::open(self, &crate::store::instance_dir(&self.data, id), name, alert, seats)?);
+        let (pushes, whose) = (push.clone(), person.clone());
+        let alert: Alert = Box::new(move |title, body, conv, tag, urgent| push.notify(crate::push::Note { person: person.clone(), title, body, conv, tag, urgent, board: None }));
+        let told: Told = Box::new(move |title, body, conv, card| pushes.notify(crate::push::Note { person: whose.clone(), title, body, conv, tag: if card.is_empty() { "late".into() } else { format!("late-{card}") }, urgent: false, board: Some(card) }));
+        let i = Arc::new(Instance::open(self, &crate::store::instance_dir(&self.data, id), name, (alert, told), seats)?);
         open.insert(id.to_string(), i.clone());
         Ok(i)
     }
@@ -337,6 +340,10 @@ fn confine_for(root: &Path, data: &Path, engines: &Path, tools_read: Vec<PathBuf
 /// conversation, a tag that replaces an older one, and whether it's urgent.
 type Alert = Box<dyn Fn(String, String, String, String, bool) + Send>;
 
+/// Tells the person's devices that cards turned late: a heading, a line, the card's
+/// conversation and the card's id, both empty for more than one card.
+type Told = Box<dyn Fn(String, String, String, String) + Send>;
+
 /// What the instance's thread owns.
 pub struct Place {
     pub(crate) desk: Desk,
@@ -356,6 +363,7 @@ pub struct Place {
     /// again to every device that connects until it's answered.
     asks: BTreeMap<String, Value>,
     pub(crate) alert: Alert,
+    told: Told,
     pub(crate) integrations: crate::integrations::Held,
     /// The routines, run by this thread when due ([`crate::routines`]).
     pub(crate) book: rivet_team::routines::Book,
@@ -373,7 +381,7 @@ pub struct Place {
 
 impl Instance {
     /// The instance in `dir`, inside the server's data folder.
-    fn open(cloud: &Rivetings, dir: &Path, person: &str, alert: Alert, seats: Option<Seats>) -> Result<Instance, Error> {
+    fn open(cloud: &Rivetings, dir: &Path, person: &str, (alert, told): (Alert, Told), seats: Option<Seats>) -> Result<Instance, Error> {
         let (root, engines, sealer, composio) = (cloud.data.as_path(), cloud.engines.clone(), cloud.sealer.clone(), &cloud.composio);
         let data = dir.join("riveting");
         let signins = dir.join("signins");
@@ -424,6 +432,7 @@ impl Instance {
             busy: BTreeSet::new(),
             asks: BTreeMap::new(),
             alert,
+            told,
             integrations,
             book,
             hooks,
@@ -486,8 +495,10 @@ impl Place {
     fn run(mut self, rx: mpsc::Receiver<Cmd>, jobs: Jobs) {
         let pick = |r: &Rivet| jobs.job(r);
         loop {
-            // Wakes for the next routine, and at least each minute, so a changed clock is noticed.
-            let wait = self.book.next_due().map_or(60, |t| (t - now()).clamp(0, 60)) as u64;
+            // Wakes for the next routine and the next card to turn late, and at least each minute,
+            // so a changed clock is noticed.
+            let routine = self.book.next_due().map_or(60, |t| (t - now()).clamp(0, 60)) as u64;
+            let wait = self.desk.next_late().map_or(routine, |s| s.min(routine));
             let cmd = match rx.recv_timeout(std::time::Duration::from_secs(wait)) {
                 Ok(cmd) => Some(cmd),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
@@ -497,6 +508,7 @@ impl Place {
             self.desk.no_computers = !self.seats.as_ref().is_some_and(|s| s.all.active());
             self.run_due(&pick);
             let Some(cmd) = cmd else {
+                self.tell_late();
                 self.publish();
                 continue;
             };
@@ -504,6 +516,7 @@ impl Place {
                 Cmd::Call(call, back) => {
                     let answer = call(&mut self, &pick);
                     self.fall_back();
+                    self.tell_late();
                     self.publish();
                     let _ = back.send(answer);
                 }
@@ -512,6 +525,7 @@ impl Place {
                     self.notices(notices);
                     self.integration_asks();
                     self.fall_back();
+                    self.tell_late();
                     self.publish();
                 }
             }
@@ -589,6 +603,25 @@ impl Place {
         if !cards.is_empty() || !gone.is_empty() {
             self.events.send(json!({ "type": "board", "cards": cards, "gone": gone }));
         }
+    }
+
+    /// Cards that turned late since the person was last told ([`rivet_team::late`]): each is
+    /// marked told and saved, and the person's devices are told. The board event that carries
+    /// the mark is how a desktop paired here shows its own notification, so it never tells twice.
+    fn tell_late(&mut self) {
+        let ids = self.desk.tell_late();
+        if ids.is_empty() {
+            return;
+        }
+        let cards: Vec<&rivet_team::desk::Task> = ids.iter().filter_map(|id| self.desk.card(id)).collect();
+        if let Some((title, body)) = rivet_team::late::note(&cards) {
+            let (conv, card) = match cards[..] {
+                [t] => (t.conv.clone(), t.id.clone()),
+                _ => (String::new(), String::new()),
+            };
+            (self.told)(title, body, conv, card);
+        }
+        self.save();
     }
 
     /// Takes the person's time zone, as one of their devices says it, and keeps it.
@@ -3324,7 +3357,7 @@ pub(crate) mod tests {
         assert_eq!((&card["priority"], &card["due"], &card["notes"], &card["by"], &card["waiting"], &card["history"]), (&json!("high"), &json!("2026-12-10 14:00"), &json!("Sam is away the second week"), &json!({ "who": "rivet", "name": "Nova" }), &json!(""), &json!([])), "{card}");
         assert!(card["id"].as_str().is_some_and(|id| id.len() == 10) && card["id"] != board["tasks"][0]["id"], "{card}");
         assert!(card["made"].as_u64().is_some_and(|at| at > 0) && card["made"] == card["moved"] && card["line"].as_u64().is_some(), "{card}");
-        assert_eq!(card.as_object().unwrap().len(), 15, "{card}");
+        assert_eq!(card.as_object().unwrap().len(), 16, "{card}");
         let _ = std::fs::remove_dir_all(&data);
     }
 

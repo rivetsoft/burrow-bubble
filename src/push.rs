@@ -44,6 +44,9 @@ pub struct Note {
     /// A newer notification with the same tag replaces the older one on the phone.
     pub tag: String,
     pub urgent: bool,
+    /// For a late card, the board it opens: Some(id) at that card, Some("") the board itself.
+    /// A device that turned late cards off doesn't get one.
+    pub board: Option<String>,
 }
 
 /// How long a device that said it's looking at a conversation is taken at its word. The app
@@ -107,9 +110,14 @@ impl Push {
             Ok(subs) => subs,
             Err(e) => return eprintln!("Rivet Cloud: reading where to send notifications failed: {e:?}"),
         };
-        let payload = json!({ "title": note.title, "body": note.body, "conv": note.conv, "tag": note.tag }).to_string();
-        for (device, sub) in subs {
-            if self.looking_at(&device, &note.conv) {
+        let mut payload = json!({ "title": note.title, "body": note.body, "conv": note.conv, "tag": note.tag });
+        if let Some(card) = &note.board {
+            payload["card"] = json!(card);
+        }
+        let payload = payload.to_string();
+        for (device, sub, late) in subs {
+            // A late card isn't about the chat on screen, so it goes whatever the device shows.
+            if if note.board.is_some() { !late } else { self.looking_at(&device, &note.conv) } {
                 continue;
             }
             match self.send(&sub, payload.as_bytes(), note.urgent, tmp) {
@@ -185,13 +193,23 @@ fn subscription(body: &Value, headers: &HeaderMap) -> Result<Subscription, Error
 }
 
 pub fn routes() -> Router<App> {
-    Router::new().route("/api/v1/push", get(state).put(subscribe).delete(unsubscribe)).route("/api/v1/push/looking", post(looking)).route("/api/v1/devices/{id}/push", delete(unsubscribe_device))
+    Router::new().route("/api/v1/push", get(state).put(subscribe).patch(choose).delete(unsubscribe)).route("/api/v1/push/looking", post(looking)).route("/api/v1/devices/{id}/push", delete(unsubscribe_device))
 }
 
 async fn state(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
     let s = session(&app.cloud, &headers)?;
-    let on = lock_cloud(&app.cloud).subscribed(&s)?;
-    Ok(Json(json!({ "key": app.rivetings.push.key(), "on": on })))
+    let c = lock_cloud(&app.cloud);
+    let on = c.subscribed(&s)?;
+    let late = c.late_notes(&s)?.unwrap_or(true);
+    Ok(Json(json!({ "key": app.rivetings.push.key(), "on": on, "late": late })))
+}
+
+/// Which notifications this device takes: `late`, whether it's told when a card is late.
+async fn choose(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let s = session(&app.cloud, &headers)?;
+    let late = body["late"].as_bool().ok_or_else(|| Error::BadRequest("Say whether late cards notify this device, as \"late\": true or false.".into()))?;
+    lock_cloud(&app.cloud).set_late_notes(&s, late, now())?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn subscribe(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<StatusCode, Error> {
@@ -499,6 +517,71 @@ pub(crate) mod tests {
         assert_eq!(call(&addr, "PUT", "/api/v1/push", &ph, Some(keys)).0, 204);
         assert_eq!(call(&addr, "DELETE", "/api/v1/push", &ph, None).0, 204);
         assert_eq!(call(&addr, "GET", "/api/v1/push", &ph, None).2["on"], false);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+    #[test]
+    fn a_late_card_is_pushed_once_for_each_due_date_to_the_devices_that_take_them() {
+        use crate::http::tests::{bearer, call, start_in};
+        use crate::riveting::tests::{fake_claude, follow, owner, rivet, until};
+        let (addr, code, data) = start_in("push-late");
+        let aaron = owner(&addr, &code);
+        let a = [("Authorization", aaron.as_str())];
+        fake_claude(&data, "On it.");
+        let nova = rivet(&addr, &aaron, "Nova");
+        let pair = |name: &str| {
+            let p = call(&addr, "POST", "/api/v1/pairings", &a, Some(json!({ "kind": "phone" }))).2;
+            bearer(&call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": name }))).2["token"])
+        };
+        let (pixel, tablet) = (pair("Pixel"), pair("Tablet"));
+        let ph = [("Authorization", pixel.as_str()), ("Origin", "https://cloud.example.com")];
+        let tb = [("Authorization", tablet.as_str()), ("Origin", "https://cloud.example.com")];
+        assert_eq!(call(&addr, "PATCH", "/api/v1/push", &tb, Some(json!({ "late": false }))).0, 404, "a device with no notifications has none to choose");
+        // Each push is sealed for one key, which opens it once, so the phone subscribes again
+        // with a new key before each one it reads.
+        let (svc, other) = (service(), service());
+        let subscribe = |who: &[(&str, &str)], svc: &Service| {
+            let ua = EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).unwrap();
+            let public = ua.compute_public_key().unwrap().as_ref().to_vec();
+            assert_eq!(call(&addr, "PUT", "/api/v1/push", who, Some(json!({ "endpoint": svc.url, "keys": { "p256dh": b64url(&public), "auth": b64url(&[7u8; 16]) } }))).0, 204);
+            (ua, public)
+        };
+        let open = |(ua, public): (EphemeralPrivateKey, Vec<u8>), body: &[u8]| -> Value { serde_json::from_slice(&decrypt(body, ua, &public, &[7u8; 16])).unwrap() };
+        let mut key = subscribe(&ph, &svc);
+        let _ = subscribe(&tb, &other);
+        assert_eq!(call(&addr, "GET", "/api/v1/push", &tb, None).2["late"], true, "on unless the device turns it off");
+        assert_eq!(call(&addr, "PATCH", "/api/v1/push", &tb, Some(json!({ "late": "no" }))).0, 400);
+        assert_eq!(call(&addr, "PATCH", "/api/v1/push", &tb, Some(json!({ "late": false }))).0, 204);
+        assert_eq!(call(&addr, "GET", "/api/v1/push", &tb, None).2["late"], false);
+        // Both have Nova's chat on screen, so her answers notify neither; a late card isn't
+        // about the chat, and still goes.
+        let chat = format!("chat:{nova}");
+        for who in [&ph, &tb] {
+            assert_eq!(call(&addr, "POST", "/api/v1/push/looking", who, Some(json!({ "conv": chat }))).0, 204);
+        }
+        let mut heard = follow(&addr, &pixel, None);
+
+        // A card due on a day long gone is late the moment it's made.
+        let (s, _, made) = call(&addr, "POST", "/api/v1/riveting/board/cards", &a, Some(json!({ "title": "Order the cake", "rivet": nova, "due": "2001-02-03" })));
+        assert_eq!(s, 201, "{made}");
+        let id = made["id"].as_str().unwrap().to_string();
+        wait_for("the late card's notification", || svc.got.lock().unwrap().len() == 1);
+        let note = open(key, &svc.got.lock().unwrap()[0].1);
+        assert_eq!(note, json!({ "title": "Nova", "body": "Late: Order the cake", "conv": chat, "tag": format!("late-{id}"), "card": id }));
+        let events = until(&mut heard, |e| e["type"] == "board" && e["cards"].as_array().is_some_and(|c| c.iter().any(|c| c["told"] == "2001-02-03")));
+        assert_eq!(events.last().unwrap().1["cards"][0]["id"], id.as_str(), "the board event carries the mark, for a paired desktop to notify from");
+
+        // Told once: the server wakes and looks again, and sends nothing more.
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(svc.got.lock().unwrap().len(), 1);
+        // A new due date that has passed too is told again; one ahead isn't.
+        key = subscribe(&ph, &svc);
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/board/cards/{id}"), &a, Some(json!({ "due": "2001-02-04 09:30" }))).0, 200);
+        wait_for("the second notification", || svc.got.lock().unwrap().len() == 2);
+        assert_eq!(open(key, &svc.got.lock().unwrap()[1].1)["card"], id.as_str());
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/board/cards/{id}"), &a, Some(json!({ "due": "2999-01-01" }))).0, 200);
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(svc.got.lock().unwrap().len(), 2);
+        assert!(other.got.lock().unwrap().is_empty(), "the tablet turned late cards off");
         let _ = std::fs::remove_dir_all(&data);
     }
 }

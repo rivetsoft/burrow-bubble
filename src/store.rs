@@ -266,6 +266,8 @@ pub const MIGRATIONS: &[&str] = &[
         colors TEXT NOT NULL,
         at INTEGER NOT NULL
     );",
+    // 15: whether a device's notifications tell it when a card on the board is late.
+    "ALTER TABLE push ADD COLUMN late INTEGER NOT NULL DEFAULT 1;",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {
