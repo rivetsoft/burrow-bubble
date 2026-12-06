@@ -9,6 +9,7 @@ mod agents;
 mod ai;
 mod app;
 mod auth;
+mod board;
 mod bookmarks;
 mod computer_files;
 mod computers;
