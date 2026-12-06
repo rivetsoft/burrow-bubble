@@ -27,6 +27,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { freePort } from "./port.mjs";
 
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
@@ -35,7 +36,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
 const shots = process.env.RIVET_CLOUD_LOOK_SHOTS || "";
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-look-"));
-const port = 48000 + Math.floor(Math.random() * 900);
+const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 
 // The engine crate's stand-in for claude, so a chat has an answer in it.

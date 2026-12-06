@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { freePort } from "./port.mjs";
 
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
@@ -29,7 +30,7 @@ const shots = process.env.RIVET_CLOUD_NOTES_SHOTS || "";
 const V = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../rivet-notes/tests/editor-vectors.json"), "utf8"));
 const M = "▮";
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-notes-"));
-const port = 47000 + Math.floor(Math.random() * 900);
+const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 
 let log = "";
