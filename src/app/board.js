@@ -23,6 +23,7 @@ const BD = {
   sending: false,
   building: false,
   layers: [], // the sheets and dialogs open, the top one last
+  late: 0, // the Board tab's count when last drawn
 };
 const BD_STATES = [["todo", "To do"], ["working", "Working"], ["needs", "Needs you"], ["done", "Done"]];
 const BD_PRIORITIES = [["urgent", "Urgent"], ["high", "High"], ["", "None"], ["low", "Low"]];
@@ -120,7 +121,7 @@ function bdColumn(tasks, state, older, now) {
 function bdSpoken(t, due) {
   let label = [t.title, t.rivet, t.column || bdLabel(BD_STATES, t.state)].filter(Boolean).join(", ");
   if (t.priority) label += ", " + bdLabel(BD_PRIORITIES, t.priority) + " priority";
-  if (due) label += ", " + due.words;
+  if (due) label += (due.late ? ", Late" : "") + ", " + due.words;
   if (t.state === "needs" && t.waiting) label += ", asks: " + t.waiting;
   return label;
 }
@@ -134,7 +135,7 @@ function bdFace(t, o) {
   const cls = "bcard" + (t.state === "needs" ? " needs" : t.state === "working" ? " working" : t.state === "done" ? " done" : "") + (due && due.late ? " late" : "");
   let h = '<span class="ttl">' + esc(t.title) + "</span>";
   if (t.state === "needs" && t.waiting) h += '<span class="bd-ask">' + esc(t.waiting) + "</span>";
-  if (t.priority || due) h += '<span class="bd-marks">' + (t.priority ? '<span class="bd-pri ' + esc(t.priority) + '">' + esc(bdLabel(BD_PRIORITIES, t.priority)) + "</span>" : "") + (due ? '<span class="bd-due' + (due.late ? " late" : "") + '">' + esc(due.words) + "</span>" : "") + "</span>";
+  if (t.priority || due) h += '<span class="bd-marks">' + (t.priority ? '<span class="bd-pri ' + esc(t.priority) + '">' + esc(bdLabel(BD_PRIORITIES, t.priority)) + "</span>" : "") + (due && due.late ? '<span class="bd-late-tag">Late</span>' : "") + (due ? '<span class="bd-due' + (due.late ? " late" : "") + '">' + esc(due.words) + "</span>" : "") + "</span>";
   if (t.rivet) h += '<span class="bd-who">' + (r ? face(r, true) : "") + '<span class="ell">' + esc(t.rivet) + "</span></span>";
   const foot = [o.guest ? "" : bdConvName(t.conv), t.moved ? bdAge(Math.max(0, serverNow() - t.moved)) : ""].filter(Boolean).join(" · ");
   if (foot) h += '<span class="bd-foot">' + esc(foot) + "</span>";
@@ -158,6 +159,27 @@ function bdColumns(tasks, o) {
     h += "</div></section>";
   });
   return h + "</div>";
+}
+
+// How many cards are late on the person's own board, through its filters, as the Board tab counts
+// them. A guest's shared rooms count nothing: they see the mark on a card's face only.
+function bdLateCount() {
+  if (guest() || !S.board) return 0;
+  const now = bdNow();
+  return (S.board.tasks || []).filter((t) => (!BD.conv || t.conv === BD.conv) && (!BD.rivet || t.rivet === BD.rivet) && bdLate(t, now)).length;
+}
+
+// The Board tab's name and count: its label for a screen reader, and the count drawn on it.
+function bdTab() {
+  const n = bdLateCount();
+  return { label: n ? "Board, " + n + (n === 1 ? " late card" : " late cards") : "Board", count: n ? '<span class="bd-count" aria-hidden="true">' + (n > 99 ? "99+" : n) + "</span>" : "" };
+}
+
+// A notification about a late card opens the board, at that card when it names one.
+async function bdShow(id) {
+  BD.conv = BD.rivet = "";
+  await openTab("board");
+  if (id && bdCard(id)) bdOpen(id);
 }
 
 // The person's own board: the filters and New Card over the columns.

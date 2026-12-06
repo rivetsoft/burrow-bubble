@@ -272,11 +272,16 @@ async function boot() {
     openPage("integrations");
     P.error = said;
   }
-  // A notification opened the app: show its conversation.
+  // A notification opened the app: show its conversation, or the board at a late card.
   const linked = location.hash.startsWith("#conv=") ? decodeURIComponent(location.hash.slice(6)) : "";
   if (linked) {
     history.replaceState(null, "", location.pathname + location.search);
     openConv(linked);
+  }
+  if (location.hash.startsWith("#card")) {
+    const card = decodeURIComponent(location.hash.slice("#card=".length));
+    history.replaceState(null, "", location.pathname + location.search);
+    if (!guest()) bdShow(card);
   }
 }
 
@@ -306,7 +311,8 @@ async function refresh() {
     for (const a of ov.asks || []) S.asks[a.rivet] = a.type === "integration_ask" ? integrationAsk(a) : { sentence: a.sentence, kind: a.type === "ask" ? "token" : "missing" };
     for (const key of Object.keys(S.convs)) if (key !== S.conv) delete S.convs[key];
     if (S.conv) await loadConv(S.conv);
-    if (S.tab === "board" || (S.tab === "rivets" && S.wide && RV.view === "board")) await loadBoard();
+    // The board is read whatever shows, for the count of late cards on its tab.
+    if (S.tab === "board" || (S.tab === "rivets" && S.wide && RV.view === "board") || bdKnown()) await loadBoard();
     await loadRoutines();
     if (S.tab === "calendar") await loadCalendar();
     if (S.tab === "contacts") await loadContacts().catch((e) => { if (e.status !== 0) throw e; });
@@ -1030,7 +1036,7 @@ function appScreen() {
     if (!S.wide) return note || noteList();
     return '<div class="split"><aside class="pane side">' + noteList() + '</aside><section class="pane">' + (note || emptyPane("note", "Choose a note", "It opens here, to read or to change.")) + "</section></div>";
   }
-  const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "", guest() ? "" : '<button class="btn ghost icon" data-act="tab" data-tab="board" title="Board" aria-label="Board">' + I("board") + '</button><button class="btn ghost icon" data-act="rv-more" title="Routines and memories" aria-label="Routines and memories" aria-haspopup="menu">' + I("more") + "</button>") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
+  const head = bar("Rivets", S.ov && S.ov.person ? "Hi, " + S.ov.person : "", guest() ? "" : '<button class="btn ghost icon bd-tab" data-act="tab" data-tab="board" title="Board" aria-label="' + bdTab().label + '">' + I("board") + bdTab().count + '</button><button class="btn ghost icon" data-act="rv-more" title="Routines and memories" aria-label="Routines and memories" aria-haspopup="menu">' + I("more") + "</button>") + offlineBanner() + '<div class="scroll" id="roster">' + roster() + "</div>";
   return S.wide ? rivetingScreen() : head;
 }
 function lastLine(it) {
@@ -1943,7 +1949,8 @@ async function loadPush() {
   }
   const p = await api("GET", "/api/v1/push");
   const sub = await reg.pushManager.getSubscription();
-  S.push = { key: p.key, state: Notification.permission === "denied" ? "blocked" : p.on && sub ? "on" : "off" };
+  // late: whether late cards notify this device, from a server that can tell; undefined before.
+  S.push = { key: p.key, late: p.late, state: Notification.permission === "denied" ? "blocked" : p.on && sub ? "on" : "off" };
 }
 
 function b64bytes(s) {
@@ -1982,6 +1989,20 @@ async function setPush(on) {
   showPage();
 }
 
+// Turns this device's notifications about late cards on or off.
+async function setLate(on) {
+  S.push.busy = true;
+  showPage();
+  try {
+    await api("PATCH", "/api/v1/push", { late: on });
+    S.push.late = on;
+  } catch (e) {
+    toast(e.message || "Late cards couldn't be turned " + (on ? "on" : "off") + " on this device.");
+  }
+  S.push.busy = false;
+  showPage();
+}
+
 function pushRow() {
   const p = S.push;
   const row = (sub, button) => '<div class="setrow"><div class="grow"><div class="ttl">Notifications</div><div class="sub">' + sub + "</div></div>" + (button || "") + "</div>";
@@ -1989,7 +2010,9 @@ function pushRow() {
   if (p.state === "unsupported") return row(S.me.device.scope === "phone" ? "Add this app to your home screen to turn on notifications." : "This browser can't show notifications from Rivet Cloud.");
   if (p.state === "blocked") return row("Notifications are blocked here. Allow them in your browser's or phone's settings.");
   const attrs = (p.busy || !S.online ? " disabled" : "") + (p.busy ? ' aria-busy="true"' : "");
-  if (p.state === "on") return row("When a Rivet answers or needs you.", '<button class="btn" data-act="push-off"' + attrs + ">Turn Off</button>");
+  // A server from before late cards were told about has no switch for them, so none is drawn.
+  const late = typeof p.late !== "boolean" ? "" : '<div class="setrow"><div class="grow"><div class="ttl">Late cards</div><div class="sub">When a card on the board passes its due date.</div></div><button type="button" class="switch" role="switch" data-act="push-late" aria-checked="' + p.late + '" aria-label="Late cards"' + attrs + "><span></span></button></div>";
+  if (p.state === "on") return row("When a Rivet answers or needs you.", '<button class="btn" data-act="push-off"' + attrs + ">Turn Off</button>") + late;
   return row("When a Rivet answers or needs you.", '<button class="btn accent" data-act="push-on"' + attrs + ">Turn On</button>");
 }
 
@@ -2143,6 +2166,7 @@ app.addEventListener("click", async (e) => {
   }
   if (act === "vault-new") return newVault();
   if (act === "push-on" || act === "push-off") return setPush(act === "push-on");
+  if (act === "push-late") return setLate(!S.push.late);
   if (act === "install" && S.installer) {
     const prompt = S.installer;
     S.installer = null;
@@ -2343,7 +2367,18 @@ document.addEventListener("visibilitychange", looking);
 // Back in front after a while behind: the stream may have gone quiet without ending.
 document.addEventListener("visibilitychange", () => !document.hidden && S.me && NL.es && notesChanged());
 setInterval(() => document.visibilityState === "visible" && S.conv && looking(), 60000);
-if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => e.data && e.data.open && S.me && openConv(e.data.open));
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if (!e.data || !S.me) return;
+    if (e.data.open) openConv(e.data.open);
+    if (typeof e.data.card === "string" && !guest()) bdShow(e.data.card);
+  });
+// A card turns late as the clock passes its due time, with no event: the Board tab's count is
+// checked each minute.
+setInterval(() => {
+  const n = bdLateCount();
+  if (n !== BD.late) (BD.late = n), draw();
+}, 60000);
 window.addEventListener("offline", () => setOnline(false));
 // Back on the phone, or the back button, leaves a chat for the one before it or the list.
 window.addEventListener("popstate", (e) => {

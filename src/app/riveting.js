@@ -82,7 +82,10 @@ function rvSide() {
   // Routines and memories open from a Rivet's details, and from the Rivets heading's menu.
   const views = [["chat", "chat", "Chat", !!S.conv], ["board", "board", "Board", !guest() || !!sharedShows("board")]];
   let h = '<aside class="pane side rv-side"><nav class="rv-views" aria-label="Views">';
-  for (const [id, icon, label, on] of views) h += '<button class="btn ghost icon" data-act="rv-view" data-view="' + id + '" title="' + label + '" aria-label="' + label + '"' + (on ? "" : " disabled") + ' aria-current="' + (RV.view === id) + '">' + I(icon) + "</button>";
+  for (const [id, icon, label, on] of views) {
+    const tab = id === "board" && !sharedShows("board") ? bdTab() : { label, count: "" };
+    h += '<button class="btn ghost icon' + (id === "board" ? " bd-tab" : "") + '" data-act="rv-view" data-view="' + id + '" title="' + label + '" aria-label="' + tab.label + '"' + (on ? "" : " disabled") + ' aria-current="' + (RV.view === id) + '">' + I(icon) + tab.count + "</button>";
+  }
   h += '</nav><div class="scroll" id="roster">';
   if (!S.ov) return h + '<div class="empty"><div class="spin"></div></div></div></aside>';
   if (guest()) return h + (S.shared.length ? rvShared() : '<p class="rv-none">Rooms people share with you show here.</p>') + "</div></aside>";

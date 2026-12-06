@@ -3,7 +3,8 @@
 // kept here and nothing is sent later: everything under /api/ goes to the server or fails. The
 // one exception is the picture behind Home, which is part of how the app looks: the last one
 // the server sent is kept, and the page drops it when the person signs out or another signs in.
-// It also shows the server's notifications, and opens the conversation one is about.
+// It also shows the server's notifications, and opens the conversation one is about, or the
+// board at the late card one names.
 const VERSION = "__VERSION__";
 const SHELL = ["./", "look.js", "qr.js", "schemes.js", "prefs.js", "computer-tools.js", "start.js", "riveting.js", "screen.js", "routines.js", "models.js", "todos.js", "board.js", "home.js", "tree.js", "conflicts.js", "contacts.js", "md.js", "editor.js", "app.js", "app.css", "manifest.webmanifest", "icon.svg", "icon-192.png", "apple-touch-icon.png"];
 
@@ -57,19 +58,23 @@ self.addEventListener("push", (e) => {
   try {
     n = e.data ? e.data.json() : {};
   } catch (err) {}
-  e.waitUntil(self.registration.showNotification(n.title || "Rivet Cloud", { body: n.body || "", tag: n.tag || undefined, icon: "icon-192.png", data: { conv: n.conv || "" } }));
+  e.waitUntil(self.registration.showNotification(n.title || "Rivet Cloud", { body: n.body || "", tag: n.tag || undefined, icon: "icon-192.png", data: { conv: n.conv || "", card: typeof n.card === "string" ? n.card : null } }));
 });
 
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   const conv = (e.notification.data && e.notification.data.conv) || "";
+  // A late card's notification opens the board, at that card when it names one.
+  const card = e.notification.data ? e.notification.data.card : null;
   e.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       const open = list.find((c) => new URL(c.url).pathname.startsWith("/app/")) || list.find((c) => new URL(c.url).pathname === "/");
       if (open) {
-        if (conv) open.postMessage({ open: conv });
+        if (card != null) open.postMessage({ card });
+        else if (conv) open.postMessage({ open: conv });
         return open.focus();
       }
+      if (card != null) return self.clients.openWindow("./#card=" + encodeURIComponent(card));
       return self.clients.openWindow(conv ? "./#conv=" + encodeURIComponent(conv) : "./");
     })
   );

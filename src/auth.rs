@@ -446,10 +446,26 @@ impl Cloud {
         Ok(self.db.query_row("SELECT EXISTS (SELECT 1 FROM push WHERE device = ?1)", [&by.device], |r| r.get(0))?)
     }
 
-    /// Every subscription of a person's devices, with the device each belongs to.
-    pub fn subscriptions(&self, person: &str) -> Result<Vec<(String, crate::push::Subscription)>, Error> {
-        let mut stmt = self.db.prepare("SELECT push.device, endpoint, p256dh, auth, origin FROM push JOIN devices ON devices.id = push.device WHERE devices.person = ?1")?;
-        let rows = stmt.query_map([person], |r| Ok((r.get(0)?, crate::push::Subscription { endpoint: r.get(1)?, p256dh: r.get(2)?, auth: r.get(3)?, origin: r.get(4)? })))?;
+    /// Whether this device's notifications tell it about late cards. None when it gets none.
+    pub fn late_notes(&self, by: &Session) -> Result<Option<bool>, Error> {
+        Ok(self.db.query_row("SELECT late FROM push WHERE device = ?1", [&by.device], |r| r.get(0)).optional()?)
+    }
+
+    /// Turns this device's notifications about late cards on or off. NotFound when it gets no
+    /// notifications at all.
+    pub fn set_late_notes(&mut self, by: &Session, on: bool, now: i64) -> Result<(), Error> {
+        if self.db.execute("UPDATE push SET late = ?2 WHERE device = ?1", params![by.device, on])? == 0 {
+            return Err(Error::NotFound);
+        }
+        self.audit(now, Some(&by.person), Some(&by.device), if on { "turned on late card notifications" } else { "turned off late card notifications" }, &by.device);
+        Ok(())
+    }
+
+    /// Every subscription of a person's devices, with the device each belongs to and whether it
+    /// takes notifications about late cards.
+    pub fn subscriptions(&self, person: &str) -> Result<Vec<(String, crate::push::Subscription, bool)>, Error> {
+        let mut stmt = self.db.prepare("SELECT push.device, endpoint, p256dh, auth, origin, late FROM push JOIN devices ON devices.id = push.device WHERE devices.person = ?1")?;
+        let rows = stmt.query_map([person], |r| Ok((r.get(0)?, crate::push::Subscription { endpoint: r.get(1)?, p256dh: r.get(2)?, auth: r.get(3)?, origin: r.get(4)? }, r.get(5)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

@@ -308,6 +308,12 @@ button.bcard:hover { border-color: var(--btn-h); }
 .bd-pri.high { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--surface)); color: var(--strong); }
 .bd-pri.urgent { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 30%, var(--surface)); color: var(--strong); }
 .bd-pri.low { border-style: dashed; }
+/* A late card's tag, beside its priority, so the warning color isn't all that marks it. */
+.bd-late-tag { padding: 1px 7px; border-radius: var(--r-sm); border: var(--line-w) solid var(--warning); background: color-mix(in srgb, var(--warning) 16%, var(--surface)); color: var(--strong); font-weight: 600; }
+/* How many cards are late, on the Board tab's button. */
+.bd-tab { position: relative; }
+.bd-count { position: absolute; top: -2px; right: -4px; min-width: 18px; height: 18px; border-radius: 9px; background: var(--warning); color: var(--ink); font-size: calc(10px * var(--ts)); font-weight: 700; display: grid; place-items: center; padding: 0 4px; line-height: 1; pointer-events: none; }
+[data-look="retro"] .bd-count { border: 1.5px solid var(--ink); border-radius: 3px; }
 .bd-due { color: var(--fg); }
 .bd-due.late { color: var(--warn); font-weight: 650; }
 .bd-who { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: calc(13px * var(--ts)); color: var(--fg); }
