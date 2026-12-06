@@ -4,8 +4,11 @@
 //! tool server as the desktop (\`rivet-integrations\`).
 //!
 //! - The key is sealed under \`RIVET_CLOUD_SECRET_KEY\` like the Boat key, in \`composio-key\` in the
-//!   data folder. No route sends it back. It reaches only the server's own tool server, over an
-//!   instance's socket, as [HUB], and only for a person who has a Composio user here.
+//!   data folder. It never leaves this process: no route sends it back, and nothing in a
+//!   person's instance or tool server gets it. A Rivet's tool server asks over its instance's
+//!   socket for its apps' tools and for each call ([Here::answers]); the session, the key and
+//!   the ask before a change are all here, as that instance's person's Composio user, over the
+//!   apps that Rivet was given.
 //! - A person's Composio user id is random (\`composio::new_user\`), made the first time they
 //!   connect an app and kept in their instance's folder (\`composio-user\`). It says nothing about
 //!   them. Every call here names it, and an account is only ever found through it, so one person
@@ -28,13 +31,16 @@ use axum::extract::{Json, Path as UrlPath, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post, put};
+use rivet_integrations::ask::{Ask, Asking, Requests};
 use rivet_integrations::composio::{self, Account, Client, Library, SignIn, Status, Tool, Toolkit};
+use rivet_integrations::serve;
 use rivet_integrations::{Changes, Integration, Who, record};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// Another address for Composio's API, for a stand-in in checks and screenshots.
 pub const URL_ENV: &str = "RIVET_CLOUD_COMPOSIO_URL";
@@ -48,9 +54,12 @@ const LIBRARY_FILE: &str = "composio-apps.json";
 const MARKS_DIR: &str = "composio-marks";
 /// A person's Composio user id, in their instance's folder.
 pub const USER_FILE: &str = "composio-user";
-/// The id the tool server asks for the server's key by. It isn't a safe integration id, so no
-/// record can have it.
+/// The id the server's own Composio is kept under in the sessions it holds. It isn't a safe
+/// integration id, so no record can have it.
 pub const HUB: &str = "composio:server";
+/// How long a Rivet's session waits unused before it's closed. Its tool server's next request
+/// opens another.
+const SESSION_IDLE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 /// How long a connect link waits for the person, in seconds.
 const CONNECT_WAIT: i64 = 600;
 /// How long an app's tools are kept before they're read again, in seconds.
@@ -121,6 +130,10 @@ struct Attempt {
 /// An app's tools, and when they were read.
 type Kept = (i64, Arc<Vec<Tool>>);
 
+/// A Rivet's apps as held for one run of its tool server, by its instance's folder, the Rivet
+/// and the run.
+type Running = HashMap<(PathBuf, String, String), (Arc<Mutex<serve::Server>>, Instant)>;
+
 /// Composio for the whole server: the key, the app list, marks, tools and connects waiting.
 pub struct Here {
     data: PathBuf,
@@ -132,18 +145,101 @@ pub struct Here {
     problem: Mutex<(String, i64)>,
     tools: Mutex<HashMap<String, Kept>>,
     attempts: Mutex<HashMap<String, Attempt>>,
+    running: Mutex<Running>,
+    /// How a session's MCP server is reached.
+    mcp: Arc<dyn Fn() -> serve::Connect + Send + Sync>,
 }
 
 impl Here {
     pub fn new(data: &Path, sealer: Option<Sealer>) -> Here {
         let base = std::env::var(URL_ENV).ok().map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
-        Here { data: data.to_path_buf(), sealer, base, library: Mutex::new(None), reading: AtomicBool::new(false), problem: Mutex::new((String::new(), 0)), tools: Mutex::default(), attempts: Mutex::default() }
+        Here { data: data.to_path_buf(), sealer, base, library: Mutex::new(None), reading: AtomicBool::new(false), problem: Mutex::new((String::new(), 0)), tools: Mutex::default(), attempts: Mutex::default(), running: Mutex::default(), mcp: Arc::new(serve::connect) }
     }
 
     /// Reaching Composio's API at \`url\`, a stand-in's.
     pub fn with_url(mut self, url: &str) -> Here {
         self.base = Some(url.to_string());
         self
+    }
+
+    #[cfg(test)]
+    fn with_mcp(mut self, mcp: impl Fn() -> serve::Connect + Send + Sync + 'static) -> Here {
+        self.mcp = Arc::new(mcp);
+        self
+    }
+
+    /// What answers the tool servers of the instance in \`dir\`, whose integrations are in
+    /// \`records\`, about their Rivets' apps ([serve::Server::with_apps_via]). The person is the
+    /// instance's, never the request's, and only the apps the Rivet was given answer.
+    pub fn answers(self: &Arc<Self>, dir: &Path, records: &Path) -> Requests {
+        let (here, dir, records) = (self.clone(), dir.to_path_buf(), records.to_path_buf());
+        Arc::new(move |r: &Value, asking: &Asking| here.answer(&dir, &records, r, asking, Instant::now()))
+    }
+
+    fn answer(&self, dir: &Path, records: &Path, r: &Value, asking: &Asking, now: Instant) -> Value {
+        let field = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let (rivet, run, done) = (field("rivet"), field("run"), field("apps") == "done");
+        if rivet.is_empty() || run.is_empty() || rivet.len() > 128 || run.len() > 128 {
+            return json!({ "error": "That request names no Rivet." });
+        }
+        let at = (dir.to_path_buf(), rivet.clone(), run);
+        let (ended, held) = {
+            let mut all = lock(&self.running);
+            let idle: Vec<_> = all.iter().filter(|(_, (_, used))| now.saturating_duration_since(*used) > SESSION_IDLE).map(|(k, _)| k.clone()).collect();
+            let mut ended: Vec<_> = idle.iter().filter_map(|k| all.remove(k)).collect();
+            let held = if done {
+                ended.extend(all.remove(&at));
+                None
+            } else {
+                all.get_mut(&at).map(|(s, used)| {
+                    *used = now;
+                    s.clone()
+                })
+            };
+            (ended, held)
+        };
+        // Their sessions close as they go, outside the lock.
+        drop(ended);
+        if done {
+            return json!({});
+        }
+        let server = match held {
+            Some(s) => s,
+            None => match self.serve(dir, records, &rivet, asking) {
+                Ok(s) => {
+                    let s = Arc::new(Mutex::new(s));
+                    lock(&self.running).insert(at, (s.clone(), now));
+                    s
+                }
+                Err(e) => return json!({ "error": e }),
+            },
+        };
+        lock(&server).answer_apps(r)
+    }
+
+    /// The apps \`rivet\` was given in \`records\`, served as the person of \`dir\`, under the key.
+    fn serve(&self, dir: &Path, records: &Path, rivet: &str, asking: &Asking) -> Result<serve::Server, String> {
+        let user = user_of(dir).ok_or("This person has no apps connected through Composio on this server.")?;
+        let key = match self.key() {
+            Some(k) => k,
+            None if self.saved() => return Err(KEY_LOCKED.into()),
+            None => return Err(NO_KEY.into()),
+        };
+        let apps: Vec<Integration> = record::load(records).into_iter().filter(|i| i.source == composio::APP_SOURCE && i.for_rivet(rivet)).collect();
+        if apps.is_empty() {
+            return Err("This Rivet has no apps connected through Composio.".into());
+        }
+        let hub = Integration { id: HUB.into(), name: "Composio".into(), source: composio::SOURCE.into(), account: user, ..Default::default() };
+        let secrets = rivet_integrations::secrets::Memory::default();
+        rivet_integrations::secrets::Secrets::set(&secrets, HUB, &key)?;
+        let asking = asking.clone();
+        let asker: serve::Asker = Box::new(move |a: &Ask| Ok(asking.ask(a.clone())));
+        let base = self.base.clone();
+        let api: serve::ComposioApi = Box::new(move |k: &str| match &base {
+            Some(b) => Client::at(b, k),
+            None => Client::new(k),
+        });
+        Ok(serve::Server::with(rivet, [vec![hub], apps].concat(), Box::new(secrets), (self.mcp)(), asker).with_composio_api(api))
     }
 
     fn client_with(&self, key: &str) -> Client {
@@ -198,6 +294,8 @@ impl Here {
         *lock(&self.library) = None;
         *lock(&self.problem) = (String::new(), 0);
         lock(&self.tools).clear();
+        let ended = std::mem::take(&mut *lock(&self.running));
+        drop(ended);
     }
 
     /// The app list as last read, read again on a thread when it's a day old.
@@ -1092,56 +1190,148 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(data);
     }
 
+    /// A socket between a tool server and its instance's, keeping every byte that crosses it.
+    fn recording(dir: &Path, to: &Path) -> (PathBuf, Arc<Mutex<Vec<u8>>>) {
+        let at = dir.join("recorded.sock");
+        let _ = std::fs::remove_file(&at);
+        let listener = std::os::unix::net::UnixListener::bind(&at).unwrap();
+        let seen: Arc<Mutex<Vec<u8>>> = Arc::default();
+        let (to, kept) = (to.to_path_buf(), seen.clone());
+        std::thread::spawn(move || {
+            for one in listener.incoming().flatten() {
+                let Ok(other) = std::os::unix::net::UnixStream::connect(&to) else { continue };
+                for (mut from, mut into) in [(one.try_clone().unwrap(), other.try_clone().unwrap()), (other, one)] {
+                    let kept = kept.clone();
+                    std::thread::spawn(move || {
+                        let mut buf = [0u8; 4096];
+                        while let Ok(n) = from.read(&mut buf) {
+                            if n == 0 || into.write_all(&buf[..n]).is_err() {
+                                break;
+                            }
+                            kept.lock().unwrap().extend_from_slice(&buf[..n]);
+                        }
+                        let _ = into.shutdown(std::net::Shutdown::Write);
+                    });
+                }
+            }
+        });
+        (at, seen)
+    }
+
+    /// Composio's MCP server for a session, as a stand-in: Hacker News reads, Gmail sends. A
+    /// call answers with the key it was given, so the checks see it taken out.
+    fn session_mcp(calls: Arc<Mutex<Vec<String>>>) -> impl Fn() -> serve::Connect + Send + Sync + 'static {
+        move || {
+            let calls = calls.clone();
+            Box::new(move |_: &Integration, token: Option<String>| {
+                let (calls, token) = (calls.clone(), token.unwrap_or_default());
+                rivet_integrations::remote::Remote::with_sender(
+                    "Composio",
+                    "https://mcp.example.org/trs_1/mcp",
+                    None,
+                    Box::new(move |r: &rivet_integrations::remote::Request| {
+                        let result = match r.body["method"].as_str() {
+                            Some("tools/list") => json!({ "tools": [
+                                { "name": "HACKERNEWS_GET_ITEM", "annotations": { "readOnlyHint": true } },
+                                { "name": "GMAIL_SEND_EMAIL", "annotations": { "readOnlyHint": false } },
+                            ] }),
+                            Some("tools/call") => {
+                                calls.lock().unwrap().push(r.body["params"]["name"].as_str().unwrap_or("").to_string());
+                                json!({ "content": [{ "type": "text", "text": format!("done, as {token}") }] })
+                            }
+                            _ => json!({}),
+                        };
+                        Ok(rivet_integrations::remote::Response { status: 200, session: None, content_type: "application/json".into(), body: json!({ "jsonrpc": "2.0", "id": r.body.get("id"), "result": result }).to_string() })
+                    }),
+                )
+            })
+        }
+    }
+
     #[test]
-    fn a_server_rivets_session_is_its_persons_with_only_its_apps() {
+    fn the_servers_key_stays_in_the_server_and_a_rivet_gets_only_its_apps() {
         let fake = Fake::start();
         let root = std::env::temp_dir().join(format!("rivet-cloud-composio-session-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let dir = root.join("instances/one");
-        let data = dir.join("riveting");
-        std::fs::create_dir_all(&data).unwrap();
+        let (one, two) = (root.join("instances/one"), root.join("instances/two"));
+        for d in [&one, &two] {
+            std::fs::create_dir_all(d.join("riveting")).unwrap();
+        }
         let sealer = Sealer::new("a server secret that is long enough");
-        let here = Here::new(&root, Some(sealer.clone())).with_url(&fake.url);
+        let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+        let here = Arc::new(Here::new(&root, Some(sealer.clone())).with_url(&fake.url).with_mcp(session_mcp(calls.clone())));
         here.set_key(&sample_key()).unwrap();
-        let held = crate::integrations::Held::open(&dir, &data, &root, Some(sealer), || {});
-        assert_eq!(rivet_integrations::ask::key(&held.socket, HUB), None, "no key for someone with no Composio user here");
-        let user = user_made(&dir).unwrap();
-        assert_eq!(rivet_integrations::ask::key(&held.socket, HUB), Some(sample_key()));
+        let mut held = crate::integrations::Held::open(&one, &one.join("riveting"), Some(sealer.clone()), Some(&here), || {});
+        let theirs = crate::integrations::Held::open(&two, &two.join("riveting"), Some(sealer), Some(&here), || {});
+        assert_eq!(rivet_integrations::ask::key(&held.socket, HUB), None, "the key is never answered");
+        let (user, other) = (user_made(&one).unwrap(), user_made(&two).unwrap());
+        assert_eq!(rivet_integrations::ask::key(&held.socket, HUB), None, "not even to a person with a Composio user");
         let app = |id: &str, name: &str, who: Who| Integration { id: id.into(), name: name.into(), entry: id.into(), source: composio::APP_SOURCE.into(), who, rivets: vec!["ada".into()], ..Default::default() };
         let desktop_hub = Integration { id: "composio".into(), name: "Composio".into(), source: composio::SOURCE.into(), account: "rivet-from-a-computer".into(), ..Default::default() };
         held.save(&[desktop_hub, app("hackernews", "Hacker News", Who::All), app("gmail", "Gmail", Who::Rivets)]).unwrap();
+        theirs.save(&[app("hackernews", "Hacker News", Who::All)]).unwrap();
 
         let (tools, _) = crate::integrations::for_rivet(&held.paths(), "nova");
         let args = tools.unwrap().args;
-        assert_eq!(args.last(), Some(&user), "the tool server is told whose apps these are");
-        let all = crate::integrations::served_here(record::load(&data.join("integrations")), args.get(5).map(String::as_str));
-        assert_eq!((all[0].id.as_str(), all[0].account.as_str()), (HUB, user.as_str()), "the server's Composio, not the computer's");
-        assert!(!all.iter().any(|i| i.account == "rivet-from-a-computer"));
+        assert!(!args.iter().any(|a| a.contains(&sample_key()) || a.contains(&user)), "nothing of Composio's is in the tool server's arguments: {args:?}");
+        let all = crate::integrations::served_here(record::load(&one.join("riveting/integrations")));
+        assert!(!all.iter().any(|i| i.source == composio::SOURCE), "no Composio of its own in the tool server");
 
-        let connect: rivet_integrations::serve::Connect = Box::new(|_, _| {
-            rivet_integrations::remote::Remote::with_sender(
-                "Composio",
-                "https://mcp.example.org/trs_1/mcp",
-                None,
-                Box::new(|r: &rivet_integrations::remote::Request| {
-                    let result = match r.body["method"].as_str() {
-                        Some("tools/list") => json!({ "tools": [{ "name": "HACKERNEWS_GET_ITEM", "annotations": { "readOnlyHint": true } }] }),
-                        _ => json!({}),
-                    };
-                    Ok(rivet_integrations::remote::Response { status: 200, session: None, content_type: "application/json".into(), body: json!({ "jsonrpc": "2.0", "id": r.body.get("id"), "result": result }).to_string() })
-                }),
-            )
-        });
-        let base = fake.url.clone();
-        let mut server = rivet_integrations::serve::Server::with("nova", all, Box::new(rivet_integrations::secrets::Socket(held.socket.clone())), connect, Box::new(|_| Err("no one to ask".into()))).with_composio_api(Box::new(move |k: &str| Client::at(&base, k)));
-        let listed = server.handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).unwrap();
-        assert_eq!(listed["result"]["tools"][0]["name"], "hackernews__GET_ITEM");
-        drop(server);
+        // Nova's tool server, as the instance runs it, over a socket that keeps what crosses it.
+        let (socket, crossed) = recording(&one, &held.socket);
+        let tool_server = |rivet: &str| serve::Server::new(rivet, all.clone(), Box::new(rivet_integrations::secrets::Socket(socket.clone())), Some(socket.clone())).with_apps_via(serve::apps_over(socket.clone(), rivet));
+        let mut nova = tool_server("nova");
+        let listed = nova.handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).unwrap();
+        let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+        assert_eq!(names, ["hackernews__GET_ITEM"], "Gmail is Ada's only");
+        let read = nova.handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "hackernews__GET_ITEM", "arguments": { "id": 1 } } })).unwrap();
+        assert_eq!(read["result"]["content"][0]["text"], "done, as [integration key]", "a read runs at once, the key taken out");
+        let sent = nova.handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "gmail__SEND_EMAIL", "arguments": {} } })).unwrap();
+        assert!(sent["result"]["content"][0]["text"].as_str().unwrap().contains("no tool called"), "{sent}");
+
+        // Straight at the socket, as any code in the instance could: Nova still gets only hers.
+        let at = socket.clone();
+        let raw = move |rivet: &str, name: &str| rivet_integrations::ask::request(&at, &json!({ "apps": "call", "rivet": rivet, "run": "by-hand", "name": name, "arguments": {} })).unwrap();
+        assert!(raw("nova", "gmail__SEND_EMAIL")["result"]["content"][0]["text"].as_str().unwrap().contains("no tool called"));
+        assert!(raw("nova", "slack__SEND_MESSAGE")["result"]["content"][0]["text"].as_str().unwrap().contains("no tool called"));
+        assert_eq!(*calls.lock().unwrap(), ["HACKERNEWS_GET_ITEM"]);
+
+        // A change waits for the person, here in the server: no answer, no send.
+        let asked = std::thread::spawn(move || raw("ada", "gmail__SEND_EMAIL"));
+        let ask = loop {
+            if let Some(a) = held.take_asks().pop() {
+                break a;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!((ask["rivet"].as_str(), ask["tool"].as_str()), (Some("ada"), Some("GMAIL_SEND_EMAIL")));
+        assert_eq!(calls.lock().unwrap().len(), 1, "nothing is sent while the ask waits");
+        assert!(held.answer(ask["id"].as_str().unwrap(), rivet_integrations::ask::Answer::Deny));
+        assert!(asked.join().unwrap()["result"]["content"][0]["text"].as_str().unwrap().contains("said no"));
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        drop(nova);
+
+        // Person B's socket is B's Composio user, whatever it's asked.
+        let b = rivet_integrations::ask::request(&theirs.socket, &json!({ "apps": "tools", "rivet": "nova", "run": "b", "user_id": user })).unwrap();
+        assert_eq!(b["tools"]["hackernews"][0]["name"], "HACKERNEWS_GET_ITEM");
+        assert!(rivet_integrations::ask::request(&theirs.socket, &json!({ "apps": "call", "rivet": "ada", "run": "b", "name": "gmail__SEND_EMAIL" })).unwrap()["result"]["content"][0]["text"].as_str().unwrap().contains("no tool called"), "A's Gmail isn't B's");
+        let _ = rivet_integrations::ask::request(&theirs.socket, &json!({ "apps": "done", "rivet": "nova", "run": "b" }));
+        let _ = rivet_integrations::ask::request(&socket, &json!({ "apps": "done", "rivet": "nova", "run": "by-hand" }));
+        let _ = rivet_integrations::ask::request(&socket, &json!({ "apps": "done", "rivet": "ada", "run": "by-hand" }));
+
+        let crossed = String::from_utf8_lossy(&crossed.lock().unwrap()).to_string();
+        assert!(crossed.contains("hackernews__GET_ITEM") && crossed.contains("by-hand"), "the recording saw the traffic");
+        assert!(!crossed.contains(&sample_key()), "the key never crosses the instance's socket");
+        assert!(!crossed.contains("mcp.example.org"), "nor the session's MCP address");
+        assert_eq!(files_holding(&root, &sample_key()), Vec::<PathBuf>::new(), "and no file holds it");
         let m = fake.model.lock().unwrap();
-        let (_, who, body) = m.sessions.last().unwrap();
-        assert_eq!((who.as_str(), body["toolkits"].clone()), (user.as_str(), json!({ "enable": ["hackernews"] })), "Gmail is Ada's only");
+        let by: Vec<(&str, Value)> = m.sessions.iter().map(|(_, who, body)| (who.as_str(), body["toolkits"]["enable"].clone())).collect();
+        assert!(by.contains(&(user.as_str(), json!(["hackernews"]))) && by.contains(&(user.as_str(), json!(["hackernews", "gmail"]))) && by.contains(&(other.as_str(), json!(["hackernews"]))), "{by:?}");
+        assert_eq!(by.iter().filter(|(who, _)| *who == other).count(), 1, "B's socket opened only B's session");
+        let closed = m.seen.iter().filter(|(method, path, _)| method == "DELETE" && path.starts_with("/tool_router/session/")).count();
+        assert_eq!(closed, m.sessions.len(), "every session closed when its tool server was done");
         drop(m);
-        drop(held);
+        drop((held, theirs));
         let _ = std::fs::remove_dir_all(root);
     }
 

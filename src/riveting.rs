@@ -255,7 +255,7 @@ impl Rivetings {
         let (push, person) = (self.push.clone(), person.to_string());
         let seats = self.computers.clone().map(|all| Seats { all, instance: id.to_string(), person: person.clone() });
         let alert: Alert = Box::new(move |title, body, conv, tag, urgent| push.notify(crate::push::Note { person: person.clone(), title, body, conv, tag, urgent }));
-        let i = Arc::new(Instance::open(&self.data, &crate::store::instance_dir(&self.data, id), name, self.engines.clone(), alert, self.sealer.clone(), seats)?);
+        let i = Arc::new(Instance::open(self, &crate::store::instance_dir(&self.data, id), name, alert, seats)?);
         open.insert(id.to_string(), i.clone());
         Ok(i)
     }
@@ -372,8 +372,9 @@ pub struct Place {
 }
 
 impl Instance {
-    /// The instance in `dir`, inside the server's data folder `root`.
-    fn open(root: &Path, dir: &Path, person: &str, engines: Arc<Engines>, alert: Alert, sealer: Option<crate::integrations::Sealer>, seats: Option<Seats>) -> Result<Instance, Error> {
+    /// The instance in `dir`, inside the server's data folder.
+    fn open(cloud: &Rivetings, dir: &Path, person: &str, alert: Alert, seats: Option<Seats>) -> Result<Instance, Error> {
+        let (root, engines, sealer, composio) = (cloud.data.as_path(), cloud.engines.clone(), cloud.sealer.clone(), &cloud.composio);
         let data = dir.join("riveting");
         let signins = dir.join("signins");
         for d in [&data, &signins] {
@@ -395,7 +396,7 @@ impl Instance {
         let team = Team::new(Memories::at(data.join("memory")), Some(wake));
         let asking = tx.clone();
         let service_keys = crate::services::Keys::new(dir, sealer.clone());
-        let integrations = crate::integrations::Held::open(dir, &data, root, sealer, move || {
+        let integrations = crate::integrations::Held::open(dir, &data, sealer, Some(composio), move || {
             let _ = asking.send(Cmd::Wake);
         });
         let paths = integrations.paths();

@@ -233,24 +233,20 @@ pub struct Held {
 }
 
 impl Held {
-    /// The integrations of the instance in `dir`, whose Riveting folder is `data`, on the server
-    /// whose data folder is `root`. Asks arriving call `wake`. The server's Composio key is
-    /// answered as [crate::composio::HUB], to a person who has a Composio user here.
-    pub fn open(dir: &Path, data: &Path, root: &Path, sealer: Option<Sealer>, wake: impl Fn() + Send + Sync + 'static) -> Held {
+    /// The integrations of the instance in `dir`, whose Riveting folder is `data`. Asks arriving
+    /// call `wake`. With `composio`, the apps connected under the server's Composio key are
+    /// answered for here ([crate::composio::Here::answers]); its key is never answered.
+    pub fn open(dir: &Path, data: &Path, sealer: Option<Sealer>, composio: Option<&Arc<crate::composio::Here>>, wake: impl Fn() + Send + Sync + 'static) -> Held {
         let (records, keys, socket) = (data.join("integrations"), dir.join("integration-keys"), dir.join("asks.sock"));
         let answers: rivet_integrations::ask::Keys = {
-            let (keys, sealer, root, dir) = (keys.clone(), sealer.clone(), root.to_path_buf(), dir.to_path_buf());
-            Arc::new(move |id: &str| {
-                if id == crate::composio::HUB {
-                    return crate::composio::user_of(&dir).and_then(|_| crate::composio::server_key(&root, sealer.as_ref()));
-                }
-                fresh_key(&keys, sealer.as_ref()?, id, &signin::web)
-            })
+            let (keys, sealer) = (keys.clone(), sealer.clone());
+            Arc::new(move |id: &str| fresh_key(&keys, sealer.as_ref()?, id, &signin::web))
         };
+        let apps = composio.map(|c| c.answers(dir, &records));
         if let Some(why) = key_problem(&keys, sealer.as_ref()) {
             eprintln!("Rivet Cloud: {}: {why}", dir.display());
         }
-        let mut listener = Listener::bind_with(&socket, wake, Some(answers)).map_err(|e| eprintln!("Rivet Cloud: integrations can't ask before a change: {e}")).ok();
+        let mut listener = Listener::bind_serving(&socket, wake, Some(answers), apps).map_err(|e| eprintln!("Rivet Cloud: integrations can't ask before a change: {e}")).ok();
         let asks = listener.as_mut().map(|l| std::mem::replace(&mut l.asks, std::sync::mpsc::channel().1));
         Held { dir: dir.to_path_buf(), records, keys, socket, sealer, _listener: listener, asks, pending: HashMap::new() }
     }
@@ -354,42 +350,33 @@ pub fn for_rivet(paths: &Paths, rivet: &str) -> (Option<rivet_engine::Tools>, St
         return (None, line);
     }
     let tools = std::env::current_exe().ok().map(|program| {
-        let mut args = vec!["integration-mcp".into(), rivet.to_string(), socket.display().to_string(), records.display().to_string(), record::stamp(&list, rivet)];
-        // The person's Composio user, when this Rivet has apps connected under the server's key.
-        if list.iter().any(|i| i.source == composio::APP_SOURCE && i.for_rivet(rivet))
-            && let Some(user) = paths.keys.parent().and_then(crate::composio::user_of)
-        {
-            args.push(user);
-        }
+        let args = vec!["integration-mcp".into(), rivet.to_string(), socket.display().to_string(), records.display().to_string(), record::stamp(&list, rivet)];
         rivet_engine::Tools { name: rivet_integrations::NAME.into(), program, args }
     });
     (tools, line)
 }
 
-/// `rivet-cloud integration-mcp RIVET SOCKET RECORDS [STAMP [COMPOSIO_USER]]`: the tool server a
-/// Rivet's provider starts. Keys and asks go over the instance's socket; STAMP only makes the
-/// provider start again when the integrations change. With COMPOSIO_USER, the apps connected
-/// under the server's Composio key are served as that person's.
+/// `rivet-cloud integration-mcp RIVET SOCKET RECORDS [STAMP]`: the tool server a Rivet's
+/// provider starts. Keys and asks go over the instance's socket, and so do the apps connected
+/// under the server's Composio key, whose session and key stay in the server; STAMP only makes
+/// the provider start again when the integrations change.
 pub fn serve_tools(args: &[String]) -> Result<(), String> {
     let (Some(rivet), Some(socket), Some(records)) = (args.first(), args.get(1), args.get(2)) else {
         return Err("integration-mcp needs a Rivet, the instance's socket and its integrations file.".into());
     };
     let socket = PathBuf::from(socket);
-    let all = served_here(record::load(Path::new(records)), args.get(4).map(String::as_str));
+    let all = served_here(record::load(Path::new(records)));
     let secrets = Box::new(rivet_integrations::secrets::Socket(socket.clone()));
-    rivet_integrations::serve::Server::new(rivet, all, secrets, Some(socket)).serve(std::io::stdin().lock(), std::io::stdout().lock());
+    let via = rivet_integrations::serve::apps_over(socket.clone(), rivet);
+    rivet_integrations::serve::Server::new(rivet, all, secrets, Some(socket)).with_apps_via(via).serve(std::io::stdin().lock(), std::io::stdout().lock());
     Ok(())
 }
 
-/// What a Rivet's tool server serves of the records: what runs here, and, for a person with a
-/// Composio user here, the server's Composio as the one their apps are connected under. A
-/// Composio with a user of its own from a computer is that computer's, so it's left out.
-pub(crate) fn served_here(records: Vec<Integration>, composio_user: Option<&str>) -> Vec<Integration> {
-    let mut all: Vec<Integration> = records.into_iter().filter(runs_here).filter(|i| !(i.source == composio::SOURCE && !i.account.is_empty())).collect();
-    if let Some(user) = composio_user.filter(|u| !u.is_empty()) {
-        all.insert(0, Integration { id: crate::composio::HUB.into(), name: "Composio".into(), source: composio::SOURCE.into(), account: user.to_string(), ..Default::default() });
-    }
-    all
+/// What a Rivet's tool server serves of the records: what runs here. A Composio with a user of
+/// its own from a computer is that computer's, so it's left out; the apps connected under it
+/// are the server's to answer for.
+pub(crate) fn served_here(records: Vec<Integration>) -> Vec<Integration> {
+    records.into_iter().filter(runs_here).filter(|i| !(i.source == composio::SOURCE && !i.account.is_empty())).collect()
 }
 
 /// What the web app and a computer read: the library, what's added, and Activepieces' address
@@ -733,7 +720,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rivet-cloud-integrations-{}", std::process::id()));
         let data = dir.join("riveting");
         std::fs::create_dir_all(&data).unwrap();
-        let h = Held::open(&dir, &data, &dir, Some(Sealer::new("a server secret that is long enough")), || {});
+        let h = Held::open(&dir, &data, Some(Sealer::new("a server secret that is long enough")), None, || {});
         let gh = Integration { id: "github".into(), name: "GitHub".into(), entry: "github".into(), source: "mcp".into(), address: "https://example.org/mcp".into(), ..Default::default() };
         let linear = Integration { id: "linear".into(), name: "Linear".into(), entry: "linear".into(), source: "mcp".into(), address: "https://mcp.linear.app/mcp".into(), ..Default::default() };
         h.save(&[gh, linear]).unwrap();
@@ -760,24 +747,24 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rivet-cloud-integrations-changed-{}", std::process::id()));
         let data = dir.join("riveting");
         std::fs::create_dir_all(&data).unwrap();
-        let h = Held::open(&dir, &data, &dir, Some(Sealer::new("the first server secret")), || {});
+        let h = Held::open(&dir, &data, Some(Sealer::new("the first server secret")), None, || {});
         h.save(&[Integration { id: "github".into(), name: "GitHub".into(), entry: "github".into(), source: "mcp".into(), address: "https://example.org/mcp".into(), ..Default::default() }]).unwrap();
         h.set_key("github", "ghp_sample-not-a-key").unwrap();
         assert_eq!(h.problem(), None);
         drop(h);
 
-        let h = Held::open(&dir, &data, &dir, Some(Sealer::new("a second server secret")), || {});
+        let h = Held::open(&dir, &data, Some(Sealer::new("a second server secret")), None, || {});
         assert_eq!(h.problem(), Some(KEY_CHANGED));
         assert_eq!(listing(&h, Value::Null)["key_problem"], KEY_CHANGED);
         assert!(for_rivet(&h.paths(), "nova").1.contains("RIVET_CLOUD_SECRET_KEY has changed"), "the Rivet can tell the person why a tool failed");
         assert!(matches!(h.set_key("github", "x"), Err(Error::Conflict(m)) if m == KEY_CHANGED), "a new key isn't mixed in with ones that can't be opened");
         drop(h);
 
-        let h = Held::open(&dir, &data, &dir, None, || {});
+        let h = Held::open(&dir, &data, None, None, || {});
         assert_eq!(h.problem(), Some(KEYS_LOCKED));
         drop(h);
 
-        let h = Held::open(&dir, &data, &dir, Some(Sealer::new("a second server secret")), || {});
+        let h = Held::open(&dir, &data, Some(Sealer::new("a second server secret")), None, || {});
         h.forget_keys().unwrap();
         assert_eq!(h.problem(), None);
         h.set_key("github", "ghp_sample-not-a-key").unwrap();
@@ -789,7 +776,7 @@ mod tests {
     #[test]
     fn without_the_servers_key_no_key_is_kept() {
         let dir = std::env::temp_dir().join(format!("rivet-cloud-integrations-nokey-{}", std::process::id()));
-        let h = Held::open(&dir, &dir.join("riveting"), &dir, None, || {});
+        let h = Held::open(&dir, &dir.join("riveting"), None, None, || {});
         std::fs::create_dir_all(dir.join("riveting")).unwrap();
         assert!(matches!(h.set_key("github", "x"), Err(Error::Conflict(m)) if m.contains("RIVET_CLOUD_SECRET_KEY")));
         drop(h);
