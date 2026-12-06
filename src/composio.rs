@@ -394,7 +394,7 @@ fn sign_in(t: &Toolkit) -> (&'static str, &[String]) {
 
 fn item(t: &Toolkit, lib: &Library) -> Value {
     let (how, schemes) = sign_in(t);
-    json!({ "slug": t.slug, "name": t.name, "description": t.description, "category": t.category(), "ready": t.ready(&lib.set_up), "sign_in": how, "schemes": schemes, "tools": t.tools, "mark": !t.logo.is_empty() })
+    json!({ "slug": t.slug, "name": t.name, "description": t.description, "category": t.category(), "categories": t.categories.iter().map(|c| composio::category_name(c)).filter(|c| !c.is_empty()).collect::<Vec<_>>(), "ready": t.ready(&lib.set_up), "sign_in": how, "schemes": schemes, "tools": t.tools, "mark": !t.logo.is_empty() })
 }
 
 fn account_json(a: &Account) -> Value {
