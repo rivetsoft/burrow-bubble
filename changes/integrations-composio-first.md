@@ -1,1 +1,2 @@
 - **Composio comes first on the Integrations page.** Its section is at the top, the owner on a phone is told to add the key from a paired computer, and the Library no longer offers Composio with a key of your own.
+- **An app shows once.** With the server's Composio key, the Library leaves out Rivet's own entry for an app Composio has, such as GitHub. One you already added stays and keeps working.

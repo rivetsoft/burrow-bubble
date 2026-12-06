@@ -1004,8 +1004,9 @@ PAGES.integrations = async (box) => {
   put(box, list(added.map((x) => integrationRow(x, entries[x.entry], got.keys, ap))));
   await computerTools(box);
   // Composio is the owner's one key for the server (cp.known), so nobody adds it with a key of
-  // their own. A server from before that still offers it.
-  const free = got.catalog.filter((e) => e.here && (e.asks_address || !got.added.some((x) => x.entry === e.id)) && !(cp.known && e.id === "composio"));
+  // their own. A server from before that still offers it. With the key, an app Composio has
+  // shows once, as Composio's (cp.covered).
+  const free = got.catalog.filter((e) => e.here && (e.asks_address || !got.added.some((x) => x.entry === e.id)) && !(cp.known && e.id === "composio") && !cp.covered.includes(e.id));
   if (free.length) put(box, heading("Library", 2));
   put(box, list(free.map((e) => row(intTile(e.tile), e.name, chip(INT_HOW[e.auth] || ""), e.about, full() ? btn("Add", "", () => act(async () => {
     if (e.asks_address) return (P.form = "add:" + e.id);

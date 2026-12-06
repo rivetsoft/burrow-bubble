@@ -494,6 +494,8 @@ async fn overview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
         "owner": owner,
         "can": { "key": s.role == "owner" && s.scope == Scope::Full, "change": s.scope == Scope::Full },
         "library": lib.as_ref().map(|l| json!({ "fetched": l.fetched, "apps": l.apps.len(), "ready": l.apps.iter().filter(|t| t.ready(&l.set_up)).count() })),
+        // Rivet's own entries the library leaves out, because Composio has the app.
+        "covered": lib.as_ref().filter(|_| key.is_some()).map(|l| rivet_integrations::catalog::all().iter().filter(|e| l.covers(e)).map(|e| e.id.clone()).collect::<Vec<_>>()).unwrap_or_default(),
         "reading": here.reading.load(Ordering::SeqCst),
         "connected": connected,
         "events": app_events,

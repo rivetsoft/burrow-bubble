@@ -201,6 +201,7 @@ async function main() {
     ok((await section(pg).locator(".pnote", { hasText: says }).count()) === 1, who + " is told how the key gets added");
     ok(await pg.evaluate(() => document.querySelector("#page .hd .t").textContent === "Apps through Composio"), "Composio's section is the first on the page for " + who);
     ok((await pg.locator(".prow", { hasText: "through your own Composio account" }).count()) === 0, who + " isn't offered Composio with a key of their own");
+    ok((await pg.locator(".prow", { hasText: "Issues, pull requests and code in your repositories." }).count()) === 1, "with no key, Rivet's own GitHub is offered to " + who);
     ok((await fits(pg)) <= 0, "the page with no key fits a phone for " + who);
     await pg.context().close();
   }
@@ -281,6 +282,9 @@ async function main() {
   for (const [vw, vh] of [[390, 844], [360, 800]]) {
     const ph = await open(phone, vw, vh);
     ok((await ph.getByRole("button", { name: "Add Key" }).count()) + (await ph.getByRole("button", { name: "Replace Key" }).count()) === 0, "a phone has no key controls");
+    await ph.locator(".prow", { hasText: "Hugging Face" }).waitFor();
+    ok((await ph.locator(".prow", { hasText: "Issues, pull requests and code in your repositories." }).count()) === 0, "with the key, an app Composio has isn't offered as Rivet's own too");
+    ok((await ph.locator(".prow", { hasText: "1Password" }).count()) === 1 && (await ph.locator(".prow", { hasText: "MCP server" }).count()) === 1, "what Composio doesn't have stays in the Library");
     await ph.getByRole("button", { name: "Open" }).first().click();
     await ph.locator(".prow", { hasText: "Connected as" }).waitFor();
     ok((await ph.getByRole("button", { name: "Disconnect" }).count()) === 0, "a phone doesn't disconnect");

@@ -48,23 +48,23 @@ async function composioSection(box) {
     cp = await api("GET", "/api/v1/composio");
   } catch (e) {
     // A server from before Composio's library has no such route.
-    if (e.status === 404) return { shown: false, key: false, known: false };
+    if (e.status === 404) return { shown: false, key: false, known: false, covered: [] };
     throw e;
   }
   if (CP.view === "library" && cp.key) {
     await cpLibrary(box, cp);
-    return { shown: true, key: true, known: true };
+    return { shown: true, key: true, known: true, covered: [] };
   }
   if (CP.view === "app" && cp.key) {
     await cpApp(box, cp);
-    return { shown: true, key: true, known: true };
+    return { shown: true, key: true, known: true, covered: [] };
   }
   CP.view = "";
   if (!cp.key && !cp.can.key) {
     // The owner on a phone is told where to add it, not to ask themselves.
     const mine = S.me.person.role === "owner";
     put(box, intro("Apps through Composio", mine ? "Add your Composio project key from a paired computer. Then everyone on this server can connect apps such as Gmail and Slack." : "Ask " + cp.owner + " to add a Composio key to this server. Then you can connect apps such as Gmail and Slack here.", null, 2));
-    return { shown: false, key: false, known: true };
+    return { shown: false, key: false, known: true, covered: [] };
   }
   const browse = cp.key ? btn("", "", () => cpOpen("library"), { html: I("plus") + "Browse Apps" }) : null;
   put(box, intro("Apps through Composio", cp.key ? "Connect an app once, and choose which Rivets use it. Composio keeps each sign-in." : "Add your Composio project key, and everyone on this server can connect their own apps.", browse, 2));
@@ -77,7 +77,7 @@ async function composioSection(box) {
     const sub = (st && st.connected && st.name ? "Connected as " + st.name + " · " : "") + cpWho(x);
     return row(cpTile(x.app || x), x.name, tag, sub, btn("Open", "", () => cpOpen("app", x.slug)));
   })));
-  return { shown: false, key: cp.key, known: true };
+  return { shown: false, key: cp.key, known: true, covered: cp.covered || [] };
 }
 
 // The owner's key: added once for the whole server, replaced or removed here.
