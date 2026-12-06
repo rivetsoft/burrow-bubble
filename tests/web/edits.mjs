@@ -20,6 +20,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { freePort } from "./port.mjs";
 
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
@@ -27,7 +28,7 @@ const playwright = require("playwright");
 const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
 const shots = process.env.RIVET_CLOUD_EDITS_SHOTS || "";
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-edits-"));
-const port = 48000 + Math.floor(Math.random() * 900);
+const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 
 let log = "";
