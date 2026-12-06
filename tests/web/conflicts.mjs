@@ -205,8 +205,10 @@ async function main() {
     ok("the copy is gone, and the message says where", onDisk("Plans/Q1 goals (conflict, Pixel, 2026-12-01).md") === null && (await toastText(page, "Kept the parts you chose. Both earlier versions are in the server's trash for 30 days.")).includes("Kept the parts you chose. Both earlier versions are in the server's trash for 30 days."), await toastText(page));
     ok("the count went down", (await page.locator(".cf-banner").count()) === 0);
     await page.click("#toast .toast-act");
-    for (let i = 0; i < 40 && onDisk("Plans/Q1 goals.md") !== Q1; i++) await sleep(100);
-    ok("Undo puts the note and its copy back", onDisk("Plans/Q1 goals.md") === Q1 && onDisk("Plans/Q1 goals (conflict, Pixel, 2026-12-01).md") === Q1_PIXEL);
+    // Undo puts back two files, one after the other, so wait for both.
+    const undone = () => onDisk("Plans/Q1 goals.md") === Q1 && onDisk("Plans/Q1 goals (conflict, Pixel, 2026-12-01).md") === Q1_PIXEL;
+    for (let i = 0; i < 100 && !undone(); i++) await sleep(100);
+    ok("Undo puts the note and its copy back", undone(), JSON.stringify([onDisk("Plans/Q1 goals.md"), onDisk("Plans/Q1 goals (conflict, Pixel, 2026-12-01).md")]));
     await ctx.close();
   }
 
