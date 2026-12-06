@@ -2,8 +2,11 @@
 // built binary, with a paired computer, a phone and a guest a room is shared with, Rivets that
 // answer through a stand-in engine, and checks that
 //
-// - a card's face shows its title, Rivet, priority, due day (late in the warning color) and, on
-//   Needs you, the question; each column is in the desktop's order;
+// - a card's face shows its title, Rivet, priority, due day (late in the warning color, with a
+//   Late tag and said to a screen reader) and, on Needs you, the question; each column is in the
+//   desktop's order;
+// - the Board tab counts the late cards, on a phone's Rivets screen and in a wide window's views,
+//   following the board's filters; a Done card is never late, and a guest counts none;
 // - a click opens the card, a panel at the right of a wide window and a sheet on a phone, with
 //   its fields and history; Tab stays in it, Escape closes it and the card has the keyboard again;
 // - the answer to a Needs you card is posted in its conversation, and Open Conversation goes to
@@ -245,6 +248,11 @@ async function main() {
   };
   const columnOf = (page, title) => page.evaluate((t) => [...document.querySelectorAll("#board .col")].filter((c) => [...c.querySelectorAll(".bcard .ttl")].some((x) => x.textContent === t)).map((c) => c.querySelector(".hd .t").textContent).join(), title);
   const face = (page, title) => page.locator("#board .bcard", { has: page.locator(".ttl", { hasText: new RegExp("^" + title + "$") }) });
+  // The Board tab: a wide window's Board view button, or the Board button on a phone's Rivets screen.
+  const boardTab = (page) => page.evaluate(() => {
+    const b = document.querySelector(".bd-tab");
+    return b && { label: b.getAttribute("aria-label"), count: (b.querySelector(".bd-count") || {}).textContent || "" };
+  });
   const panelOpen = (page) => page.evaluate(() => !!document.querySelector(".bd-panel"));
 
   // --- A card's face, and the order of each column ---
@@ -255,6 +263,8 @@ async function main() {
   const cake = face(w, "Order the cake");
   ok("a card shows its priority", (await cake.locator(".bd-pri").textContent()) === "High");
   ok("a late card says it was due, in the warning color", /^Was due /.test(await cake.locator(".bd-due").textContent()) && (await cake.locator(".bd-due.late").count()) === 1);
+  ok("a late card is marked in words too, not color alone", (await cake.locator(".bd-late-tag").textContent()) === "Late");
+  ok("a card due later has no late mark", (await face(w, "Write the toast").locator(".bd-late-tag").count()) === 0);
   ok("a card due later says when", /^Due /.test(await face(w, "Write the toast").locator(".bd-due").textContent()) && (await face(w, "Write the toast").locator(".bd-due.late").count()) === 0);
   const five = await w.evaluate(() => new Date(2000, 0, 1, 17, 0).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
   const dueShown = await face(w, "Pick up the balloons").locator(".bd-due").textContent();
@@ -262,11 +272,13 @@ async function main() {
   ok("a card shows its Rivet and where it came from", (await cake.locator(".bd-who").textContent()) === "Nova" && /^Nova/.test(await cake.locator(".bd-foot").textContent()));
   const book = face(w, "Book the table");
   ok("a Needs you card shows the question", (await book.locator(".bd-ask").textContent()) === ASKS);
-  ok("a card says all of it to a screen reader", (await cake.getAttribute("aria-label")).startsWith("Order the cake, Nova, To do, High priority, Was due "));
+  ok("a card says all of it to a screen reader", (await cake.getAttribute("aria-label")).startsWith("Order the cake, Nova, To do, High priority, Late, Was due "));
   ok("New Card shows on a paired computer", (await w.locator('[data-act="bd-new"]').count()) === 1);
 
   // --- The Rivet filter, and Show Older ---
+  ok("the Board view counts the late cards, and says so to a screen reader", JSON.stringify(await boardTab(w)) === JSON.stringify({ label: "Board, 1 late card", count: "1" }), JSON.stringify(await boardTab(w)));
   await w.selectOption("#bd-f-rivet", "Ada");
+  ok("the count follows the board's filter, and goes when none are late", JSON.stringify(await boardTab(w)) === JSON.stringify({ label: "Board", count: "" }), JSON.stringify(await boardTab(w)));
   ok("the Rivet filter shows that Rivet's cards only", JSON.stringify(await w.evaluate(() => [...new Set([...document.querySelectorAll("#board .bd-who")].map((x) => x.textContent))])) === '["Ada"]');
   await w.selectOption("#bd-f-rivet", "");
   await w.evaluate(() => {
@@ -277,6 +289,13 @@ async function main() {
   await w.click('[data-act="bd-older"]');
   ok("and Show Older shows it", (await columnOf(w, "Rent the chairs")) === "Done" && (await w.locator('[data-act="bd-older"]').textContent()) === "Hide Older");
   await w.click('[data-act="bd-older"]');
+
+  // --- A Done card is never late ---
+  const cakeId = (await cardOf(token, "Order the cake")).id;
+  await call("PATCH", CARDS + "/" + cakeId, token, { state: "done" });
+  ok("a late card moved to Done has no mark and isn't counted", !!(await until(async () => (await columnOf(w, "Order the cake")) === "Done" && (await face(w, "Order the cake").locator(".bd-late-tag").count()) === 0 && (await boardTab(w)).count === "")));
+  await call("PATCH", CARDS + "/" + cakeId, token, { state: "todo" });
+  ok("opened again, it's late and counted again", !!(await until(async () => (await columnOf(w, "Order the cake")) === "To do" && (await boardTab(w)).count === "1")));
 
   // --- Opening a card: a panel at the right of a wide window ---
   await face(w, "Pick up the balloons").click();
@@ -339,6 +358,14 @@ async function main() {
   const p = await open("phone", phone, "light");
   await call("POST", CARDS, token, { title: "Buy sparklers", rivet: "Kai" });
   ok("a card added on another device shows on a phone's open board", !!(await until(async () => (await columnOf(p, "Buy sparklers")) === "To do")));
+
+  // --- A phone: the count on the Board button of its Rivets screen ---
+  await p.evaluate(() => openTab("rivets"));
+  ok("a phone's Board button counts the late cards", JSON.stringify(await boardTab(p)) === JSON.stringify({ label: "Board, 1 late card", count: "1" }), JSON.stringify(await boardTab(p)));
+  ok("a phone's Board button reads at AA with the count", JSON.stringify(await p.evaluate(lowContrast, ".bd-tab")) === "[]", JSON.stringify(await p.evaluate(lowContrast, ".bd-tab")));
+  if (shots) await shoot(p, "phone-light-rivets.png");
+  await p.evaluate(() => openTab("board"));
+  await p.waitForSelector("#board .cols");
 
   // --- A phone: the card as a sheet, with no Delete ---
   await face(p, "Plan the games").click();
@@ -406,6 +433,7 @@ async function main() {
   });
   await g.waitForSelector("#board .bcard");
   ok("a guest sees the room's cards", (await face(g, "Bring the candles").count()) === 1);
+  ok("a guest counts no late cards", await g.evaluate(() => bdLateCount() === 0 && !document.querySelector(".bd-count")));
   ok("as faces that open nothing", (await g.locator('#board [data-act="bd-open"], #board button.bcard').count()) === 0 && (await g.locator('[data-act="bd-new"]').count()) === 0);
   await g.locator("#board .bcard").first().click();
   ok("a click on one opens no card", !(await panelOpen(g)));
@@ -440,6 +468,11 @@ async function main() {
   const pd = await open("phone", phone, "dark");
   ok("a phone's board reads at AA in dark", JSON.stringify(await pd.evaluate(lowContrast, "#board")) === "[]", JSON.stringify(await pd.evaluate(lowContrast, "#board")));
   if (shots) await shoot(pd, "phone-dark-board.png");
+  await pd.evaluate(() => openTab("rivets"));
+  ok("a phone's Board button reads at AA with the count in dark", JSON.stringify(await pd.evaluate(lowContrast, ".bd-tab")) === "[]" && (await boardTab(pd)).count === "1", JSON.stringify(await pd.evaluate(lowContrast, ".bd-tab")));
+  if (shots) await shoot(pd, "phone-dark-rivets.png");
+  await pd.evaluate(() => openTab("board"));
+  await pd.waitForSelector("#board .cols");
   await face(pd, "Pick up the balloons").click();
   await pd.waitForSelector(".bd-panel");
   ok("a phone's open card reads at AA in dark", JSON.stringify(await pd.evaluate(lowContrast, ".bd-panel")) === "[]", JSON.stringify(await pd.evaluate(lowContrast, ".bd-panel")));
