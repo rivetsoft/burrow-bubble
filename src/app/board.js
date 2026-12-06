@@ -66,7 +66,8 @@ function bdLate(t, now) {
 }
 
 // As a card shows it: Today, Tomorrow, Yesterday, the weekday within the week ahead, else the
-// date, with its year when that isn't this one; and its time after it when it has one.
+// date, with its year when that isn't this one; and its time after it when it has one, written
+// as the browser writes a time, so it reads like the time picker beside it.
 function bdDueShown(due, now) {
   const days = Math.round((Date.UTC(due.y, due.mo - 1, due.d) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
   let day = BD_MONTHS[due.mo - 1] + " " + due.d + (due.y === now.getFullYear() ? "" : ", " + due.y);
@@ -74,7 +75,7 @@ function bdDueShown(due, now) {
   else if (days === 1) day = "Tomorrow";
   else if (days === -1) day = "Yesterday";
   else if (days >= 2 && days <= 6) day = BD_DAYS[new Date(Date.UTC(due.y, due.mo - 1, due.d)).getUTCDay()];
-  return due.time ? day + " " + due.time[0] + ":" + bdPad(due.time[1]) : day;
+  return due.time ? day + " " + new Date(2000, 0, 1, due.time[0], due.time[1]).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : day;
 }
 
 // The words for a late or coming due day on a card's face and in its panel.
