@@ -223,7 +223,8 @@ mod tests {
         let (status, head, plan) = read(&ph, "notes%2Fplan.json");
         assert_eq!((status, plan), (200, json!({ "plan": "ship it" })));
         assert!(head.contains("content-disposition: attachment; filename*=UTF-8''plan.json") && head.contains("content-security-policy: sandbox") && head.contains("content-type: application/octet-stream"), "{head}");
-        assert_eq!(write(&ph, "notes%2Fnew.json", json!({ "from": "a phone" })), (403, write(&ph, "x", json!(1)).1, json!({ "error": "Only a paired computer can change the files in a Rivet's computer." })));
+        let (status, _, said) = write(&ph, "notes%2Fnew.json", json!({ "from": "a phone" }));
+        assert_eq!((status, said), (403, json!({ "error": "Only a paired computer can change the files in a Rivet's computer." })));
         assert!(!home.join("notes/new.json").exists());
         assert_eq!(list(&a, "notes").2["write"], true);
         let (status, _, wrote) = write(&a, "made%2Fhere%2Fnew.json", json!({ "from": "the laptop" }));
@@ -232,13 +233,15 @@ mod tests {
         assert_eq!(read(&a, "made%2Fhere%2Fnew.json").2["from"], "the laptop");
 
         // The server's size holds both ways.
-        assert_eq!(read(&a, "big.json"), (400, read(&a, "big.json").1, json!({ "error": "That file is over the 1 MB this server takes." })));
+        let (status, _, said) = read(&a, "big.json");
+        assert_eq!((status, said), (400, json!({ "error": "That file is over the 1 MB this server takes." })));
         assert_eq!(write(&a, "too-big.json", json!("y".repeat(2000))).0, 400);
         assert!(!home.join("too-big.json").exists());
 
         // Nothing outside the home folder, by dots or by a link.
         for path in ["..", "..%2Felsewhere", "notes%2F..%2F..%2Felsewhere", "way-out", "%2Fetc"] {
-            assert_eq!(list(&a, path), (403, list(&a, path).1, json!({ "error": "That isn't in Ada's home folder." })), "listing {path}");
+            let (status, _, said) = list(&a, path);
+            assert_eq!((status, said), (403, json!({ "error": "That isn't in Ada's home folder." })), "listing {path}");
         }
         for path in ["..%2Felsewhere%2Fsecret.json", "way-out%2Fsecret.json", "notes%2Fborrowed.json", "%2Fetc%2Fhostname"] {
             assert_eq!(read(&a, path).0, 403, "reading {path}");
