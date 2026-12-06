@@ -290,7 +290,15 @@ async function main() {
   for (const [kind, [name, mimeType]] of Object.entries(FILES)) files[kind] = { name, mimeType, buffer: Buffer.from(await wide.evaluate(drawn, [kind, 3000, 2000]), "base64") };
 
   // ---- 1. Choosing a picture ----
-  const plain = await wide.screenshot();
+  // Home as it is with nothing chosen, taken once it has stopped changing: its lists load after
+  // the first tile shows, and a picture taken in between is one Home never returns to.
+  let plain = await wide.screenshot();
+  for (let i = 0; i < 40; i++) {
+    await wide.waitForTimeout(150);
+    const again = await wide.screenshot();
+    if (again.equals(plain)) break;
+    plain = again;
+  }
   expect("nothing chosen: no attribute", await wide.evaluate(() => Object.keys(document.documentElement.dataset).sort().join(",")), "look,theme");
   await toLook(wide);
   expect("Behind Home offers", (await group(wide).getByRole("button").allTextContents()).join(","), "Plain,Rays,Dots,Picture");
@@ -494,6 +502,30 @@ async function main() {
   if (!same) {
     const now = await wide.evaluate(() => ({ focus: document.activeElement && document.activeElement.tagName + "." + document.activeElement.className, scroll: document.querySelector("#home").scrollTop, moving: document.getAnimations().length, tiles: document.querySelectorAll("#home .hm-tile").length }));
     console.log("  Home as it is now: " + JSON.stringify(now));
+    // Where the two pictures differ, and what is drawn there.
+    const where = await wide.evaluate(
+      async ([a, b]) => {
+        const read = async (b64) => {
+          const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/png" }));
+          const c = new OffscreenCanvas(bmp.width, bmp.height);
+          const g = c.getContext("2d");
+          g.drawImage(bmp, 0, 0);
+          return g.getImageData(0, 0, bmp.width, bmp.height);
+        };
+        const [x, y] = [await read(a), await read(b)];
+        if (x.width !== y.width || x.height !== y.height) return { sizes: [x.width, x.height, y.width, y.height] };
+        let [l, t, r, d, n] = [x.width, x.height, -1, -1, 0];
+        for (let i = 0; i < x.data.length; i += 4) {
+          if (x.data[i] === y.data[i] && x.data[i + 1] === y.data[i + 1] && x.data[i + 2] === y.data[i + 2]) continue;
+          const [px, py] = [(i / 4) % x.width, Math.floor(i / 4 / x.width)];
+          [l, t, r, d, n] = [Math.min(l, px), Math.min(t, py), Math.max(r, px), Math.max(d, py), n + 1];
+        }
+        const at = document.elementFromPoint((l + r) / 2 / devicePixelRatio, (t + d) / 2 / devicePixelRatio);
+        return { pixels: n, box: [l, t, r, d], there: at ? at.tagName + "." + at.className + " " + JSON.stringify((at.textContent || "").trim().slice(0, 80)) : "" };
+      },
+      [plain.toString("base64"), (await wide.screenshot()).toString("base64")],
+    );
+    console.log("  where it differs: " + JSON.stringify(where));
   }
   ok(same, "with the picture removed, Home isn't drawn exactly as before one was chosen");
   await browser.close();

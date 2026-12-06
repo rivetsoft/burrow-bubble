@@ -845,6 +845,10 @@ function edProps() {
 // each block's mark, name and hint as Rivet Notes does and sits on the keyboard with touch.
 // opts.hide runs when Esc hides it; opts.stick keeps it open while the cursor stays there.
 function edPopShow(input, items, rect, opts = {}) {
+  // The list is drawn again whenever the browser says the cursor moved, which can come a moment
+  // after a key. The same list drawn again keeps the row that was picked.
+  const names = (list) => list.map((it) => it.label).join("\n");
+  const was = ED.pop && ED.pop.input === input && ED.pop.at ? { at: ED.pop.at, names: names(ED.pop.items) } : null;
   edPopHide();
   if (!items.length) return;
   const el = document.createElement("div");
@@ -903,6 +907,7 @@ function edPopShow(input, items, rect, opts = {}) {
     el.style.setProperty("left", Math.max(8, Math.min(rect.left, innerWidth - el.offsetWidth - 8)) + "px");
   }
   ED.pop = { el, list, items, at: 0, input, hide: opts.hide, stick: opts.stick };
+  if (was && was.names === names(items)) edPopPick(was.at);
 }
 
 // Marks one of the list's rows as the one Enter takes.

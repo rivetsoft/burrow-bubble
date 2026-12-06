@@ -1,0 +1,1 @@
+- **The slash menu keeps the row you picked.** Pressing the down arrow right after typing "/" in a note could add the first block instead of the one picked.

@@ -253,6 +253,14 @@ async function main() {
     ok("slash: the menu lists Rivet Notes' blocks in its order", JSON.stringify(await rows(page)) === JSON.stringify(V.items.map((i) => i[1])), JSON.stringify(await rows(page)));
     ok("slash: the menu says how to add and hide", (await page.locator(".edpop.blocks").textContent()).includes("Enter to add  ·  Esc to hide"));
     await page.keyboard.type("he");
+    // The browser says the cursor moved a moment after a key, and the menu is drawn again then.
+    // A row picked in between must stay picked, or Enter adds the first block instead.
+    await page.keyboard.press("ArrowDown");
+    const picked = () => page.$eval(".edpop.blocks [aria-selected=true] .bname", (e) => e.textContent);
+    const second = await picked();
+    await page.evaluate(() => document.dispatchEvent(new Event("selectionchange")));
+    ok("slash: a picked row stays picked when the menu is drawn again", second === "Heading 2" && (await picked()) === second, second + ", then " + (await picked()));
+    await page.keyboard.press("ArrowUp");
     ok("slash: typing narrows it", JSON.stringify(await rows(page)) === JSON.stringify(["Heading 1", "Heading 2", "Heading 3"]), JSON.stringify(await rows(page)));
     await page.keyboard.press("Escape");
     await page.keyboard.type("a");
