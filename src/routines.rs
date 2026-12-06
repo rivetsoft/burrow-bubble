@@ -386,6 +386,7 @@ pub fn prompt(h: &Hook, you: &str, headers: &[(String, String)], body: &[u8], ta
 impl Place {
     /// Starts every routine that is due now, each once.
     pub(crate) fn run_due(&mut self, pick: team::Pick) {
+        self.app_events_waiting(pick);
         let now = now();
         let due = self.book.take_due(now);
         if due.is_empty() {
@@ -441,7 +442,7 @@ impl Place {
     /// A run ended: its history says how.
     pub(crate) fn ran(&mut self, key: &str, ok: bool, detail: &str) {
         let outcome = if ok { Outcome::Done } else { Outcome::Failed };
-        if self.book.finish(key, outcome, detail) || self.hooks.finish(key, outcome, detail) {
+        if self.book.finish(key, outcome, detail) || self.hooks.finish(key, outcome, detail) || self.app_events.finish(key, outcome, detail) {
             self.routines_changed();
         }
     }
@@ -478,11 +479,16 @@ impl Place {
         {
             eprintln!("Rivet Cloud: saving the webhooks failed: {e}");
         }
+        if (!self.app_events.list.is_empty() || self.data.join(crate::composio::events::FILE).exists())
+            && let Err(e) = self.app_events.write(&self.data)
+        {
+            eprintln!("Rivet Cloud: saving the routines that start with an app event failed: {e}");
+        }
         self.events.send(json!({ "type": "routines" }));
     }
 
     pub(crate) fn routines_json(&self, instance: &str) -> Value {
-        json!({ "routines": self.book.json(), "hooks": self.hooks.json(instance), "proposals": self.proposals, "limits": { "body": BODY_MAX, "per_minute": PER_MINUTE, "per_hour": PER_HOUR } })
+        json!({ "routines": self.book.json(), "hooks": self.hooks.json(instance), "events": self.app_events.json(), "proposals": self.proposals, "limits": { "body": BODY_MAX, "per_minute": PER_MINUTE, "per_hour": PER_HOUR } })
     }
 
     fn rivet_id(&self, rivet: &str) -> Result<String, Error> {
@@ -525,7 +531,9 @@ fn audit(app: &App, s: &Session, action: &str, detail: &str) {
 async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
     let (s, i) = instance(&app, &headers).await?;
     let inst = instance_of(&s);
-    Ok(Json(i.call(move |p, _| Ok(p.routines_json(&inst))).await?))
+    let mut v = i.call(move |p, _| Ok(p.routines_json(&inst))).await?;
+    v["app_events"] = crate::composio::events::may(&app, &s);
+    Ok(Json(v))
 }
 
 /// A new routine from the editor. With `proposal`, the card it came from goes.

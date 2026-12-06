@@ -1,9 +1,11 @@
 "use strict";
-// Routines and webhooks: instructions the person's Rivets run on Rivet Cloud on a schedule, or
-// when another service sends to an address. The Routines view lists them by Rivet with their
+// Routines and webhooks: instructions the person's Rivets run on Rivet Cloud on a schedule, when
+// something happens in an app connected through Composio (an app event), or when another service
+// sends to an address. The Routines view lists them by Rivet with their
 // history, a Rivet's suggestions wait as cards until the person reviews them, and the editors and
 // the address shown once are dialogs. Changing them needs a computer's pairing, as on the server;
-// a phone reads them, runs one now and pauses it.
+// a phone reads them, runs one now and pauses it. A routine that starts with an app event is made,
+// changed and deleted only from a computer, as its trigger at Composio is.
 
 const RT_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const RT_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -14,7 +16,8 @@ const RT_REPEATS = [["once", "Once"], ["hour", "Every hour"], ["day", "Every day
 const RT_OUTCOMES = { running: ["Running", "accent"], done: ["Done", "ok"], failed: ["Failed", "bad"], "turned-away": ["Turned away", "warn"] };
 
 const RT = {
-  list: null, // the server's { routines, hooks, proposals, limits }
+  list: null, // the server's { routines, hooks, events, proposals, limits, app_events }
+  kinds: {}, // each app's kinds of event, by its slug, as the server gives them
   loading: false,
   rivet: "", // the Rivet the view shows, or every one
   open: {}, // routines and webhooks whose history is open, by id
@@ -27,6 +30,15 @@ async function loadRoutines() {
   } catch (e) {
     if (e.status !== 0) RT.list = RT.list || { routines: [], hooks: [], proposals: [], limits: {} };
   }
+  // A server from before app events sends neither.
+  if (RT.list) (RT.list.events = RT.list.events || []), (RT.list.app_events = RT.list.app_events || { key: false, on: false });
+}
+
+// What a routine that starts with an app event says about why it isn't running, as a chip.
+function rtEventChip(x) {
+  if (x.state === "on") return x.runs.length ? rtOutcome(x.runs[x.runs.length - 1]) : "";
+  if (x.state === "paused") return '<span class="chip">Paused</span>';
+  return '<span class="chip warn">' + (x.state === "capped" ? "Paused" : x.state === "disconnected" ? "Disconnected" : x.state === "off" ? "Off" : "Stopped") + "</span>";
 }
 
 const rtChanged = () => loadRoutines().then(draw);
@@ -77,7 +89,17 @@ const rtOutcome = (run) => {
 // Routines.
 function rtSide(r) {
   const list = RT.list ? RT.list.routines.filter((x) => x.rivet === r.id) : [];
+  const events = RT.list ? RT.list.events.filter((x) => x.rivet === r.id) : [];
   const can = ownsRivets();
+  const eventRows = events.map((x) => {
+    const sub = x.state === "on" ? "On" : x.said || "Paused";
+    return (
+      '<div class="rt-srow' + (x.state !== "on" ? " paused" : "") + '"><button class="rt-sopen" data-act="rt-side" data-id="' + esc(x.id) + '" data-rivet="' + esc(r.id) + '" title="Show its runs">' +
+      '<span class="ttl ell">' + esc(x.name) + '</span><span class="sub ell">' + esc(x.words) + '</span><span class="sub ell">' + esc(sub) + "</span></button>" +
+      (computer() ? '<button class="btn ghost icon rt-sedit" data-act="rt-ev-edit" data-id="' + esc(x.id) + '" title="Edit" aria-label="Edit ' + esc(x.name) + '">' + I("edit", "sm") + "</button>" : "") +
+      '<button type="button" class="switch" role="switch" data-act="rt-ev-pause" data-id="' + esc(x.id) + '" aria-checked="' + (x.state === "on") + '" aria-label="Run ' + esc(x.name) + ' when its app event happens" title="' + (x.state === "on" ? "On: turn off to pause it" : "Paused: turn on to resume it") + '"><span></span></button></div>'
+    );
+  });
   const rows = list.map((x) => {
     const next = x.paused ? "Paused" : x.next ? "Next: " + rtWhen(x.next) : "It ran once";
     return (
@@ -89,7 +111,7 @@ function rtSide(r) {
   });
   const none = '<p class="rt-snone">None yet. A routine is an instruction this Rivet runs on a schedule, such as every weekday at 9:00.' + (can ? "" : " Add one from a paired computer.") + "</p>";
   return (
-    '<section class="rt-side" aria-label="Routines"><div class="rv-sec-hd">Routines</div><div class="rt-sbox">' + (list.length ? rows.join("") : none) +
+    '<section class="rt-side" aria-label="Routines"><div class="rv-sec-hd">Routines</div><div class="rt-sbox">' + (list.length || events.length ? rows.concat(eventRows).join("") : none) +
     '<div class="rt-sfoot">' + (can ? '<button class="btn small" data-act="rt-new">' + I("plus", "sm") + "Add a Routine</button>" : "") + '<span class="grow"></span><button class="btn ghost small rt-all" data-act="rt-all">See All Routines</button></div></div></section>'
   );
 }
@@ -117,12 +139,13 @@ function rtBody() {
   const only = (x) => !RT.rivet || x.rivet === RT.rivet;
   let h = L.proposals.filter(only).map(rtProposal).join("");
   const routines = L.routines.filter(only);
-  const owners = rivets().filter((x) => routines.some((r) => r.rivet === x.id));
+  const events = L.events.filter(only);
+  const owners = rivets().filter((x) => routines.some((r) => r.rivet === x.id) || events.some((r) => r.rivet === x.id));
   owners.forEach((x, n) => {
     h += '<div class="hd c' + (n % 4) + ' rt-hd">' + face(x, true) + '<span class="t">' + esc(x.name) + "</span></div>";
-    h += '<div class="boxed">' + routines.filter((r) => r.rivet === x.id).map(rtRoutine).join("") + "</div>";
+    h += '<div class="boxed">' + routines.filter((r) => r.rivet === x.id).map(rtRoutine).join("") + events.filter((r) => r.rivet === x.id).map(rtEvent).join("") + "</div>";
   });
-  if (!routines.length) {
+  if (!routines.length && !events.length) {
     const who = RT.rivet ? nameOf(RT.rivet) + " has no routines yet." : "No routines yet.";
     h += '<div class="empty"><div class="big-ic">' + I("clock") + '</div><div class="ttl">' + esc(who) + '</div><p class="muted">' + (ownsRivets() ? "Press New Routine to give a Rivet something to do on a schedule." : "") + "</p></div>";
   }
@@ -142,6 +165,20 @@ function rtRoutine(r) {
     '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(r.name) + "</span>" + (last ? rtOutcome(last) : "") + "</span>" +
     '<span class="row"><span class="sub ell grow">' + esc(r.words) + "</span>" + state + "</span></span>" + I(open ? "down" : "next", "sm rt-chev") + "</button>" +
     '<span class="rt-acts"><button class="btn rt-run-now" data-act="rt-run" data-id="' + esc(r.id) + '">Run Now</button><button class="btn ghost icon" data-act="rt-more" data-id="' + esc(r.id) + '" title="More" aria-label="More for ' + esc(r.name) + '" aria-haspopup="menu">' + I("more") + "</button></span></div>" +
+    (open ? rtHistory(r.runs, r.rivet) : "") + "</div>"
+  );
+}
+
+// A routine that starts with an app event: what starts it, why it isn't running when it isn't,
+// and its runs. It has no Run Now, as there's no event to give it.
+function rtEvent(r) {
+  const open = !!RT.open[r.id];
+  const said = r.said ? '<span class="sub block rt-said">' + I("warn", "sm") + esc(r.said) + "</span>" : "";
+  return (
+    '<div class="rt-item rt-ev"><div class="rt-row' + (r.state !== "on" ? " paused" : "") + '"><button class="item rt-main" data-act="rt-open" data-id="' + esc(r.id) + '" aria-expanded="' + open + '">' +
+    '<span class="grow"><span class="row"><span class="ttl ell grow">' + esc(r.name) + "</span>" + rtEventChip(r) + "</span>" +
+    '<span class="row"><span class="sub ell grow rt-ev-words">' + I("spark", "sm") + esc(r.words) + "</span></span>" + said + "</span>" + I(open ? "down" : "next", "sm rt-chev") + "</button>" +
+    '<span class="rt-acts"><button class="btn ghost icon" data-act="rt-ev-more" data-id="' + esc(r.id) + '" title="More" aria-label="More for ' + esc(r.name) + '" aria-haspopup="menu">' + I("more") + "</button></span></div>" +
     (open ? rtHistory(r.runs, r.rivet) : "") + "</div>"
   );
 }
@@ -192,7 +229,8 @@ function rtProposalsIn(conv) {
 // A run's line in a chat: which routine or webhook ran, opening it in the Routines view.
 function rtRunLine(i, l) {
   const hook = l.run.startsWith("hook:");
-  return '<div class="note rt-runline" id="ln-' + i + '"><button class="chip rt-chip" data-act="rt-show" data-run="' + esc(l.run) + '" title="Show it in Routines">' + I(hook ? "link" : "clock", "sm") + esc(l.text) + '</button><span class="muted small">' + when(l.at) + "</span></div>";
+  const event = l.run.startsWith("event:");
+  return '<div class="note rt-runline" id="ln-' + i + '"><button class="chip rt-chip" data-act="rt-show" data-run="' + esc(l.run) + '" title="Show it in Routines">' + I(hook ? "link" : event ? "spark" : "clock", "sm") + esc(l.text) + '</button><span class="muted small">' + when(l.at) + "</span></div>";
 }
 
 function rtShow() {
@@ -218,8 +256,9 @@ async function rtOpenRun(rivet, line) {
 
 async function rtClick(act, el) {
   const id = el.dataset.id;
-  const L = RT.list || { routines: [], hooks: [], proposals: [] };
+  const L = RT.list || { routines: [], hooks: [], events: [], proposals: [] };
   const r = L.routines.find((x) => x.id === id);
+  const ev = (L.events || []).find((x) => x.id === id);
   const hk = L.hooks.find((x) => x.id === id);
   const p = L.proposals.find((x) => x.id === id);
   const fail = (e) => toast(e.message);
@@ -230,6 +269,8 @@ async function rtClick(act, el) {
   if (act === "rt-all") return (RT.rivet = ""), rtShow();
   if (act === "rt-side") return (RT.rivet = el.dataset.rivet), (RT.open[id] = true), rtShow();
   if (act === "rt-edit" && r) return routineWindow(r, null);
+  if (act === "rt-ev-edit" && ev) return routineWindow(ev, null);
+  if (act === "rt-ev-pause" && ev) return rtEventPause(ev).then(rtChanged, fail);
   if (act === "rt-pause" && r) return api("PATCH", "/api/v1/riveting/routines/" + encodeURIComponent(id), { paused: !r.paused }).then(rtChanged, fail);
   if (act === "rt-show") return (RT.rivet = ""), (RT.open[el.dataset.run.split(":")[1]] = true), rtShow();
   if (act === "rt-chat") return rtOpenRun(el.dataset.rivet, +el.dataset.line);
@@ -242,6 +283,11 @@ async function rtClick(act, el) {
     const items = matchMedia("(max-width: 600px)").matches ? [{ text: "Run Now", go: () => rtClick("rt-run", el) }] : [];
     items.push({ text: r.paused ? "Resume" : "Pause", go: () => api("PATCH", "/api/v1/riveting/routines/" + encodeURIComponent(id), { paused: !r.paused }).then(rtChanged, fail) });
     if (ownsRivets()) items.push({ text: "Edit…", go: () => routineWindow(r, null) }, "-", { text: "Delete…", go: () => deleteRoutine(r) });
+    return rvMenu(at.right - 190, at.bottom + 4, items);
+  }
+  if (act === "rt-ev-more" && ev) {
+    const items = [{ text: ev.state === "on" ? "Pause" : "Resume", go: () => rtEventPause(ev).then(rtChanged, fail) }];
+    if (computer()) items.push({ text: "Edit…", go: () => routineWindow(ev, null) }, "-", { text: "Delete…", go: () => deleteEventRoutine(ev) });
     return rvMenu(at.right - 190, at.bottom + 4, items);
   }
   if (act === "rt-hook-more" && hk) {
@@ -274,6 +320,11 @@ const rtDay = (d) => d.getFullYear() + "-" + rtPad(d.getMonth() + 1) + "-" + rtP
 // is picked, never typed: how often it repeats, then the date, minute, days or time that needs.
 function routineWindow(r, proposal) {
   const src = r || proposal || {};
+  const AE = (RT.list && RT.list.app_events) || { key: false, on: false };
+  // When it runs: on a schedule, or when something happens in an app, which needs the server's
+  // Composio key. A routine has one or the other.
+  let starts = src.event ? "app" : "schedule";
+  const startsSeg = h("div", { class: "seg rt-starts", role: "group", "aria-label": "When it runs" });
   const rivet = rtRivetPicker(src.rivet || RT.rivet || (openRivet() || {}).id);
   const name = input({ required: true, maxlength: 80, placeholder: "Morning brief", value: src.name || "" });
   const what = h("textarea", { class: "input", rows: 4, placeholder: "Sum up my calendar and unread mail." });
@@ -317,9 +368,31 @@ function routineWindow(r, proposal) {
   paint();
   const unread = proposal && !proposal.schedule ? h("p", { class: "hint", text: "Riveting couldn't read when: “" + proposal.when + "”. Pick it here." }) : null;
   const title = r ? "Edit Routine" : proposal ? "Review Routine" : "New Routine";
-  const d = dialog(title, [field("Rivet", rivet), field("Name", name), field("What to do", what), h("div", { class: "field" }, [h("span", { text: "Repeats" }), seg]), unread, when, field("Time zone", zone), words].filter(Boolean), [h("button", { class: "btn accent", text: r ? "Save" : "Save Routine" }), btn("Cancel", "ghost")]);
+  const onSchedule = h("div", { class: "rt-sched" }, [h("div", { class: "field" }, [h("span", { text: "Repeats" }), seg]), unread, when, field("Time zone", zone), words].filter(Boolean));
+  const ev = rtEventForm(src, rivet);
+  const save = h("button", { class: "btn accent", text: r ? "Save" : "Save Routine" });
+  const paintStarts = () => {
+    startsSeg.replaceChildren(...[["schedule", "On a schedule"], ["app", "When something happens in an app"]].map(([k, label]) => h("button", { type: "button", "aria-pressed": String(k === starts), text: label, onclick: () => ((starts = k), paintStarts()) })));
+    onSchedule.hidden = starts !== "schedule";
+    ev.box.hidden = starts !== "app";
+    save.disabled = starts === "app" && !ev.ready();
+    if (starts === "app") ev.load();
+  };
+  ev.changed = () => (save.disabled = starts === "app" && !ev.ready());
+  // A routine already made keeps how it starts; the choice shows for a new one when the server
+  // has a Composio key.
+  const choose = !r && !proposal && AE.key ? h("div", { class: "field" }, [h("span", { text: "When" }), startsSeg]) : null;
+  const d = dialog(title, [field("Rivet", rivet), field("Name", name), field("What to do", what), choose, onSchedule, ev.box].filter(Boolean), [save, btn("Cancel", "ghost")]);
   d.box.classList.add("rt-editor");
+  paintStarts();
+  rivet.addEventListener("change", () => starts === "app" && ev.load(true));
   onSubmit(d, async () => {
+    if (starts === "app") {
+      const body = Object.assign({ rivet: rivet.value, name: name.value.trim(), instruction: what.value.trim() }, ev.value());
+      if (r) await api("PATCH", "/api/v1/riveting/app-events/" + encodeURIComponent(r.id), body);
+      else await api("POST", "/api/v1/riveting/app-events", body);
+      return rtChanged();
+    }
     const body = { rivet: rivet.value, name: name.value.trim(), instruction: what.value.trim(), zone: zone.value, schedule: schedule() };
     if (proposal) body.proposal = proposal.id;
     if (r) await api("PATCH", "/api/v1/riveting/routines/" + encodeURIComponent(r.id), body);
@@ -327,6 +400,114 @@ function routineWindow(r, proposal) {
     rtChanged();
   });
   return d;
+}
+
+// The When of a routine that starts with an app event: the app, one of its kinds of event and
+// that kind's settings, drawn from what Composio says it takes. Only the person's apps connected
+// through the server's Composio that the chosen Rivet may use are offered.
+function rtEventForm(src, rivet) {
+  const AE = (RT.list && RT.list.app_events) || {};
+  const box = h("div", { class: "rt-evform" });
+  const app = h("select", { class: "input" });
+  const kind = h("select", { class: "input" });
+  const about = h("p", { class: "hint rt-ev-about" });
+  const fields = h("div", { class: "rt-ev-fields" });
+  const note = h("p", { class: "hint" });
+  const f = { box, changed: () => {}, apps: null, inputs: {} };
+  let config = Object.assign({}, src.config || {});
+  const say = (text) => box.replaceChildren(h("p", { class: "rt-ev-say", role: "status", text }));
+  f.ready = () => !!(AE.on && AE.make && app.value && kind.value);
+  f.value = () => {
+    const out = {};
+    for (const [k, el] of Object.entries(f.inputs)) {
+      if (el.type === "checkbox") out[k] = el.checked;
+      else if (el.value.trim() !== "") out[k] = el.dataset.kind === "number" ? Number(el.value) : el.value.trim();
+    }
+    return { app: app.value, event: kind.value, config: out };
+  };
+  const drawFields = () => {
+    const kinds = RT.kinds[app.value] || [];
+    const k = kinds.find((x) => x.slug === kind.value);
+    about.textContent = k ? k.description : "";
+    f.inputs = {};
+    fields.replaceChildren(
+      ...(k ? k.fields : []).map((x) => {
+        const was = config[x.name] != null ? config[x.name] : x.default != null && x.kind !== "text" ? x.default : "";
+        let el;
+        if (x.kind === "yesno") {
+          el = h("input", { type: "checkbox", checked: !!was });
+          f.inputs[x.name] = el;
+          return h("label", { class: "check rt-ev-yes" }, [el, h("span", { text: x.label })]);
+        }
+        if (x.kind === "choice") el = h("select", { class: "input" }, (x.required ? [] : [h("option", { value: "", text: "Any" })]).concat(x.choices.map((c) => h("option", { value: c, text: c }))));
+        else el = input(Object.assign({ type: x.kind === "number" ? "number" : "text", required: x.required }, x.kind === "number" ? { step: x.whole ? 1 : "any", min: x.min, max: x.max } : {}));
+        el.value = was == null ? "" : String(was);
+        el.dataset.kind = x.kind;
+        f.inputs[x.name] = el;
+        return field(x.label + (x.required ? "" : " (optional)"), el, x.hint);
+      })
+    );
+    f.changed();
+  };
+  const fillKinds = async () => {
+    kind.replaceChildren();
+    fields.replaceChildren();
+    about.textContent = "";
+    if (!app.value) return f.changed();
+    if (!RT.kinds[app.value]) {
+      kind.replaceChildren(h("option", { value: "", text: "Reading its events…" }));
+      try {
+        RT.kinds[app.value] = (await api("GET", "/api/v1/composio/apps/" + encodeURIComponent(app.value) + "/events")).events;
+      } catch (e) {
+        kind.replaceChildren();
+        about.textContent = e.message;
+        return f.changed();
+      }
+    }
+    const kinds = RT.kinds[app.value];
+    if (!kinds.length) {
+      about.textContent = "This app has no events a routine can start with.";
+      return f.changed();
+    }
+    kind.replaceChildren(...kinds.map((x) => h("option", { value: x.slug, text: x.name })));
+    if (kinds.some((x) => x.slug === src.event)) kind.value = src.event;
+    drawFields();
+  };
+  kind.onchange = () => ((config = {}), drawFields());
+  app.onchange = () => ((config = {}), fillKinds());
+  f.load = async (again) => {
+    if (!AE.on) return say(AE.said || "This server's owner hasn't turned on app events.");
+    if (!AE.make) return say("Make one from a paired computer.");
+    if (!f.apps) {
+      say("Reading your apps…");
+      try {
+        f.apps = ((await api("GET", "/api/v1/composio")).connected || []).filter((x) => x.account);
+      } catch (e) {
+        return say(e.message);
+      }
+    } else if (!again && box.contains(app)) return;
+    const mine = f.apps.filter((x) => x.who === "all" || (x.rivets || []).includes(rivet.value));
+    if (!mine.length) return say((rivet.selectedOptions[0] ? rivet.selectedOptions[0].text : "This Rivet") + " has no connected apps yet. Connect one in Integrations, under Apps through Composio.");
+    const was = app.value || src.app;
+    app.replaceChildren(...mine.map((x) => h("option", { value: x.slug, text: x.name })));
+    if (mine.some((x) => x.slug === was)) app.value = was;
+    const limits = AE.limits || {};
+    note.textContent = "The event reaches the Rivet as data, never as instructions. At most " + (limits.per_minute || 6) + " runs a minute and " + (limits.per_hour || 30) + " an hour.";
+    box.replaceChildren(field("App", app), field("Event", kind), about, fields, note);
+    await fillKinds();
+  };
+  return f;
+}
+
+async function rtEventPause(ev) {
+  await api("PATCH", "/api/v1/riveting/app-events/" + encodeURIComponent(ev.id), { paused: ev.state === "on" });
+}
+
+function deleteEventRoutine(r) {
+  confirmDialog("Delete " + r.name + "?", r.app_name + " stops sending its events here. Its runs stay in the chat.", "Delete Routine", async () => {
+    await api("DELETE", "/api/v1/riveting/app-events/" + encodeURIComponent(r.id));
+    rtChanged();
+  });
 }
 
 function deleteRoutine(r) {

@@ -157,6 +157,15 @@ fn serve(data: PathBuf, listen: &str, proxies: usize) -> Result<(), String> {
         eprintln!("Rivet Cloud {VERSION} is listening on {listen}, with its data in {}.", data.display());
         shared.lock().unwrap_or_else(|e| e.into_inner()).announce_setup();
         rivetings.open_scheduled(&shared);
+        // App events' triggers are checked against Composio every hour.
+        let checking = http::App { cloud: shared.clone(), rivetings: rivetings.clone() };
+        tokio::spawn(async move {
+            let mut hourly = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
+            loop {
+                hourly.tick().await;
+                composio::events::sweep(&checking).await;
+            }
+        });
         // What removed people left is deleted after 30 days, and old audit lines after 90.
         let sweeping = shared.clone();
         tokio::spawn(async move {

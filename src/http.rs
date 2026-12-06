@@ -55,6 +55,7 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .merge(crate::routines::routes())
         .merge(crate::integrations::routes())
         .merge(crate::composio::routes())
+        .merge(crate::composio::events::routes())
         .merge(crate::computers::routes())
         .merge(crate::app::routes())
         .merge(crate::push::routes())
@@ -283,6 +284,12 @@ pub(crate) mod tests {
 
     /// The same, with the Rivets' side shaped by `shape` for the data folder.
     pub(crate) fn start_shaped(name: &str, shape: impl FnOnce(crate::riveting::Rivetings, &std::path::Path) -> crate::riveting::Rivetings) -> (String, String, std::path::PathBuf) {
+        let (addr, code, dir, _) = start_app(name, shape);
+        (addr, code, dir)
+    }
+
+    /// The same, giving the server's state too, for checks that run its background work.
+    pub(crate) fn start_app(name: &str, shape: impl FnOnce(crate::riveting::Rivetings, &std::path::Path) -> crate::riveting::Rivetings) -> (String, String, std::path::PathBuf, App) {
         let dir = std::env::temp_dir().join(format!("rivet-cloud-http-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let cloud = Cloud::open(dir.clone(), now()).unwrap();
@@ -290,6 +297,7 @@ pub(crate) mod tests {
         let cloud = Arc::new(Mutex::new(cloud));
         let rivetings = crate::riveting::Rivetings::new(dir.clone(), crate::push::Push::open(dir.clone(), cloud.clone()).unwrap());
         let rivetings = Arc::new(shape(rivetings, &dir));
+        let app = App { cloud: cloud.clone(), rivetings: rivetings.clone() };
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         listener.set_nonblocking(true).unwrap();
@@ -300,7 +308,7 @@ pub(crate) mod tests {
                 axum::serve(listener, router(cloud, rivetings).into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
             });
         });
-        (addr, code, dir)
+        (addr, code, dir, app)
     }
 
     pub(crate) fn call(addr: &str, method: &str, path: &str, headers: &[(&str, &str)], body: Option<Value>) -> (u16, String, Value) {
