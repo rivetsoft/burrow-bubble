@@ -257,7 +257,7 @@ async function main() {
   ok("a late card says it was due, in the warning color", /^Was due /.test(await cake.locator(".bd-due").textContent()) && (await cake.locator(".bd-due.late").count()) === 1);
   ok("a card due later says when", /^Due /.test(await face(w, "Write the toast").locator(".bd-due").textContent()) && (await face(w, "Write the toast").locator(".bd-due.late").count()) === 0);
   const five = await w.evaluate(() => new Date(2000, 0, 1, 17, 0).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
-  const dueShown = await face(w, "Pick up the dueShown").locator(".bd-due").textContent();
+  const dueShown = await face(w, "Pick up the balloons").locator(".bd-due").textContent();
   ok("a card due in two days shows its weekday and its time as the browser writes one", /^Due [A-Z][a-z]+day /.test(dueShown) && dueShown.endsWith(" " + five), dueShown + " / " + five);
   ok("a card shows its Rivet and where it came from", (await cake.locator(".bd-who").textContent()) === "Nova" && /^Nova/.test(await cake.locator(".bd-foot").textContent()));
   const book = face(w, "Book the table");
