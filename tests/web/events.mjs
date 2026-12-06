@@ -239,6 +239,31 @@ async function main() {
     await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(shots, name + ".png") });
   };
+  // The routine editor's Save and Cancel are on screen and uncovered, and its last field scrolls
+  // fully into view above them. Says what's wrong, or nothing.
+  const footer = (page) =>
+    page.evaluate(async () => {
+      const box = document.querySelector(".rv-dialog .rt-editor");
+      const body = box.querySelector(".rt-body");
+      const bad = [];
+      for (const b of box.querySelectorAll(".rt-foot .acts button")) {
+        const r = b.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) bad.push(b.textContent + " is off the screen");
+        else if (!b.contains(document.elementFromPoint(x, y))) bad.push(b.textContent + " is covered");
+      }
+      body.scrollTop = body.scrollHeight;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const shown = [...body.querySelectorAll("*")].filter((e) => e.getClientRects().length && e.offsetHeight);
+      const last = shown.reduce((a, e) => (e.getBoundingClientRect().bottom > a.getBoundingClientRect().bottom ? e : a), shown[0]);
+      const end = last.getBoundingClientRect().bottom;
+      const foot = box.querySelector(".rt-foot").getBoundingClientRect().top;
+      if (end > body.getBoundingClientRect().bottom + 0.5 || end > foot + 0.5) bad.push("the last field ends at " + Math.round(end) + ", under the footer at " + Math.round(foot));
+      const tabs = [...box.querySelectorAll("input, select, textarea, button")].filter((e) => !e.disabled && e.getClientRects().length);
+      if (!tabs.at(-1).closest(".rt-foot")) bad.push("the footer isn't last in focus order");
+      body.scrollTop = 0;
+      return bad.join("; ");
+    });
   const evRow = (page) => page.locator(".prow", { hasText: "App events" });
   const sizes = [[1400, 900, "wide"], [390, 844, "phone"]];
   const schemes = ["light", "dark"];
@@ -326,7 +351,32 @@ async function main() {
     await pg.locator(".rv-dialog textarea").fill("Sum up each mail from the boss and say if it needs an answer today.");
     await pg.locator(".rt-evform .field", { hasText: "Query" }).locator("input").fill("from:boss -from:me");
     ok((await fits(pg)) <= 0, "the editor fits " + w);
+    let wrong = await footer(pg);
+    ok(!wrong, "Save and Cancel stay in view and the last field scrolls above them, " + tag + " " + scheme + (wrong ? ": " + wrong : ""));
     await shot(pg, "editor-app-event-" + tag + "-" + scheme);
+    if (scheme === "light") {
+      await pg.evaluate(() => (document.documentElement.dataset.size = "xl"));
+      wrong = await footer(pg);
+      ok(!wrong, "and at the largest text size, " + tag + (wrong ? ": " + wrong : ""));
+      await shot(pg, "editor-app-event-" + tag + "-largest-text");
+      await pg.evaluate(() => (document.querySelector(".rt-body").scrollTop = 1e6));
+      await shot(pg, "editor-app-event-" + tag + "-largest-text-end");
+      await pg.evaluate(() => (document.querySelector(".rt-body").scrollTop = 0));
+      // An on-screen keyboard leaves a phone's window this short.
+      if (tag === "phone") {
+        await pg.locator(".rt-evform .field", { hasText: "Query" }).locator("input").focus();
+        await pg.setViewportSize({ width: w, height: 420 });
+        await pg.waitForTimeout(150);
+        const typing = await pg.evaluate(() => {
+          const r = document.activeElement.getBoundingClientRect(), b = document.querySelector(".rt-body").getBoundingClientRect();
+          return r.top >= b.top - 1 && r.bottom <= b.bottom + 1 ? true : [document.activeElement.tagName, r.top, r.bottom, b.top, b.bottom, innerHeight, visualViewport.height].join(",");
+        });
+        ok(typing === true, "the field being typed in stays in view with the keyboard up" + (typing === true ? "" : ": " + typing));
+        await shot(pg, "editor-app-event-phone-keyboard");
+        wrong = await footer(pg);
+        ok(!wrong, "and with the keyboard up, phone" + (wrong ? ": " + wrong : ""));
+      }
+    }
     await pg.context().close();
   }
   await ed.locator(".rv-dialog button", { hasText: "Save Routine" }).click();

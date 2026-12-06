@@ -318,6 +318,36 @@ const rtDay = (d) => d.getFullYear() + "-" + rtPad(d.getMonth() + 1) + "-" + rtP
 
 // New Routine, Edit… on one, or Review… on a Rivet's suggestion, filled in from it. The schedule
 // is picked, never typed: how often it repeats, then the date, minute, days or time that needs.
+// The routine editor's fields scroll between its title and a footer with Save and Cancel, and it
+// stays above the on-screen keyboard.
+function rtEditorFrame(d) {
+  d.box.classList.add("rt-editor");
+  const acts = d.box.querySelector(".acts");
+  const body = h("div", { class: "rt-body" });
+  body.append(...[...d.box.children].filter((x) => x.tagName !== "H2" && x !== acts && x !== d.err));
+  d.box.insertBefore(body, d.err);
+  d.box.append(h("div", { class: "rt-foot" }, [d.err, acts]));
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const wrap = d.box.parentElement;
+  const place = () => {
+    if (!wrap.isConnected) return gone();
+    wrap.style.top = vv.offsetTop + "px";
+    wrap.style.bottom = Math.max(0, innerHeight - vv.height - vv.offsetTop) + "px";
+    const at = document.activeElement;
+    if (at && body.contains(at)) at.scrollIntoView({ block: "nearest" });
+  };
+  const gone = () => {
+    vv.removeEventListener("resize", place);
+    vv.removeEventListener("scroll", place);
+    removeEventListener("resize", place);
+  };
+  vv.addEventListener("resize", place);
+  vv.addEventListener("scroll", place);
+  addEventListener("resize", place);
+  place();
+}
+
 function routineWindow(r, proposal) {
   const src = r || proposal || {};
   const AE = (RT.list && RT.list.app_events) || { key: false, on: false };
@@ -383,7 +413,7 @@ function routineWindow(r, proposal) {
   // has a Composio key.
   const choose = !r && !proposal && AE.key ? h("div", { class: "field" }, [h("span", { text: "When" }), startsSeg]) : null;
   const d = dialog(title, [field("Rivet", rivet), field("Name", name), field("What to do", what), choose, onSchedule, ev.box].filter(Boolean), [save, btn("Cancel", "ghost")]);
-  d.box.classList.add("rt-editor");
+  rtEditorFrame(d);
   paintStarts();
   rivet.addEventListener("change", () => starts === "app" && ev.load(true));
   onSubmit(d, async () => {
