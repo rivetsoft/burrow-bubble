@@ -238,6 +238,9 @@ impl Rivetings {
     /// Closes an instance whose person was removed or left: its engines stop.
     pub fn close(&self, id: &str) {
         lock(&self.open).remove(id);
+        // Their app events are deleted at Composio, on a thread, as that waits on it.
+        let (here, id) = (self.composio.clone(), id.to_string());
+        std::thread::spawn(move || here.forget_instance(&id));
     }
 
     pub fn instance(&self, s: &Session) -> Result<Arc<Instance>, Error> {
@@ -368,6 +371,10 @@ pub struct Place {
     /// The routines, run by this thread when due ([`crate::routines`]).
     pub(crate) book: rivet_team::routines::Book,
     pub(crate) hooks: crate::routines::Hooks,
+    /// Routines that start with an app event ([`crate::composio::events`]).
+    pub(crate) app_events: crate::composio::events::AppEvents,
+    /// Composio under the owner's key, which makes and deletes those routines' triggers.
+    pub(crate) composio: Arc<crate::composio::Here>,
     /// Routines Rivets suggested, waiting as cards until saved or dismissed.
     pub(crate) proposals: Vec<Value>,
     pub(crate) providers: Arc<Mutex<Providers>>,
@@ -419,6 +426,8 @@ impl Instance {
         let (mut book, mut hooks) = (rivet_team::routines::Book::read(&data), crate::routines::Hooks::read(&data));
         book.interrupted("The server stopped before it finished.");
         hooks.interrupted("The server stopped before it finished.");
+        let mut app_events = crate::composio::events::AppEvents::read(&data);
+        app_events.interrupted("The server stopped before it finished.");
         // A Rivet whose computer was on where it came from has none here until the owner sets them up.
         desk.no_computers = !seats.as_ref().is_some_and(|s| s.all.active());
         let mut place = Place {
@@ -436,6 +445,8 @@ impl Instance {
             integrations,
             book,
             hooks,
+            app_events,
+            composio: composio.clone(),
             proposals: Vec::new(),
             providers: providers.clone(),
             seats,
@@ -523,6 +534,7 @@ impl Place {
                 Cmd::Wake => {
                     let notices = self.team.poll(&mut self.desk, &pick);
                     self.notices(notices);
+                    self.app_events_waiting(&pick);
                     self.integration_asks();
                     self.fall_back();
                     self.tell_late();
@@ -657,6 +669,7 @@ impl Place {
         self.asks.clear();
         self.book = rivet_team::routines::Book::read(&self.data);
         self.hooks = crate::routines::Hooks::read(&self.data);
+        self.app_events = crate::composio::events::AppEvents::read(&self.data);
         self.proposals.clear();
         self.events.send(json!({ "type": "reload" }));
     }
@@ -1429,7 +1442,7 @@ async fn delete_rivet(State(app): State<App>, headers: HeaderMap, UrlPath(id): U
         }
         p.asked(&id, None);
         p.changed("rivets");
-        if p.book.drop_rivet(&id) | p.hooks.drop_rivet(&id) {
+        if p.book.drop_rivet(&id) | p.hooks.drop_rivet(&id) | p.app_events_drop_rivet(&id) {
             p.routines_changed();
         }
         Ok(Value::Null)
@@ -1968,6 +1981,8 @@ async fn set_aside(State(app): State<App>, headers: HeaderMap) -> Result<StatusC
         for id in p.desk.rivets.iter().map(|r| r.id.clone()).collect::<Vec<_>>() {
             p.team.close(&mut p.desk, &id);
         }
+        // A computer can't hear app events, so their triggers are deleted at Composio.
+        p.app_events_set_aside();
         let aside = p.data.with_file_name(format!("riveting.moved-{}", now()));
         std::fs::rename(&p.data, &aside).map_err(|e| Error::Internal(format!("setting Riveting's files aside: {e}")))?;
         crate::store::make_private_dir(&p.data).map_err(Error::Internal)?;

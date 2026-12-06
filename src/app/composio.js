@@ -68,6 +68,7 @@ async function composioSection(box) {
   put(box, intro("Apps through Composio", cp.key ? "Connect an app once, and choose which Rivets use it. Composio keeps each sign-in." : "Add your Composio project key, and everyone on this server can connect their own apps.", browse, 2));
   if (cp.problem) put(box, h("p", { class: "err pad-x", role: "alert", text: cp.problem }));
   if (cp.can.key) put(box, cpKeyRow(cp));
+  if (cp.can.key && cp.events && (cp.key || cp.events.state === "no-secret")) put(box, cpEventsRow(cp));
   put(box, list(cp.connected.map((x) => {
     const st = x.state;
     const tag = !x.account ? null : st && st.connected ? chip("Connected", "ok") : st ? chip("Needs connecting again", "warn") : null;
@@ -88,6 +89,22 @@ function cpKeyRow(cp) {
   if (cp.key || P.sure === "cpkey") acts.push(sureBtn("cpkey", "Remove", "Remove Key", () => api("DELETE", "/api/v1/composio/key")));
   const sub = P.sure === "cpkey" ? "Nobody here can use their apps until a key is added again. The apps stay connected in your Composio project." : !cp.sealing ? "This server can't keep keys, because RIVET_CLOUD_SECRET_KEY isn't set." : cp.key ? (cp.library ? cp.library.apps.toLocaleString() + " apps, " + cp.library.ready.toLocaleString() + " ready to connect" : "Reading Composio's apps…") : "Only you can see this. Nobody else types a key.";
   return list([row("key", P.sure === "cpkey" ? "Remove the Composio key?" : "Composio project key", cp.key ? chip("Key saved", "ok") : null, sub, acts)]);
+}
+
+// The owner's App events switch. Turning it on makes the one webhook this server adds to the
+// Composio project; off deletes it and the app events made under it. When it can't be turned on,
+// it says why and stays off.
+function cpEventsRow(cp) {
+  const ev = cp.events;
+  const on = ev.state === "on";
+  if (P.sure === "cpevents") {
+    const acts = [btn("Keep It", "ghost", () => ((P.sure = ""), showPage())), btn("Turn Off", "danger", () => act(async () => ((P.sure = ""), await api("DELETE", "/api/v1/composio/events"))))];
+    return list([row("spark", "Turn off app events?", null, "Routines that start with an app event pause, and the webhook this server added to your Composio project is deleted.", acts)]);
+  }
+  const can = on || ev.state === "off";
+  const sw = h("button", { type: "button", class: "switch", role: "switch", "aria-checked": String(on), "aria-label": "App events", disabled: !can, onclick: () => (on ? ((P.sure = "cpevents"), showPage()) : act(() => api("PUT", "/api/v1/composio/events"))) }, h("span"));
+  const sub = on ? "Composio sends app events to " + ev.address + "." : ev.state === "off" ? "Turning this on adds a webhook to your Composio project, so routines can start when something happens in a connected app." : ev.said;
+  return list([row("spark", "App events", on ? chip("On", "ok") : can ? null : chip("Unavailable", "warn"), sub, sw)]);
 }
 
 // The library: search, Show apps that need setup, categories, and the apps a page at a time.

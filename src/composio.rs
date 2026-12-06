@@ -22,6 +22,8 @@
 //!
 //! Calls are written from Composio's own reference (docs.composio.dev), as \`rivet_integrations::composio\` gives them.
 
+pub(crate) mod events;
+
 use crate::auth::{Error, Scope, Session};
 use crate::http::App;
 use crate::integrations::Sealer;
@@ -148,12 +150,14 @@ pub struct Here {
     running: Mutex<Running>,
     /// How a session's MCP server is reached.
     mcp: Arc<dyn Fn() -> serve::Connect + Send + Sync>,
+    /// App events: the subscription this server made and the triggers it keeps ([events]).
+    pub(crate) events: events::Hub,
 }
 
 impl Here {
     pub fn new(data: &Path, sealer: Option<Sealer>) -> Here {
         let base = std::env::var(URL_ENV).ok().map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
-        Here { data: data.to_path_buf(), sealer, base, library: Mutex::new(None), reading: AtomicBool::new(false), problem: Mutex::new((String::new(), 0)), tools: Mutex::default(), attempts: Mutex::default(), running: Mutex::default(), mcp: Arc::new(serve::connect) }
+        Here { data: data.to_path_buf(), sealer, base, library: Mutex::new(None), reading: AtomicBool::new(false), problem: Mutex::new((String::new(), 0)), tools: Mutex::default(), attempts: Mutex::default(), running: Mutex::default(), mcp: Arc::new(serve::connect), events: events::Hub::new(data) }
     }
 
     /// Reaching Composio's API at \`url\`, a stand-in's.
@@ -257,7 +261,7 @@ impl Here {
         self.data.join(KEY_FILE).exists()
     }
 
-    fn client(&self) -> Result<Client, Error> {
+    pub(crate) fn client(&self) -> Result<Client, Error> {
         match self.key() {
             Some(k) => Ok(self.client_with(&k)),
             None if self.saved() => Err(Error::Conflict(KEY_LOCKED.into())),
@@ -476,6 +480,13 @@ async fn overview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
         })
         .collect();
     let problem = if key.is_none() && here.saved() { Some(KEY_LOCKED.to_string()) } else { here.problem().or(said) };
+    // The owner's switch reads the project's subscription, so only the owner's computer waits on it.
+    let app_events = if s.role == "owner" && s.scope == Scope::Full {
+        let (h, origin) = (here.clone(), crate::agents::origin(&headers));
+        blocking(move || Ok(h.events_state(&origin))).await?
+    } else {
+        json!({ "state": if here.events_setup().is_some() && key.is_some() { "on" } else { "off" } })
+    };
     Ok(Json(json!({
         "key": key.is_some(),
         "sealing": here.sealer.is_some(),
@@ -485,6 +496,7 @@ async fn overview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
         "library": lib.as_ref().map(|l| json!({ "fetched": l.fetched, "apps": l.apps.len(), "ready": l.apps.iter().filter(|t| t.ready(&l.set_up)).count() })),
         "reading": here.reading.load(Ordering::SeqCst),
         "connected": connected,
+        "events": app_events,
     })))
 }
 
@@ -506,6 +518,10 @@ async fn save_key(State(app): State<App>, headers: HeaderMap, Json(body): Json<V
     let key = body.get("key").and_then(Value::as_str).unwrap_or("").to_string();
     let here = app.rivetings.composio.clone();
     let had = here.saved();
+    if here.key().is_some_and(|k| k != key.trim()) {
+        // App events were made under the key being replaced, so they're deleted under it.
+        events::off(&app).await?;
+    }
     let h = here.clone();
     blocking(move || h.set_key(&key)).await?;
     here.library(crate::http::now());
@@ -518,6 +534,10 @@ async fn save_key(State(app): State<App>, headers: HeaderMap, Json(body): Json<V
 async fn remove_key(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode, Error> {
     let s = crate::http::session(&app.cloud, &headers)?;
     owner_only(&s)?;
+    // What the server made at Composio is deleted while it still has the key to do it.
+    if let Err(e) = events::off(&app).await {
+        eprintln!("Rivet Cloud: turning off app events before removing the Composio key: {}", message(e));
+    }
     app.rivetings.composio.remove_key();
     audit(&app, &s, "removed the server's Composio key");
     Ok(StatusCode::NO_CONTENT)
@@ -694,6 +714,11 @@ async fn connect(State(app): State<App>, headers: HeaderMap, UrlPath(slug): UrlP
     Ok(Json(json!({ "url": link.address })))
 }
 
+/// The id of an instance, by its folder.
+async fn instance_id(i: &Arc<Instance>) -> String {
+    i.call(|p, _| Ok(json!(p.data.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default()))).await.ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
 fn random(n: usize) -> Result<Vec<u8>, Error> {
     use ring::rand::SecureRandom;
     let mut out = vec![0u8; n];
@@ -724,6 +749,14 @@ async fn finish(here: &Arc<Here>, state: &str, now: i64) -> Result<Option<String
             let on = blocking(move || first_tools(&h, &sl, tools, now)).await?;
             add(&instance, slug.clone(), name, account, on).await?;
             end(here);
+            // A connection that changed may have taken app events with it.
+            let (h, i) = (here.clone(), instance.clone());
+            let id = instance_id(&i).await;
+            tokio::spawn(async move {
+                if let Err(e) = events::recheck(&h, &i, &id, &user).await {
+                    eprintln!("Rivet Cloud: checking app events: {}", message(e));
+                }
+            });
             Ok(Some(slug))
         }
         Some(a) if matches!(a.status, Status::Failed | Status::Expired | Status::Revoked) => {
@@ -776,6 +809,7 @@ pub(crate) async fn drop_app(app: &App, i: &Arc<Instance>, dir: &Path, x: &Integ
         let here = app.rivetings.composio.clone();
         let client = here.client()?;
         let user = user_of(dir).ok_or_else(|| Error::Internal("this person has no Composio user".into()))?;
+        events::disconnecting(&here, i, &user, &x.account).await?;
         let id = x.account.clone();
         blocking(move || match client.account(&user, &id).map_err(Error::BadRequest)? {
             Some(_) => client.disconnect(&user, &id).map_err(Error::BadRequest),
@@ -911,6 +945,10 @@ pub(crate) mod tests {
         pub sessions: Vec<(String, String, Value)>,
         /// Every request: method, path and body.
         pub seen: Vec<(String, String, Value)>,
+        /// Triggers, as Composio lists them.
+        pub triggers: Vec<Value>,
+        /// The project's webhook subscriptions, with their secrets.
+        pub subscriptions: Vec<Value>,
         next: u32,
     }
 
@@ -918,6 +956,20 @@ pub(crate) mod tests {
     pub(crate) struct Fake {
         pub url: String,
         pub model: Arc<Mutex<Model>>,
+    }
+
+    /// Gmail's kinds of event as Composio's reference shapes them: one a form can make, one whose
+    /// required setting is a list a form can't draw.
+    fn trigger_types() -> Vec<Value> {
+        vec![
+            json!({ "slug": "GMAIL_NEW_GMAIL_MESSAGE", "name": "New Gmail Message Received Trigger", "description": "Triggers when a new message arrives.", "toolkit": { "slug": "gmail" }, "types": ["webhook", "poll"], "requires_webhook_endpoint_setup": true,
+                "config": { "type": "object", "required": [], "properties": {
+                    "query": { "type": "string", "title": "Query", "description": "Gmail search, such as from:someone. Leave empty for every message." },
+                    "labelIds": { "type": "array", "items": { "type": "string" }, "title": "Label ids" },
+                    "userId": { "type": "string", "default": "me" },
+                    "interval": { "type": "integer", "deprecated": true, "default": 1 } } } }),
+            json!({ "slug": "GMAIL_ODD_ONE", "name": "Odd One", "description": "Needs a list.", "toolkit": { "slug": "gmail" }, "types": ["poll"], "config": { "required": ["ids"], "properties": { "ids": { "type": "array" } } } }),
+        ]
     }
 
     fn params(q: &str) -> HashMap<String, String> {
@@ -1015,6 +1067,56 @@ pub(crate) mod tests {
                 (201, json!({ "link_token": "lt", "redirect_url": format!("https://connect.example.org/link/{id}"), "connected_account_id": id }))
             }
             ("DELETE", r) if r.starts_with("/tool_router/session/") => (200, json!({})),
+            ("GET", "/triggers_types") => (200, json!({ "items": trigger_types().into_iter().filter(|t| Some(t["toolkit"]["slug"].as_str().unwrap_or("")) == q.get("toolkit_slugs").map(String::as_str)).collect::<Vec<_>>(), "next_cursor": null })),
+            ("GET", r) if r.starts_with("/triggers_types/") => match trigger_types().into_iter().find(|t| t["slug"] == r.trim_start_matches("/triggers_types/")) {
+                Some(t) => (200, t),
+                None => (404, json!({ "error": { "message": "no such trigger type" } })),
+            },
+            ("POST", r) if r.starts_with("/trigger_instances/") && r.ends_with("/upsert") => {
+                let slug = r.trim_start_matches("/trigger_instances/").trim_end_matches("/upsert").to_string();
+                let (user, account, config) = (body["user_id"].clone(), body["connected_account_id"].clone(), body["trigger_config"].clone());
+                if let Some(t) = m.triggers.iter_mut().find(|t| t["user_id"] == user && t["connected_account_id"] == account && t["trigger_name"] == slug.as_str() && t["trigger_config"] == config) {
+                    t["disabled_at"] = Value::Null;
+                    return (200, json!({ "trigger_id": t["id"], "type": "poll" }));
+                }
+                m.next += 1;
+                let id = format!("ti_{}", m.next);
+                m.triggers.push(json!({ "id": id, "trigger_name": slug, "user_id": user, "connected_account_id": account, "trigger_config": config, "disabled_at": null, "egress_url": body["egress_url"], "type": "poll" }));
+                (201, json!({ "trigger_id": id, "type": "poll", "polling_interval": 2 }))
+            }
+            ("GET", "/trigger_instances/active") => {
+                let users: Vec<String> = q.get("user_ids").map(|u| u.split(',').map(str::to_string).collect()).unwrap_or_default();
+                let only = q.get("trigger_ids").cloned();
+                let items: Vec<Value> = m.triggers.iter().filter(|t| users.iter().any(|u| t["user_id"] == u.as_str()) && only.as_ref().is_none_or(|o| t["id"] == o.as_str())).cloned().collect();
+                (200, json!({ "items": items, "next_cursor": null }))
+            }
+            ("PATCH", r) if r.starts_with("/trigger_instances/manage/") => {
+                let id = r.trim_start_matches("/trigger_instances/manage/");
+                match m.triggers.iter_mut().find(|t| t["id"] == id) {
+                    Some(t) => {
+                        t["disabled_at"] = if body["status"] == "disable" { json!("2026-12-06T00:00:00Z") } else { Value::Null };
+                        (200, json!({ "status": "success" }))
+                    }
+                    None => (404, json!({ "error": { "message": "no such trigger" } })),
+                }
+            }
+            ("DELETE", r) if r.starts_with("/trigger_instances/manage/") => {
+                let id = r.trim_start_matches("/trigger_instances/manage/").to_string();
+                m.triggers.retain(|t| t["id"] != id.as_str());
+                (200, json!({ "trigger_id": id }))
+            }
+            ("GET", "/webhook_subscriptions") => (200, json!({ "items": m.subscriptions, "next_cursor": null })),
+            ("POST", "/webhook_subscriptions") => {
+                m.next += 1;
+                let s = json!({ "id": format!("ws_{}", m.next), "webhook_url": body["webhook_url"], "version": body["version"], "enabled_events": body["enabled_events"], "secret": format!("{}-{}-{}", "sample", "signing", m.next) });
+                m.subscriptions.push(s.clone());
+                (201, s)
+            }
+            ("DELETE", r) if r.starts_with("/webhook_subscriptions/") => {
+                let id = r.trim_start_matches("/webhook_subscriptions/").to_string();
+                m.subscriptions.retain(|s| s["id"] != id.as_str());
+                (200, json!({}))
+            }
             ("DELETE", r) if r.starts_with("/connected_accounts/") => {
                 let id = r.trim_start_matches("/connected_accounts/");
                 m.accounts.retain(|a| a.0 != id);
@@ -1024,12 +1126,12 @@ pub(crate) mod tests {
         }
     }
 
-    fn setup(addr: &str, code: &str) -> String {
+    pub(crate) fn setup(addr: &str, code: &str) -> String {
         let (_, _, owner) = call(addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Laptop" })));
         bearer(&owner["token"])
     }
 
-    fn teammate(addr: &str, owner: &str, name: &str) -> String {
+    pub(crate) fn teammate(addr: &str, owner: &str, name: &str) -> String {
         let a = [("Authorization", owner)];
         let (_, _, inv) = call(addr, "POST", "/api/v1/invites", &a, Some(json!({ "name": name, "hours": 48 })));
         let (status, _, joined) = call(addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": name, "device": "ThinkPad" })));
@@ -1037,14 +1139,14 @@ pub(crate) mod tests {
         bearer(&joined["token"])
     }
 
-    fn phone(addr: &str, of: &str) -> String {
+    pub(crate) fn phone(addr: &str, of: &str) -> String {
         let (_, _, p) = call(addr, "POST", "/api/v1/pairings", &[("Authorization", of)], Some(json!({ "kind": "phone" })));
         let (_, _, joined) = call(addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Pixel" })));
         bearer(&joined["token"])
     }
 
     /// Waits for the server to read the app list from the stand-in.
-    fn read_apps(addr: &str, a: &[(&str, &str)]) -> Value {
+    pub(crate) fn read_apps(addr: &str, a: &[(&str, &str)]) -> Value {
         for _ in 0..200 {
             let (_, _, o) = call(addr, "GET", "/api/v1/composio", a, None);
             if !o["library"].is_null() {
@@ -1055,7 +1157,7 @@ pub(crate) mod tests {
         panic!("the app list was never read");
     }
 
-    fn files_holding(dir: &Path, text: &str) -> Vec<PathBuf> {
+    pub(crate) fn files_holding(dir: &Path, text: &str) -> Vec<PathBuf> {
         let mut found = Vec::new();
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
@@ -1261,6 +1363,9 @@ pub(crate) mod tests {
         let calls: Arc<Mutex<Vec<String>>> = Arc::default();
         let here = Arc::new(Here::new(&root, Some(sealer.clone())).with_url(&fake.url).with_mcp(session_mcp(calls.clone())));
         here.set_key(&sample_key()).unwrap();
+        // App events on, so the server holds the subscription's signing secret too.
+        here.events_on("https://rivet.example.org").unwrap();
+        let signing = fake.model.lock().unwrap().subscriptions[0]["secret"].as_str().unwrap().to_string();
         let mut held = crate::integrations::Held::open(&one, &one.join("riveting"), Some(sealer.clone()), Some(&here), || {});
         let theirs = crate::integrations::Held::open(&two, &two.join("riveting"), Some(sealer), Some(&here), || {});
         assert_eq!(rivet_integrations::ask::key(&held.socket, HUB), None, "the key is never answered");
@@ -1322,6 +1427,8 @@ pub(crate) mod tests {
         let crossed = String::from_utf8_lossy(&crossed.lock().unwrap()).to_string();
         assert!(crossed.contains("hackernews__GET_ITEM") && crossed.contains("by-hand"), "the recording saw the traffic");
         assert!(!crossed.contains(&sample_key()), "the key never crosses the instance's socket");
+        assert!(!crossed.contains(&signing), "nor the app events' signing secret");
+        assert_eq!(files_holding(&root, &signing), Vec::<PathBuf>::new(), "which no file holds either");
         assert!(!crossed.contains("mcp.example.org"), "nor the session's MCP address");
         assert_eq!(files_holding(&root, &sample_key()), Vec::<PathBuf>::new(), "and no file holds it");
         let m = fake.model.lock().unwrap();

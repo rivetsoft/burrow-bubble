@@ -690,6 +690,31 @@ curl -H "$A" -H 'Content-Type: application/json' -d '{"text":"Hello"}' $S/api/v1
 curl -H "$A" "$S/api/v1/riveting/chats/chat:nova/lines?from=0"
 ```
 
+### App events
+
+A routine can start when something happens in an app a person connected through Composio, such as
+a new mail in Gmail, instead of on a schedule. It works only on a server Composio can reach:
+
+- The server needs a public https address. Behind a home router, give it one with a tunnel of your
+  choice (Cloudflare Tunnel, Tailscale Funnel) and open the web app at that address.
+- `RIVET_CLOUD_SECRET_KEY` must be set, as for the Composio key.
+- The owner turns on App events in Preferences, Integrations, under the Composio key, from a paired
+  computer. That adds one webhook to the Composio project, pointed at
+  `https://ADDRESS/composio/events`. A project that already has a webhook is left as it is, and app
+  events stay off; Rivet Cloud never changes or takes over a webhook it didn't add. Turning App
+  events off, or removing the key, deletes that webhook and every app event the server made, and
+  nothing else.
+- Whether Composio counts app events against your plan isn't in its docs. Check your Composio plan
+  before turning them on.
+
+Each delivery is checked against the webhook's signing secret, which is kept sealed on the server
+and never reaches a person's Rivets, and runs at most once however often Composio sends it. What the
+event carried goes to the Rivet as data between markers, never as instructions, and a tool that
+changes something still asks first. A routine runs 6 times a minute and 30 an hour at most, and
+pauses itself at that; one person's routines run 100 times a day. Routines that start with an app
+event are made, changed and deleted from a paired computer, and paused or resumed from any device.
+They stay on the server when the Rivets go back to a computer.
+
 ## Computers for Rivets
 
 Off unless you set it up. A server without it runs exactly as before, and no Rivet has a computer.
