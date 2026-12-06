@@ -54,6 +54,7 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .merge(crate::computer_files::routes())
         .merge(crate::routines::routes())
         .merge(crate::integrations::routes())
+        .merge(crate::composio::routes())
         .merge(crate::computers::routes())
         .merge(crate::app::routes())
         .merge(crate::push::routes())
@@ -271,17 +272,24 @@ pub(crate) mod tests {
 
     /// The same, with the Rivets' computers `computers` makes for the data folder.
     pub(crate) fn start_all(name: &str, attachment_max: Option<u64>, computers: impl FnOnce(&std::path::Path) -> Option<Arc<crate::computers::Computers>>) -> (String, String, std::path::PathBuf) {
+        start_shaped(name, move |r, dir| {
+            let r = r.with_computers(computers(dir));
+            match attachment_max {
+                Some(max) => r.with_attachment_max(max),
+                None => r,
+            }
+        })
+    }
+
+    /// The same, with the Rivets' side shaped by `shape` for the data folder.
+    pub(crate) fn start_shaped(name: &str, shape: impl FnOnce(crate::riveting::Rivetings, &std::path::Path) -> crate::riveting::Rivetings) -> (String, String, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("rivet-cloud-http-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let cloud = Cloud::open(dir.clone(), now()).unwrap();
         let code = cloud.setup_code().unwrap().to_string();
         let cloud = Arc::new(Mutex::new(cloud));
         let rivetings = crate::riveting::Rivetings::new(dir.clone(), crate::push::Push::open(dir.clone(), cloud.clone()).unwrap());
-        let rivetings = rivetings.with_computers(computers(&dir));
-        let rivetings = Arc::new(match attachment_max {
-            Some(max) => rivetings.with_attachment_max(max),
-            None => rivetings,
-        });
+        let rivetings = Arc::new(shape(rivetings, &dir));
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         listener.set_nonblocking(true).unwrap();

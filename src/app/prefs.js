@@ -91,6 +91,7 @@ function prefsScreen() {
 // Leaves the open page: its pairing code stops, and what it was in the middle of is dropped.
 function leavePage() {
   stopPairing();
+  CP.view = "";
   P = { form: "", made: null, sure: "", edit: "", error: "", pairing: null, fresh: "", auditAll: false };
 }
 
@@ -968,6 +969,11 @@ function integrationRow(x, e, keys, ap) {
 }
 
 PAGES.integrations = async (box) => {
+  // Composio's library or one of its apps, in place of the page.
+  if (CP.view) {
+    if ((await composioSection(box)).shown) return;
+    box.replaceChildren();
+  }
   const got = await api("GET", "/api/v1/integrations");
   const entries = Object.fromEntries(got.catalog.map((e) => [e.id, e]));
   put(box, intro("", "What your Rivets on this server can reach: they use each one through their tools, and ask you before a change."));
@@ -990,10 +996,14 @@ PAGES.integrations = async (box) => {
       if (adding.key && got.keys) setTimeout(() => ((P.form = "key:" + x.id), showPage()));
     }));
   }
-  if (got.added.length) put(box, heading("Added", 1));
-  put(box, list(got.added.map((x) => integrationRow(x, entries[x.entry], got.keys, ap))));
+  // Apps connected through the server's Composio are listed in its own section.
+  const added = got.added.filter((x) => x.source !== "composio-app");
+  if (added.length) put(box, heading("Added", 1));
+  put(box, list(added.map((x) => integrationRow(x, entries[x.entry], got.keys, ap))));
+  const cp = await composioSection(box);
   await computerTools(box);
-  const free = got.catalog.filter((e) => e.here && (e.asks_address || !got.added.some((x) => x.entry === e.id)));
+  // With the server's Composio key, nobody adds Composio with a key of their own.
+  const free = got.catalog.filter((e) => e.here && (e.asks_address || !got.added.some((x) => x.entry === e.id)) && !(cp.key && e.id === "composio"));
   if (free.length) put(box, heading("Library", 2));
   put(box, list(free.map((e) => row(intTile(e.tile), e.name, chip(INT_HOW[e.auth] || ""), e.about, full() ? btn("Add", "", () => act(async () => {
     if (e.asks_address) return (P.form = "add:" + e.id);
