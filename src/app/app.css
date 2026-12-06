@@ -9,6 +9,8 @@
   --r-xs: calc(4px * var(--round)); --r-sm: calc(6px * var(--round)); --r-md: calc(10px * var(--round)); --r-lg: calc(14px * var(--round)); --r-btn: calc(6px * var(--round));
   --accent: #d53f8c; --on-accent: #fff; --link: #f08fbd; --bad: #f0626a; --warn: #e5a50a; --ok: #3fbf83;
   --on-pink: #fff; --on-blue: #fff; --on-yellow: var(--ink);
+  /* What an app's mark sits on in every look: rivet-look's bright light surface, since many marks are one dark color. */
+  --plate: #f5f5f6;
   --line-w: 1px; --lift: 0px; --lift-sm: 0px; --hard: transparent;
 }
 [data-look="modern"][data-theme="dark"] {
@@ -1982,6 +1984,7 @@ button.hm-th:hover { background: var(--faint); }
 .cp-tile.big { width: 52px; height: 52px; font-size: calc(18px * var(--ts)); }
 .cp-tile .cp-mark { position: absolute; inset: 18%; width: 64%; height: 64%; object-fit: contain; }
 .cp-tile.has-mark .cp-letters { visibility: hidden; }
+.cp-tile.has-mark { background: var(--plate); }
 .cp-head { display: flex; gap: 12px; align-items: center; padding: 14px 16px 4px; }
 .cp-title { margin: 0; font-size: calc(20px * var(--ts)); color: var(--strong); }
 .cp-head .sub { margin: 2px 0 0; font-size: calc(13px * var(--ts)); color: var(--weak); }
