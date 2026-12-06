@@ -996,14 +996,16 @@ PAGES.integrations = async (box) => {
       if (adding.key && got.keys) setTimeout(() => ((P.form = "key:" + x.id), showPage()));
     }));
   }
-  // Apps connected through the server's Composio are listed in its own section.
+  // Composio's apps come first: they are most of what there is to connect. Apps connected
+  // through the server's Composio are listed there, not under Added.
+  const cp = await composioSection(box);
   const added = got.added.filter((x) => x.source !== "composio-app");
   if (added.length) put(box, heading("Added", 1));
   put(box, list(added.map((x) => integrationRow(x, entries[x.entry], got.keys, ap))));
-  const cp = await composioSection(box);
   await computerTools(box);
-  // With the server's Composio key, nobody adds Composio with a key of their own.
-  const free = got.catalog.filter((e) => e.here && (e.asks_address || !got.added.some((x) => x.entry === e.id)) && !(cp.key && e.id === "composio"));
+  // Composio is the owner's one key for the server (cp.known), so nobody adds it with a key of
+  // their own. A server from before that still offers it.
+  const free = got.catalog.filter((e) => e.here && (e.asks_address || !got.added.some((x) => x.entry === e.id)) && !(cp.known && e.id === "composio"));
   if (free.length) put(box, heading("Library", 2));
   put(box, list(free.map((e) => row(intTile(e.tile), e.name, chip(INT_HOW[e.auth] || ""), e.about, full() ? btn("Add", "", () => act(async () => {
     if (e.asks_address) return (P.form = "add:" + e.id);

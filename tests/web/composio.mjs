@@ -193,6 +193,18 @@ async function main() {
   };
   const section = (page) => page.locator(".pintro", { hasText: "Apps through Composio" });
 
+  // 0. Before the owner adds a key: everyone is told who adds it and where, at the top of the
+  // page, and nobody is offered Composio with a key of their own.
+  for (const [who, as, says] of [["the owner's phone", phone, "Add your Composio project key from a paired computer."], ["a teammate", kim, "Ask Sam to add a Composio key to this server."]]) {
+    const pg = await open(as, 390, 844);
+    await section(pg).waitFor();
+    ok((await section(pg).locator(".pnote", { hasText: says }).count()) === 1, who + " is told how the key gets added");
+    ok(await pg.evaluate(() => document.querySelector("#page .hd .t").textContent === "Apps through Composio"), "Composio's section is the first on the page for " + who);
+    ok((await pg.locator(".prow", { hasText: "through your own Composio account" }).count()) === 0, who + " isn't offered Composio with a key of their own");
+    ok((await fits(pg)) <= 0, "the page with no key fits a phone for " + who);
+    await pg.context().close();
+  }
+
   // 1. The owner's key.
   const wide = await open(token, 1400, 900);
   ok((await section(wide).count()) === 1, "the owner sees Composio's section");
