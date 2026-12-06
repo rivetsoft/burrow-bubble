@@ -135,6 +135,8 @@ pub struct Rivetings {
     sealer: Option<crate::integrations::Sealer>,
     /// The Rivets' computers, when the owner set them up ([`crate::computers`]).
     pub computers: Option<Arc<crate::computers::Computers>>,
+    /// Composio under the owner's key ([`crate::composio`]).
+    pub composio: Arc<crate::composio::Here>,
 }
 
 /// What the owner sets to change the biggest attachment, in MB.
@@ -176,7 +178,16 @@ impl Rivetings {
             (None, "") => {}
             (None, given) => eprintln!("Rivet Cloud: RIVET_CLOUD_ACTIVEPIECES_URL is {given}, which isn't an https address, so Activepieces is left out."),
         }
-        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false), attachment_max, sealer: crate::integrations::Sealer::from_env().or(Self::check_sealer()), computers: None }
+        let sealer = crate::integrations::Sealer::from_env().or(Self::check_sealer());
+        let composio = Arc::new(crate::composio::Here::new(&data, sealer.clone()));
+        Rivetings { engines: Arc::new(Engines::new(data.join("tools"))), push, data, open: Mutex::new(HashMap::new()), stopping: tokio::sync::watch::Sender::new(false), attachment_max, sealer, computers: None, composio }
+    }
+
+    /// Reaching Composio's API at `url`, a stand-in's, for checks.
+    #[cfg(test)]
+    pub fn with_composio_url(mut self, url: &str) -> Rivetings {
+        self.composio = Arc::new(crate::composio::Here::new(&self.data, self.sealer.clone()).with_url(url));
+        self
     }
 
     /// With the Rivets' computers the owner set up, or none.
@@ -384,7 +395,7 @@ impl Instance {
         let team = Team::new(Memories::at(data.join("memory")), Some(wake));
         let asking = tx.clone();
         let service_keys = crate::services::Keys::new(dir, sealer.clone());
-        let integrations = crate::integrations::Held::open(dir, &data, sealer, move || {
+        let integrations = crate::integrations::Held::open(dir, &data, root, sealer, move || {
             let _ = asking.send(Cmd::Wake);
         });
         let paths = integrations.paths();

@@ -11,6 +11,7 @@ mod app;
 mod auth;
 mod board;
 mod bookmarks;
+mod composio;
 mod computer_files;
 mod computers;
 mod conflicts;

@@ -1,0 +1,2 @@
+- **Apps through Composio.** The server's owner adds one Composio project key in Preferences, under Integrations, and everyone on the server connects their own apps from Composio's library: search it, pick a category, connect an app on Composio's page, and choose which Rivets use it and which of its tools they get. Each person is a Composio user of their own, so nobody sees or uses anyone else's apps, and nobody but the owner types a key.
+- A Rivet on the server uses each app's own tools, and asks you before one that changes something.
