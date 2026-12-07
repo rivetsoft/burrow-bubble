@@ -313,8 +313,14 @@ impl Jobs {
         if let Some(s) = &self.seats {
             job.tools.extend(s.all.tools_for(&s.instance, &s.person, &r.id, &r.computer, &job.home));
         }
-        let (tools, line) = crate::integrations::for_rivet(&self.integrations, &r.id);
+        let (tools, mut line) = crate::integrations::for_rivet(&self.integrations, &r.id);
         job.tools.extend(tools);
+        if let Some(s) = &self.seats
+            && let Some((cal, said)) = crate::cal_accounts::tool_for(&self.data, &s.instance)
+        {
+            job.tools.push(cal);
+            line.push_str(&said);
+        }
         // A model that can't call tools would leave the integrations unused without saying so.
         if !job.tools.is_empty()
             && let Some(why) = providers.cant_use_tools(&r.model, &r.name)
@@ -343,8 +349,10 @@ fn confine_for(root: &Path, data: &Path, engines: &Path, tools_read: Vec<PathBuf
     read.extend(tools_read);
     let mut hide = vec![root.to_path_buf()];
     if let Some(s) = seats {
-        // The tool server's socket is reached, and Podman's never is.
+        // The tool server's socket is reached, and Podman's never is. Calendar tools read only
+        // the instance's calendars, never the sealed sign-ins beside them.
         read.push(s.all.socket());
+        read.push(crate::store::instance_dir(data, &s.instance).join("calendars"));
         hide.extend(s.all.hidden().map(Path::to_path_buf));
     }
     rivet_engine::Confine { hide, open: Vec::new(), read, required: confinement_required() }

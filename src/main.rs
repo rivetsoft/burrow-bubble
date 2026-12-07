@@ -11,6 +11,7 @@ mod app;
 mod auth;
 mod board;
 mod bookmarks;
+mod cal_accounts;
 mod composio;
 mod computer_files;
 mod computers;
@@ -105,6 +106,7 @@ fn main() {
         Some("health") => health(&listen),
         Some("reset-owner-pairing") => reset_owner_pairing(data_folder(flag("--data"))),
         Some("integration-mcp") => integrations::serve_tools(&args[1..]),
+        Some("calendar-mcp") => cal_accounts::serve_tools(&args[1..]),
         Some("computer-mcp") => computers::serve_tools(&args[1..]),
         Some("--version" | "-V") => {
             println!("rivet-cloud {VERSION}");
@@ -164,6 +166,16 @@ fn serve(data: PathBuf, listen: &str, proxies: usize) -> Result<(), String> {
             loop {
                 hourly.tick().await;
                 composio::events::sweep(&checking).await;
+            }
+        });
+        // Calendar accounts the server holds sync on their own, with backoff when one fails.
+        let syncing = shared.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                tick.tick().await;
+                let data = syncing.lock().unwrap_or_else(|e| e.into_inner()).data.clone();
+                tokio::task::spawn_blocking(move || cal_accounts::sync_due(&data, http::now())).await.ok();
             }
         });
         // What removed people left is deleted after 30 days, and old audit lines after 90.

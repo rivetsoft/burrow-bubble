@@ -153,6 +153,10 @@ const S = {
   sharedEvents: [], // a stream per shared room
   board: null,
   cal: null, // the next two weeks: { calendars, events }
+  calAccounts: null, // accounts the server syncs: { accounts, sign_in }
+  calAdd: false, // the Add a CalDAV Account form
+  calOwn: false, // sign in with a client of the person's own
+  calRemove: null, // an account id waiting on Remove Account / Keep It
   convs: {}, // conv key -> { title, count, lines: { index: line }, from }
   asks: {}, // Rivet id or name -> { sentence, kind }
   tab: "home",
@@ -513,12 +517,100 @@ async function loadConv(key) {
   S.convs[key] = { title: page.title, count: page.count, lines, from };
 }
 
+function calState(a) {
+  if (a.needs_sign_in) return "Needs signing in again";
+  if (a.state === "error") return a.detail || "Couldn't sync";
+  if (!a.synced) return "Waiting to sync";
+  return "";
+}
+
+function calAccounts() {
+  const box = S.calAccounts;
+  if (!box || guest()) return "";
+  const accounts = box.accounts || [];
+  let h = '<div class="card cal-accounts"><div class="pad">';
+  h += '<div class="row"><span class="ttl">Accounts</span><span class="grow"></span><button class="btn ghost small" data-act="cal-add">' + (S.calAdd ? "Cancel" : "Add CalDAV Account") + "</button></div>";
+  if (!accounts.length) h += '<p class="muted">No accounts yet. Move one from Rivet Calendar on a paired computer, or add a CalDAV account here.</p>';
+  for (const a of accounts) {
+    const who = a.user ? a.name + " · " + a.user : a.name;
+    const state = calState(a);
+    h += '<div class="item"><span class="grow"><span class="ttl ell block">' + esc(who) + "</span>" + (state ? '<span class="sub ell block">' + esc(state) + "</span>" : "") + "</span>";
+    if (S.calRemove === a.id) {
+      h += '<button class="btn small danger" data-act="cal-remove" data-id="' + esc(a.id) + '">Remove Account</button><button class="btn small ghost" data-act="cal-keep">Keep It</button>';
+    } else {
+      h += '<button class="btn ghost small" data-act="cal-ask-remove" data-id="' + esc(a.id) + '">Remove</button>';
+    }
+    h += "</div>";
+    if (a.needs_sign_in) h += '<p class="muted">Sign in again from Rivet Calendar on a paired computer.</p>';
+  }
+  if (S.calAdd) {
+    h += '<form class="stack" data-cal="add" onsubmit="return false">';
+    h += '<label class="field"><span>Server</span><input name="url" placeholder="nextcloud.example.org" required></label>';
+    h += '<label class="field"><span>User name</span><input name="user" required></label>';
+    h += '<label class="field"><span>Password</span><input name="secret" type="password" required></label>';
+    h += '<label class="field"><span>Name</span><input name="name" placeholder="Optional"></label>';
+    h += '<button class="btn accent" data-act="cal-save" type="button">Add Account</button></form>';
+  }
+  const sign = box.sign_in || {};
+  if (sign.reason) h += '<p class="muted">' + esc(sign.reason) + "</p>";
+  h += '<button class="btn ghost small" data-act="cal-own">' + (S.calOwn ? "Cancel" : "Use Your Client") + "</button>";
+  if (S.calOwn) {
+    h += '<form class="stack" data-cal="own" onsubmit="return false">';
+    h += '<label class="field"><span>Provider</span><select name="kind"><option value="google">Google</option><option value="microsoft">Microsoft</option></select></label>';
+    h += '<label class="field"><span>Client ID</span><input name="client" required></label>';
+    h += '<label class="field"><span>Client secret</span><input name="client_secret" type="password"></label>';
+    if (sign.redirect) h += '<p class="muted">Your client has to list this address: ' + esc(sign.redirect) + "</p>";
+    h += '<button class="btn accent" data-act="cal-sign" type="button">Sign In</button></form>';
+  }
+  return h + "</div></div>";
+}
+
+async function saveCalAccount() {
+  const form = document.querySelector('[data-cal="add"]');
+  if (!form) return;
+  const data = Object.fromEntries(new FormData(form).entries());
+  data.kind = "caldav";
+  try {
+    await api("POST", "/api/v1/calendar/accounts", data);
+    S.calAdd = false;
+    await loadCalendar();
+    draw();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function startCalSignIn() {
+  const form = document.querySelector('[data-cal="own"]');
+  if (!form) return;
+  const data = Object.fromEntries(new FormData(form).entries());
+  try {
+    const out = await api("POST", "/api/v1/calendar/accounts/sign-in", data);
+    if (out.url) location.href = out.url;
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function removeCalAccount(id) {
+  try {
+    await api("DELETE", "/api/v1/calendar/accounts/" + encodeURIComponent(id));
+    S.calRemove = null;
+    await loadCalendar();
+    draw();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
 // The next two weeks of the person's calendars on the server, read only. The server is asked from
 // the day before, as its days may start hours before or after this phone's.
 async function loadCalendar() {
   const from = new Date(Date.now() - 864e5);
   const day = from.getFullYear() + "-" + String(from.getMonth() + 1).padStart(2, "0") + "-" + String(from.getDate()).padStart(2, "0");
-  S.cal = await api("GET", "/api/v1/calendar?from=" + day + "&days=16");
+  const [cal, accounts] = await Promise.all([api("GET", "/api/v1/calendar?from=" + day + "&days=16"), api("GET", "/api/v1/calendar/accounts").catch(() => null)]);
+  S.cal = cal;
+  if (accounts) S.calAccounts = accounts;
 }
 
 // Sends the bookmark edits waiting here, then reads the list again. While the server can't be
@@ -1038,7 +1130,7 @@ function appScreen() {
   if (S.tab === "routines") return rtView(true);
   if (S.tab === "memory") return rvMemScreen();
   if (S.tab === "board") return bar("Board", "Cards move as your Rivets work on them.").replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="tab" data-tab="rivets" aria-label="Back to Rivets">' + I("back") + "</button>") + offlineBanner() + '<div class="scroll" id="board">' + bdBody() + "</div>";
-  if (S.tab === "calendar") return bar("Calendar", "The next two weeks") + offlineBanner() + '<div class="scroll" id="cal">' + agenda() + "</div>";
+  if (S.tab === "calendar") return bar("Calendar", "The next two weeks") + offlineBanner() + '<div class="scroll" id="cal">' + calAccounts() + agenda() + "</div>";
   if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
   if (S.tab === "contacts") return contactsScreen();
   if (S.tab === "todos") return todosScreen();
@@ -1190,7 +1282,7 @@ function agenda() {
     }
     h += "</div>";
   }
-  if (!h) return '<div class="empty"><div class="big-ic">' + I("cal") + '</div><div class="ttl">Nothing in the next two weeks</div><p class="muted">Events from Rivet Calendar\'s Rivet Cloud account, and from calendar apps signed in with an app password, show here.</p></div>';
+  if (!h) return '<div class="empty"><div class="big-ic">' + I("cal") + '</div><div class="ttl">Nothing in the next two weeks</div><p class="muted">Events from calendars on this server show here, including accounts the server syncs.</p></div>';
   return h + '<p class="muted foot">Add and change events in Rivet Calendar or your phone\'s calendar app.</p><div class="gap"></div>';
 }
 
@@ -2203,6 +2295,27 @@ app.addEventListener("click", async (e) => {
     return loadNotes().then(draw, () => draw());
   }
   if (act === "note-new") return newNote();
+  if (act === "cal-add") {
+    S.calAdd = !S.calAdd;
+    S.calOwn = false;
+    return draw();
+  }
+  if (act === "cal-own") {
+    S.calOwn = !S.calOwn;
+    S.calAdd = false;
+    return draw();
+  }
+  if (act === "cal-save") return saveCalAccount();
+  if (act === "cal-sign") return startCalSignIn();
+  if (act === "cal-ask-remove") {
+    S.calRemove = el.dataset.id;
+    return draw();
+  }
+  if (act === "cal-keep") {
+    S.calRemove = null;
+    return draw();
+  }
+  if (act === "cal-remove") return removeCalAccount(el.dataset.id);
   if (act === "mark-new" || act === "mark-edit") return openMark(act === "mark-edit" ? el.dataset.id : "");
   if (act === "mark-cancel") {
     S.markEdit = null;
