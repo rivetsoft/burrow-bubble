@@ -1,0 +1,3 @@
+- **The composer.** Attach and the model sit in a row above the message field, and the field runs across the bottom of the chat with Send at its end, on a phone and in a wide window.
+- **The chat's header on a phone.** The details button sits at the right edge.
+- **The drawn Rivets.** Their outline and shadow show whole at the right, and the big face in a Rivet's details has no light square behind it.

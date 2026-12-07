@@ -1138,7 +1138,7 @@ button.rv-who:hover, button.rv-who:focus-visible { background: var(--btn); }
 .rv-token { margin-top: 10px; }
 .rv-compose { position: relative; flex: none; --rv-col: 860px; }
 /* The composer's bar is as wide as the chat; what's in it lines up with the chat's column. */
-.rv-compose > .composer { padding-left: max(12px, calc((100% - var(--rv-col)) / 2 + 12px)); padding-right: max(12px, calc((100% - var(--rv-col)) / 2 + 12px)); }
+.rv-compose > .composer:not(.cm), .rv-compose > .cm > * { padding-left: max(12px, calc((100% - var(--rv-col)) / 2 + 12px)); padding-right: max(12px, calc((100% - var(--rv-col)) / 2 + 12px)); }
 .rv-mentions { position: absolute; left: 12px; bottom: calc(100% + 4px); display: flex; flex-direction: column; min-width: 200px; padding: 4px; background: var(--pop); border: var(--line-w) solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow); z-index: 5; }
 .rv-mentions[hidden] { display: none; }
 .rv-mentions button { display: flex; align-items: center; gap: 8px; border: 0; background: none; color: var(--fg); padding: 6px 8px; border-radius: var(--r-sm); text-align: left; }
@@ -2018,4 +2018,17 @@ button.hm-th:hover { background: var(--faint); }
 /* A drawn Rivet (/app/bots/) stands on its own, as on the website: no tile, ring or outline round it. */
 .face.bot, [data-look="retro"] .face.bot, [data-look="retro"][data-retro="loud"] .face.bot, [data-look="retro"][data-retro="loud"] .faces .face.bot { background: none; border: 0; box-shadow: none; overflow: visible; }
 .face.bot img { width: 100%; height: 100%; image-rendering: auto; }
-.rv-me .face.bot { background: #f7f2f4; padding: 12px; border-radius: var(--r-lg); }
+.rv-me .face.bot { padding: 0; }
+/* The phone's chat header: the name at the left after Back, the buttons at the right edge. */
+.rv-phone-top .rv-who { margin-right: auto; }
+/* The composer: attach and the model in a row, then the field across the bottom, edge to edge,
+   with Send at its end. */
+.composer.cm { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; padding: 0; }
+.cm > .att-q { padding: 8px 12px 0; }
+.cm-tools { display: flex; align-items: center; gap: 4px; padding: 6px 8px 4px; min-height: 40px; }
+.cm-tools .att-add.btn.tall { min-height: 34px; width: 34px; }
+.cm-tools .mp-bar { flex-basis: auto; }
+.cm-field { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px max(8px, env(safe-area-inset-bottom)) 4px; background: var(--field); border-top: var(--line-w) solid var(--line); }
+[data-look="retro"] .cm-field { border-top: var(--line-w) solid var(--outline); }
+.cm-field textarea.input, .cm-field textarea.input:focus { flex: 1; border: 0; box-shadow: none; outline: none; background: transparent; min-height: 40px; padding: 9px 10px; }
+.cm-field .btn.tall { min-height: 40px; width: 40px; flex: none; }

@@ -1943,7 +1943,9 @@ function composer(key, side, working, r) {
     ? '<button class="btn tall icon danger" data-act="stop" aria-label="Stop">' + I("stop") + "</button>"
     : '<button class="btn tall icon accent" data-act="send" aria-label="Send"' + (ready && !S.sending ? "" : " disabled") + ">" + I("send") + "</button>";
   const attach = !takesFiles(key) ? "" : '<label class="btn tall icon ghost att-add" title="Attach files" aria-label="Attach files">' + I("clip") + '<input type="file" id="attach-input" multiple hidden></label>';
-  return '<div class="composer">' + queueHtml(key) + attach + '<textarea class="input" id="say" rows="1" placeholder="' + (r ? "Message " + esc(r.name) : "Message the room") + '" aria-label="Message">' + esc(draft) + "</textarea>" + button + mpBar(r) + "</div>";
+  // Attach and the model in a row above, and the field under them, across the bottom edge to edge.
+  const tools = attach + mpBar(r);
+  return '<div class="composer cm">' + queueHtml(key) + (tools ? '<div class="cm-tools">' + tools + "</div>" : "") + '<div class="cm-field"><textarea class="input" id="say" rows="1" placeholder="' + (r ? "Message " + esc(r.name) : "Message the room") + '" aria-label="Message">' + esc(draft) + "</textarea>" + button + "</div></div>";
 }
 
 // Tells the server which conversation is on screen, so it sends no notification for it.
