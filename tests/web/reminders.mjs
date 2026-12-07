@@ -158,6 +158,20 @@ async function main() {
       await page.context().close();
     }
   }
+  // A single run says how far off it is where it's set, and its year where it's listed, so one
+  // set for another day or year by mistake doesn't read as today's.
+  {
+    nova = rivets[0] || (await must("POST", "/api/v1/riveting/rivets", token, { name: "Juno", title: "Errands", model: "claude" })).id;
+    const page = await open(1400, 900, token, "dark");
+    const got = await page.evaluate(() => {
+      const now = Date.UTC(2026, 11, 7, 1, 49); // 8:49 PM on December 6 in Detroit
+      const next = new Date(new Date().getFullYear() + 1, 5, 15, 20, 50);
+      return [rtAway("2026-12-06T20:50", "America/Detroit", now), rtAway("2026-12-07T20:50", "America/Detroit", now), rtAway("2027-12-06T20:50", "America/Detroit", now), rtAway("2026-12-06T20:12", "America/Detroit", now), rtAway("2026-12-07T01:50", "UTC", now), rtWhen(next / 1000), String(next.getFullYear())];
+    });
+    ok(got[0] === "In 1 minute" && got[1] === "In 24 hours" && got[2] === "In 365 days" && got[3] === "That time has passed." && got[4] === "In 1 minute", "the editor doesn't say how far off a single run is: " + JSON.stringify(got));
+    ok(got[5].includes(got[6]), "a run in another year is listed without its year: " + got[5]);
+    await page.context().close();
+  }
   await browser.close();
 }
 
