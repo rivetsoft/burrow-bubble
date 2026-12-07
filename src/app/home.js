@@ -249,7 +249,7 @@ function homeScreen() {
   const now = new Date(), h = now.getHours();
   const hello = (h >= 5 && h < 12 ? "Good morning" : h >= 12 && h < 18 ? "Good afternoon" : "Good evening") + ", " + S.me.person.name;
   // Rivet is in this greeting because Aaron asked for him here (2026-12-03).
-  const head = '<header class="hm-hello"><div class="hm-mascot"><img src="faces/e9dee5.svg" alt=""></div><div class="grow"><div class="tdate">' + WEEKDAYS[now.getDay()] + " " + now.getDate() + " " + MONTHS[now.getMonth()] + '</div><h1 class="tbig">' + esc(hello) + '</h1></div><button class="btn ghost icon" data-act="hm-options" title="Home Options" aria-label="Home Options" aria-haspopup="menu">' + I("more") + "</button></header>";
+  const head = '<header class="hm-hello"><div class="hm-mascot"><img src="bots/e9dee5.svg" alt=""></div><div class="grow"><div class="tdate">' + WEEKDAYS[now.getDay()] + " " + now.getDate() + " " + MONTHS[now.getMonth()] + '</div><h1 class="tbig">' + esc(hello) + '</h1></div><button class="btn ghost icon" data-act="hm-options" title="Home Options" aria-label="Home Options" aria-haspopup="menu">' + I("more") + "</button></header>";
   const page = (body) => '<div class="hm">' + offlineBanner() + '<div class="scroll" id="home"><div class="hm-wrap">' + head + body + "</div></div></div>";
   if (!HM.data) return page('<div class="empty">' + (S.online ? '<div class="spin"></div>' : '<p class="muted">Home shows again once Rivet Cloud answers.</p>') + "</div>");
 

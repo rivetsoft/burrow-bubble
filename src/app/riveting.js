@@ -5,6 +5,7 @@
 // rooms and memories needs a computer's pairing, as it does on the server.
 
 const DETAILS = "rivet-cloud-details";
+const SIDEBAR = "rivet-cloud-sidebar";
 // The providers and their models that are on, as the server lists them.
 const MODELS = () => ((S.ov && S.ov.engines) || []).map((e) => [e.id, e.name, (e.models || []).filter((m) => m.on !== false)]);
 const REPLIES = [["", "Like the other Rivets"], ["stream", "As they're written"], ["wait", "When finished"]];
@@ -16,6 +17,14 @@ const RV = {
   details: (() => {
     try {
       return localStorage.getItem(DETAILS) !== "false";
+    } catch (e) {
+      return true;
+    }
+  })(),
+  // The sidebar shows beside a chat; the views without a header to show it again always have it.
+  side: (() => {
+    try {
+      return localStorage.getItem(SIDEBAR) !== "false";
     } catch (e) {
       return true;
     }
@@ -61,6 +70,8 @@ const memOwn = () => {
 const memWhose = () => (RV.shared || !memOwn() ? "shared" : memOwn());
 // The views that list every Rivet's things rather than the open conversation's.
 const overview = () => RV.view === "board" || RV.view === "routines";
+// A chat is open in the middle, with its header, where the sidebar shows and hides.
+const chatShown = () => RV.view === "chat" && !!S.conv;
 const detailsRivet = () => {
   const r = openRivet();
   return r && !r.archived ? r : null;
@@ -73,7 +84,8 @@ const conversationPath = (key) => "/api/v1/riveting/chats/" + encodeURIComponent
 function rivetingScreen() {
   const r = detailsRivet();
   const details = RV.details && r && fitsDetails() && !overview();
-  return '<div class="split">' + rvSide() + '<section class="pane">' + rvMain() + "</section>" + (details ? rvDetails(r) : "") + "</div>" + (r && !overview() ? rvSheet() : "");
+  const side = RV.side || !chatShown();
+  return '<div class="split">' + (side ? rvSide() : "") + '<section class="pane">' + rvMain() + "</section>" + (details ? rvDetails(r) : "") + "</div>" + (r && !overview() ? rvSheet() : "");
 }
 
 // --- The left column ---------------------------------------------------------------------------
@@ -405,10 +417,14 @@ function rvHeader(search) {
   if (detailsRivet() && beside) tools += '<button class="btn ghost icon" data-act="rv-details" title="' + (RV.details ? "Hide the details" : "Show the details") + '" aria-label="Details" aria-pressed="' + RV.details + '">' + I("sidebar") + "</button>";
   if (detailsRivet() && !beside) tools += detailsButton();
   let who = faces + '<h1 class="titles"><span class="ell">' + esc(title) + "</span>" + (sub ? '<span class="muted ell">' + esc(sub) + "</span>" : "") + "</h1>";
+  // The sidebar's switch at the left, in a chat; the other views keep the sidebar.
+  const left = search ? '<button class="btn ghost icon" data-act="rv-sidebar" title="' + (RV.side ? "Hide the sidebar" : "Show the sidebar") + '" aria-label="Sidebar" aria-pressed="' + RV.side + '">' + I("sidebar-left") + "</button>" : "";
   // The Rivet's name opens and closes its details, as the button at the right does.
   if (detailsRivet() && beside) who = '<button class="rv-who" data-act="rv-details" title="' + (RV.details ? "Hide the details" : "Show the details") + '" aria-expanded="' + RV.details + '">' + who + I(RV.details ? "next" : "down", "sm") + "</button>";
   if (detailsRivet() && !beside) who = '<button class="rv-who" data-act="rv-sheet" title="Show the details" aria-haspopup="dialog">' + who + "</button>";
-  return '<header class="top rv-top">' + who + '<span class="grow"></span>' + tools + "</header>";
+  if (!who.startsWith("<button")) who = '<div class="rv-who">' + who + "</div>";
+  // The name and title in a pill in the middle, as the desktop window has them.
+  return '<header class="top rv-top"><div class="rv-ends">' + left + '</div>' + who + '<div class="rv-ends end">' + tools + "</div></header>";
 }
 
 function rvChat() {
@@ -1081,6 +1097,7 @@ async function rvClick(act, el) {
     if (s) s.collapsed = !s.collapsed;
   });
   if (act === "rv-details") return (RV.details = !RV.details), remember(DETAILS, RV.details), draw();
+  if (act === "rv-sidebar") return (RV.side = !RV.side), remember(SIDEBAR, RV.side), draw();
   if (act === "rv-sheet") return openSheet();
   if (act === "rv-sheet-close") return closeSheet();
   if (act === "rv-destroy" && r) return archiveRivet(r, true);

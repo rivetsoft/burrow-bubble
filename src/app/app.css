@@ -723,7 +723,7 @@ body:has(.todos.phone .tqa) #toast { bottom: calc(150px + env(safe-area-inset-bo
 .tempty .ttl { font-size: calc(18px * var(--ts)); font-weight: 650; color: var(--strong); margin-bottom: 6px; }
 .tempty .muted { max-width: 300px; margin: 0 auto; }
 .tmascot { width: 120px; height: 120px; margin: 0 auto 16px; border-radius: 50%; background: var(--faint); display: grid; place-items: center; }
-.tmascot img { width: 64px; image-rendering: pixelated; }
+.tmascot img { width: 72px; }
 [data-look="retro"] .tmascot { border-radius: var(--r-xs); border: 2px solid var(--ink-line); box-shadow: 5px 5px 0 var(--ink-hard); background: var(--yellow); transform: rotate(-3deg); }
 [data-look="retro"] .tempty .ttl { font-family: var(--mono); }
 
@@ -1090,10 +1090,18 @@ body:has(.todos.phone .tqa) #toast { bottom: calc(150px + env(safe-area-inset-bo
 @media (pointer: coarse) { .rv-menu-item { padding: 12px 14px; font-size: calc(15px * var(--ts)); } }
 .rv-foot { display: flex; gap: 6px; padding: 8px; border-top: var(--line-w) solid var(--line); background: var(--chrome); flex: none; }
 .rv-foot .btn { min-height: 32px; font-size: calc(14px * var(--ts)); }
-.rv-top { gap: 10px; }
-.rv-top .face { width: 36px; height: 36px; }
-.rv-who { display: flex; align-items: center; gap: 10px; min-width: 0; border: 0; background: none; color: inherit; text-align: left; padding: 4px 8px 4px 4px; margin-left: -4px; border-radius: var(--r-md); }
-.rv-who:hover, .rv-who:focus-visible { background: var(--faint); }
+/* The chat's header: the sidebar's switch, the name and title in a raised pill in the middle,
+   and the tools at the right, on the chat's own surface with no line under it. */
+.rv-top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; background: none; border-bottom: 0; }
+[data-look="retro"] .rv-top, [data-look="retro"][data-retro="loud"] .rv-top { border-bottom: 0; }
+.rv-ends { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.rv-ends.end { justify-content: flex-end; }
+.rv-top .face { width: 32px; height: 32px; }
+.rv-who { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: min(56vw, 520px); border: 0; color: inherit; text-align: left; padding: 4px 14px 4px 6px; border-radius: 999px; background: var(--surface); box-shadow: 0 1px 6px rgba(0, 0, 0, .18); }
+[data-look="retro"] .rv-who { border-radius: var(--r-xs); border: var(--line-w) solid var(--outline); box-shadow: 3px 3px 0 var(--hard); }
+.rv-who .titles h1, .rv-top .rv-who .titles { flex: none; min-width: 0; }
+.rv-top .rv-who h1 { font-size: calc(15px * var(--ts)); }
+button.rv-who:hover, button.rv-who:focus-visible { background: var(--btn); }
 .rv-who > .i { color: var(--weak); flex: none; }
 .rv-search { width: 240px; min-height: 34px; padding: 0 10px; }
 .rv-search input { padding: 6px 0; font-size: calc(14px * var(--ts)); }
@@ -1128,7 +1136,9 @@ body:has(.todos.phone .tqa) #toast { bottom: calc(150px + env(safe-area-inset-bo
 .rv-ask p { margin: 10px 0 0; }
 .rv-ask .int-acts { margin-top: 12px; flex-wrap: wrap; }
 .rv-token { margin-top: 10px; }
-.rv-compose { position: relative; flex: none; }
+.rv-compose { position: relative; flex: none; --rv-col: 860px; }
+/* The composer's bar is as wide as the chat; what's in it lines up with the chat's column. */
+.rv-compose > .composer { padding-left: max(12px, calc((100% - var(--rv-col)) / 2 + 12px)); padding-right: max(12px, calc((100% - var(--rv-col)) / 2 + 12px)); }
 .rv-mentions { position: absolute; left: 12px; bottom: calc(100% + 4px); display: flex; flex-direction: column; min-width: 200px; padding: 4px; background: var(--pop); border: var(--line-w) solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow); z-index: 5; }
 .rv-mentions[hidden] { display: none; }
 .rv-mentions button { display: flex; align-items: center; gap: 8px; border: 0; background: none; color: var(--fg); padding: 6px 8px; border-radius: var(--r-sm); text-align: left; }
@@ -1598,7 +1608,7 @@ div.ct-line:hover { background: none; }
 .hm-hello .tbig { font-size: calc(26px * var(--ts)); }
 [data-look="retro"] .hm-hello .tbig { font-size: calc(22px * var(--ts)); }
 .hm-mascot { width: 56px; height: 56px; flex: none; border-radius: 50%; background: var(--faint); display: grid; place-items: center; }
-.hm-mascot img { width: 36px; image-rendering: pixelated; }
+.hm-mascot img { width: 42px; }
 [data-look="retro"] .hm-mascot { border-radius: var(--r-xs); border: 2px solid var(--ink-line); box-shadow: 4px 4px 0 var(--ink-hard); background: var(--yellow); transform: rotate(-3deg); }
 .hm-chev { color: var(--weak); flex: none; }
 .hm-counts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px 12px 0; }
@@ -1791,7 +1801,9 @@ button.hm-th:hover { background: var(--faint); }
 /* How wide notes and a chat run in a wide window. Medium is how they are with nothing chosen. */
 [data-width="narrow"] .wide .md, [data-width="narrow"] .wide .edwrap { max-width: 640px; }
 [data-width="narrow"] .rv-conv, [data-width="narrow"] .rt { max-width: 680px; }
+[data-width="narrow"] .rv-compose { --rv-col: 680px; }
 [data-width="full"] .wide .md, [data-width="full"] .wide .edwrap, [data-width="full"] .rv-conv, [data-width="full"] .rt { max-width: none; }
+[data-width="full"] .rv-compose { --rv-col: 100%; }
 
 /* Chat as flat lines, like a transcript: no bubbles, the person's own lines on the left under a
    rule in the accent. */
@@ -2003,3 +2015,7 @@ button.hm-th:hover { background: var(--faint); }
 .cp-tool .sub.cp-del { color: var(--warn); }
 [data-look="retro"] .cp-card { border-color: var(--outline); }
 [data-look="retro"] .cp-title { font-family: var(--mono); font-size: calc(18px * var(--ts)); }
+/* A drawn Rivet (/app/bots/) stands on its own, as on the website: no tile, ring or outline round it. */
+.face.bot, [data-look="retro"] .face.bot, [data-look="retro"][data-retro="loud"] .face.bot, [data-look="retro"][data-retro="loud"] .faces .face.bot { background: none; border: 0; box-shadow: none; overflow: visible; }
+.face.bot img { width: 100%; height: 100%; image-rendering: auto; }
+.rv-me .face.bot { background: #f7f2f4; padding: 12px; border-radius: var(--r-lg); }
