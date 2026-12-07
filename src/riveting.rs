@@ -50,6 +50,17 @@ const PROVIDERS_FILE: &str = "providers";
 /// The person's time zone by its IANA name, beside their Riveting folder, as their device last
 /// said it. Due days and what a Rivet is told of today are read in it.
 const ZONE_FILE: &str = "zone";
+/// How the person tells the time, `12` or `24` hours, beside the zone, as their device said it.
+const HOURS_FILE: &str = "hours";
+
+/// `12` is a 12-hour clock, `24` a 24-hour one.
+fn hours_twelve(h: &str) -> Option<bool> {
+    match h {
+        "12" => Some(true),
+        "24" => Some(false),
+        _ => None,
+    }
+}
 
 /// How often the stream sends a comment, so proxies keep it open, and checks the device is still paired.
 pub(crate) const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(25);
@@ -401,6 +412,7 @@ impl Instance {
         desk.files = data.join("files");
         let zone_file = dir.join(ZONE_FILE);
         desk.zone = std::fs::read_to_string(&zone_file).ok().map(|z| z.trim().to_string()).filter(|z| rivet_team::routines::known_zone(z));
+        desk.twelve = std::fs::read_to_string(dir.join(HOURS_FILE)).ok().and_then(|h| hours_twelve(h.trim()));
         let events = Arc::new(Events::new());
         engines.listen(&events);
         let (tx, rx) = mpsc::channel();
@@ -648,6 +660,17 @@ impl Place {
         Ok(())
     }
 
+    /// Takes how the person tells the time, `12` or `24` hours, as one of their devices says it,
+    /// and keeps it. Rivets are told the time that way; until a device says, both ways.
+    pub(crate) fn set_hours(&mut self, hours: u64) -> Result<(), Error> {
+        let twelve = hours_twelve(&hours.to_string()).ok_or_else(|| Error::BadRequest("Send hours as 12 or 24.".into()))?;
+        if self.desk.twelve != Some(twelve) {
+            store::put(&self.zone_file.with_file_name(HOURS_FILE), &format!("{hours}\n")).map_err(|e| Error::Internal(format!("saving how the time is told: {e}")))?;
+            self.desk.twelve = Some(twelve);
+        }
+        Ok(())
+    }
+
     /// Saves after a change to the Rivets or the rooms, and tells the clients what they are now.
     fn changed(&mut self, what: &str) {
         self.save();
@@ -874,7 +897,7 @@ impl Place {
             .collect();
         let rooms: Vec<Value> = self.desk.rooms.iter().map(|r| json!({ "id": r.id, "name": r.name, "members": r.members, "lead": r.lead, "conv": Conv::Room(r.id.clone()).key(), "lines": r.lines.len(), "last": last(&r.lines) })).collect();
         let computers = self.seats.as_ref().map(|s| s.all.status(&s.person));
-        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "computers": computers, "rivets": rivets, "rooms": rooms, "layout": self.desk.layout.json(), "zone": self.desk.zone, "busy": self.busy, "asks": self.asks.values().collect::<Vec<_>>(), "offers": self.offers(), "changes": self.changes() })
+        json!({ "person": self.desk.person, "me": rivet_team::desk::PERSON, "computers": computers, "rivets": rivets, "rooms": rooms, "layout": self.desk.layout.json(), "zone": self.desk.zone, "hours": self.desk.twelve.map(|t| if t { 12 } else { 24 }), "busy": self.busy, "asks": self.asks.values().collect::<Vec<_>>(), "offers": self.offers(), "changes": self.changes() })
     }
 
     /// Rivets' changes to Rivets, as every device shows them: the cards waiting, and the ones
@@ -3347,6 +3370,42 @@ pub(crate) mod tests {
         assert_eq!((run["outcome"].as_str(), run["line"].as_u64()), (Some("done"), Some(0)));
         assert!(std::fs::read_to_string(data.join("instances").read_dir().unwrap().next().unwrap().unwrap().path().join("riveting/routines")).unwrap().contains("Morning brief"), "kept in the Riveting folder, which Move carries");
         assert_eq!(call(&addr, "DELETE", &format!("/api/v1/riveting/routines/{rid}"), &a, None).0, 204);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn remind_me_in_ten_minutes_sets_a_reminder_on_the_persons_clock_not_the_servers() {
+        use chrono::TimeZone;
+        let (addr, code, data) = start_in("riveting-reminder");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        fake_claude(&data, "Will do, in 10 minutes.\n```routine\nname: Check my mail\nwhen: in 10 minutes\ndo: Remind Aaron to check his mail.\n```");
+        let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Tim", "title": "Errands", "model": "claude" }))).2;
+        let conv = nova["conv"].as_str().unwrap().to_string();
+        // A zone fourteen hours from UTC, never the server's own.
+        let zone = if rivet_team::routines::local_zone() == "Pacific/Kiritimati" { "Pacific/Auckland" } else { "Pacific/Kiritimati" };
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/zone", &a, Some(json!({ "zone": zone, "hours": 12 }))).0, 204);
+        assert_eq!(call(&addr, "PUT", "/api/v1/riveting/zone", &a, Some(json!({ "zone": zone, "hours": 13 }))).0, 400);
+        assert_eq!(call(&addr, "GET", "/api/v1/riveting", &a, None).2["hours"], 12);
+        let mut events = follow(&addr, &auth, None);
+        let before = crate::http::now();
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/chats/{conv}/messages"), &a, Some(json!({ "text": "Remind me in 10 minutes to check my mail" }))).0, 202);
+        until(&mut events, |e| e["type"] == "idle" && e["conv"] == conv.as_str());
+        let after = crate::http::now();
+        let listed = call(&addr, "GET", "/api/v1/riveting/routines", &a, None).2;
+        assert_eq!(listed["proposals"], json!([]), "no card: {listed}");
+        let r = &listed["routines"][0];
+        assert_eq!((r["name"].as_str(), r["zone"].as_str(), r["set_by_rivet"].as_bool(), r["schedule"]["kind"].as_str()), (Some("Check my mail"), Some(zone), Some(true), Some("once")));
+        let next = r["next"].as_i64().unwrap();
+        assert!(next > before + 9 * 60 - 60 && next <= after + 10 * 60, "ten minutes on, to the minute: {next} from {before}");
+        let at = rivet_team::routines::zone(zone).timestamp_opt(next, 0).unwrap();
+        assert_eq!(r["schedule"]["at"].as_str(), Some(at.format("%Y-%m-%dT%H:%M").to_string().as_str()), "the time on the person's clock");
+        let lines = call(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/lines?from=0"), &a, None).2;
+        let last = lines["lines"].as_array().unwrap().last().unwrap()["line"].clone();
+        let today = rivet_team::routines::zone(zone).timestamp_opt(after, 0).unwrap().date_naive();
+        let day = if at.date_naive() == today { "today" } else { "tomorrow" };
+        assert_eq!(last["text"].as_str(), Some(format!("Reminder set for {day} at {}: Check my mail", at.format("%-I:%M %p")).as_str()));
+        assert_eq!(last["run"].as_str(), Some(format!("routine:{}", r["id"].as_str().unwrap()).as_str()), "the line opens the reminder");
         let _ = std::fs::remove_dir_all(&data);
     }
 

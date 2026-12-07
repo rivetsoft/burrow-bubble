@@ -399,8 +399,13 @@ impl Place {
     }
 
     /// A run of routine `id`, due at `due`, starting at `now`: its run line, then its Rivet's turn.
+    /// A one-off, such as a reminder, notifies the person's devices as it starts, so it reaches
+    /// them whatever the Rivet answers, or if it can't.
     pub(crate) fn start_routine(&mut self, id: &str, due: i64, now: i64, pick: team::Pick) -> Result<(), Error> {
-        self.book.get(id).ok_or(Error::NotFound)?;
+        let r = self.book.get(id).ok_or(Error::NotFound)?;
+        if let Some((title, body)) = r.due_note(&self.desk) {
+            (self.alert)(title, body, rivet_team::desk::Conv::Chat(r.rivet.clone()).key(), r.key(), true);
+        }
         let notices = routines::start(&mut self.book, &mut self.team, &mut self.desk, id, due, now, pick).map_err(Error::Conflict)?;
         self.notices(notices);
         Ok(())
@@ -420,7 +425,7 @@ impl Place {
             return Err(Error::TooMany(format!("Too many requests to this webhook. Try again in {wait} seconds.")));
         }
         let key = self.hooks.begin(id, now).ok_or(Error::NotFound)?;
-        let zone = routines::local_zone();
+        let zone = self.desk.zone_name();
         let text = prompt(&h, self.desk.you(), headers, body, &random_hex(6), &routines::spoken(&zone, now));
         match self.team.run(&mut self.desk, &h.rivet, Line { run: Some(h.key()), ..Line::note(format!("Webhook: {}", h.name)) }, &key, text, pick) {
             Ok((line, notices)) => {
@@ -447,11 +452,28 @@ impl Place {
         }
     }
 
-    /// A Rivet suggested a routine: a card for every device until it's saved or dismissed.
+    /// A Rivet asked for a routine. A reminder from the person's own chat is set at once, in
+    /// their zone, with a line in the chat saying so ([`routines::take`]); anything else is a
+    /// card for every device until it's saved or dismissed.
     pub(crate) fn proposed(&mut self, rivet: &str, conv: &rivet_team::desk::Conv, a: &routines::Ask) {
-        use chrono::TimeZone;
-        let today = routines::zone(&routines::local_zone()).timestamp_opt(now(), 0).single().map(|d| d.date_naive()).unwrap_or_default();
-        let schedule = a.schedule(today);
+        let schedule = match routines::take(&mut self.book, &mut self.desk, rivet, conv, a) {
+            routines::Taken::Card(schedule, said) => {
+                if let Some(line) = said {
+                    self.save();
+                    self.notices(vec![Notice::Ended(conv.clone(), line)]);
+                }
+                schedule
+            }
+            routines::Taken::Set(_, line) => {
+                self.routines_changed();
+                self.save();
+                return self.notices(vec![Notice::Ended(conv.clone(), line)]);
+            }
+            routines::Taken::Refused(line) => {
+                self.save();
+                return self.notices(vec![Notice::Ended(conv.clone(), line)]);
+            }
+        };
         self.proposals.retain(|p| !(p["rivet"] == rivet && p["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(&a.name))));
         let p = json!({
             "id": random_hex(6),

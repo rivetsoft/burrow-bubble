@@ -311,10 +311,13 @@ async function refresh() {
     }
     for (const r of S.shared) if (r.busy) ov.busy.push(r.conv);
     S.ov = ov;
-    // The server reads a due day such as "tomorrow" on the person's clock, so it's told the
-    // time zone this device is in. One from before it kept a zone isn't asked.
+    // The server reads a due day such as "tomorrow" on the person's clock, and tells the Rivets
+    // the time, so it's told the time zone this device is in and whether it tells the time in
+    // 12 or 24 hours. One from before it kept a zone isn't asked.
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (ov.board && zone && ov.zone !== zone) api("PUT", "/api/v1/riveting/zone", { zone }).then(() => (ov.zone = zone), () => {});
+    const cycle = new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hourCycle;
+    const hours = cycle ? (cycle === "h11" || cycle === "h12" ? 12 : 24) : null;
+    if (ov.board && zone && (ov.zone !== zone || (hours && ov.hours !== hours))) api("PUT", "/api/v1/riveting/zone", hours ? { zone, hours } : { zone }).then(() => ((ov.zone = zone), (ov.hours = hours)), () => {});
     S.asks = {};
     for (const a of ov.asks || []) S.asks[a.rivet] = a.type === "integration_ask" ? integrationAsk(a) : { sentence: a.sentence, kind: a.type === "ask" ? "token" : "missing" };
     for (const key of Object.keys(S.convs)) if (key !== S.conv) delete S.convs[key];
