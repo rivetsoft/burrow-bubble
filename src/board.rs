@@ -400,7 +400,8 @@ mod tests {
         let moved = b["tasks"][0]["moved"].clone();
         assert!(moved.as_u64().is_some_and(|t| t > 0), "{b}");
         assert_eq!(b["tasks"], json!([{ "id": hotel, "title": "Book the hotel", "rivet": "Nova", "state": "needs", "column": "Needs you", "priority": "urgent", "due": "2026-12-10", "waiting": "Which card do I pay the deposit with?", "moved": moved }]), "the room's card only, as its face shows it");
-        for kept in ["secret", "600", "notes", "history", "Private errand", "business", "\"by\"", "\"line\"", "\"made\""] {
+        // The note's words, not a bare "600" or "secret": a timestamp or an id can contain those.
+        for kept in ["Budget secret", "600 a night", "\"notes\"", "\"history\"", "Private errand", "Nobody's business", "\"by\"", "\"line\"", "\"made\""] {
             assert!(!b.to_string().contains(kept), "a guest never gets {kept}: {b}");
         }
 
