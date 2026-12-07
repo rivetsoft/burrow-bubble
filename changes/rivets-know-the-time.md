@@ -1,0 +1,4 @@
+- Rivets on the server know the date and the time in your time zone, not the server's, and tell the time in 12 or 24 hours as your phone or computer does.
+- "Remind me in 10 minutes" in a Rivet's chat sets the reminder right away, with no card to save, and your phone gets a notification when it's due.
+- Webhook runs and routine suggestions read dates in your time zone instead of the server's.
+- **A single run says how far off it is.** The routine editor shows "In 10 minutes" or "In 365 days" beside a one-time routine, and the list says the year when it is not this one.

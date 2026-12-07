@@ -65,6 +65,30 @@ function rtWords(s) {
   return "Every " + rtAnd(RT_DAYS.filter((n, i) => s.days[i])) + " at " + clock(s.time);
 }
 
+// How far off a single run is, for the editor: "in 10 minutes", "in 3 hours", "in 365 days",
+// or that it has passed. `at` is "2026-12-10T14:00" on the clock of `zone`.
+function rtAway(at, zone, now) {
+  const [y, mo, d, hh, mi] = at.split(/[-T:]/).map(Number);
+  const wall = Date.UTC(y, mo - 1, d, hh, mi);
+  if (isNaN(wall)) return "";
+  // What the zone's clock shows at an instant, as if it were UTC; twice, for a change of clocks.
+  const shown = (ms) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }).formatToParts(new Date(ms)).map((x) => [x.type, +x.value]));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+  };
+  let ms;
+  try {
+    ms = wall - (shown(wall) - wall);
+    ms = wall - (shown(ms) - ms);
+  } catch (e) {
+    return "";
+  }
+  const mins = Math.ceil((ms - now) / 60000);
+  if (mins <= 0) return "That time has passed.";
+  const n = mins < 60 ? [mins, "minute"] : mins < 48 * 60 ? [Math.round(mins / 60), "hour"] : [Math.round(mins / 1440), "day"];
+  return "In " + n[0] + " " + n[1] + (n[0] === 1 ? "" : "s");
+}
+
 // A day and time on this device, short: "Today, 9:00", "Mon, 9:00" or "Dec 10, 9:00".
 function rtWhen(at, past) {
   const d = new Date(at * 1000);
@@ -75,7 +99,8 @@ function rtWhen(at, past) {
   else if (days === 1 && !past) day = "Tomorrow";
   else if (days === -1 && past) day = "Yesterday";
   else if (Math.abs(days) < 7) day = d.toLocaleDateString([], past ? { weekday: "short", month: "short", day: "numeric" } : { weekday: "short" });
-  else day = d.toLocaleDateString([], { month: "short", day: "numeric" });
+  // Another year is said, so a run a year away doesn't read as this year's.
+  else day = d.toLocaleDateString([], d.getFullYear() === now.getFullYear() ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
   return day + ", " + rtClock(d);
 }
 
@@ -383,7 +408,8 @@ function routineWindow(r, proposal) {
   const say = () => {
     const x = schedule();
     const missing = repeats === "once" ? !date.value || !time.value : repeats !== "hour" && !time.value;
-    words.innerHTML = I("clock", "sm") + esc(missing ? (repeats === "once" ? "Pick a date and a time." : "Pick a time.") : x.kind === "days" && !x.days.includes(true) ? "Pick at least one day." : rtWords(x));
+    const away = !missing && repeats === "once" ? rtAway(x.at, zone.value, Date.now()) : "";
+    words.innerHTML = I("clock", "sm") + esc(missing ? (repeats === "once" ? "Pick a date and a time." : "Pick a time.") : x.kind === "days" && !x.days.includes(true) ? "Pick at least one day." : rtWords(x) + (away ? " · " + away : ""));
   };
   const paint = () => {
     seg.replaceChildren(...RT_REPEATS.map(([k, label]) => h("button", { type: "button", "aria-pressed": String(k === repeats), text: label, onclick: () => ((repeats = k), paint()) })));
@@ -394,7 +420,7 @@ function routineWindow(r, proposal) {
     else when.replaceChildren(field("Time", time));
     say();
   };
-  for (const f of [date, time, minute]) f.addEventListener("input", say);
+  for (const f of [date, time, minute, zone]) f.addEventListener("input", say);
   paint();
   const unread = proposal && !proposal.schedule ? h("p", { class: "hint", text: "Riveting couldn't read when: “" + proposal.when + "”. Pick it here." }) : null;
   const title = r ? "Edit Routine" : proposal ? "Review Routine" : "New Routine";

@@ -148,11 +148,17 @@ async fn delete_card(State(app): State<App>, headers: HeaderMap, UrlPath(id): Ur
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The person's time zone (`zone`, by its IANA name), as the device they hold says it.
+/// The person's time zone (`zone`, by its IANA name), and how they tell the time (`hours`, 12
+/// or 24, when the device says), as the device they hold says it.
 async fn put_zone(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<StatusCode, Error> {
     let (_, i) = instance(&app, &headers).await?;
     let zone = body["zone"].as_str().unwrap_or_default().trim().to_string();
-    i.call(move |p, _| p.set_zone(&zone).map(|()| Value::Null)).await?;
+    let hours = body["hours"].as_u64();
+    i.call(move |p, _| {
+        p.set_zone(&zone)?;
+        hours.map_or(Ok(()), |h| p.set_hours(h)).map(|()| Value::Null)
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

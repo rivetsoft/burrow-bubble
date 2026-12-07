@@ -520,6 +520,40 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&data);
     }
     #[test]
+    fn a_reminder_coming_due_is_pushed_to_the_phone_as_it_starts() {
+        use crate::http::tests::{bearer, call, start_in};
+        let (addr, code, data) = start_in("push-reminder");
+        let o = crate::riveting::tests::owner(&addr, &code);
+        let a = [("Authorization", o.as_str())];
+        crate::riveting::tests::fake_claude(&data, "Time to check your mail.");
+        let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Mail", "model": "claude" }))).2;
+        let conv = nova["conv"].as_str().unwrap().to_string();
+        let p = call(&addr, "POST", "/api/v1/pairings", &a, Some(json!({ "kind": "phone" }))).2;
+        let phone = call(&addr, "POST", "/api/v1/pair", &[], Some(json!({ "code": p["code"], "device": "Pixel" }))).2;
+        let t = bearer(&phone["token"]);
+        let ph = [("Authorization", t.as_str()), ("Origin", "https://cloud.example.com")];
+        let svc = service();
+        let ua = EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).unwrap();
+        let ua_public = ua.compute_public_key().unwrap().as_ref().to_vec();
+        assert_eq!(call(&addr, "PUT", "/api/v1/push", &ph, Some(json!({ "endpoint": svc.url, "keys": { "p256dh": b64url(&ua_public), "auth": b64url(&[5u8; 16]) } }))).0, 204);
+        let draft = json!({ "rivet": "Nova", "name": "Check my mail", "instruction": "Remind me to check my mail.", "zone": "America/Detroit", "schedule": { "kind": "once", "at": "2099-01-01T09:00" } });
+        let made = call(&addr, "POST", "/api/v1/riveting/routines", &a, Some(draft)).2;
+        let id = made["id"].as_str().unwrap().to_string();
+        // Run Now starts it as its time does: the same start_routine run_due calls.
+        assert_eq!(call(&addr, "POST", &format!("/api/v1/riveting/routines/{id}/run"), &a, None).0, 202);
+        wait_for("the reminder's notification", || !svc.got.lock().unwrap().is_empty());
+        let (head, body) = svc.got.lock().unwrap()[0].clone();
+        assert!(head.to_ascii_lowercase().contains("urgency: high"), "a reminder is urgent: {head}");
+        let note: Value = serde_json::from_slice(&decrypt(&body, ua, &ua_public, &[5u8; 16])).unwrap();
+        assert_eq!(note, json!({ "title": "Nova", "body": "Reminder: Check my mail", "conv": conv, "tag": format!("routine:{id}") }));
+        wait_for("Nova's answer, pushed as well", || svc.got.lock().unwrap().len() == 2);
+        let lines = call(&addr, "GET", &format!("/api/v1/riveting/chats/{conv}/lines?from=0"), &a, None).2;
+        let texts: Vec<&str> = lines["lines"].as_array().unwrap().iter().filter_map(|l| l["line"]["text"].as_str()).collect();
+        assert_eq!(texts, ["Reminder: Check my mail", "Time to check your mail."]);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
     fn a_late_card_is_pushed_once_for_each_due_date_to_the_devices_that_take_them() {
         use crate::http::tests::{bearer, call, start_in};
         use crate::riveting::tests::{fake_claude, follow, owner, rivet, until};
