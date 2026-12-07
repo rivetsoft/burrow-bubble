@@ -72,6 +72,7 @@ const ICONS = {
   brain: '<path d="M9 4.5a3 3 0 00-3 3 3 3 0 00-1.5 5.6A3 3 0 008 17.5a2.5 2.5 0 004 1V5.5a2.5 2.5 0 00-3-1z"/><path d="M15 4.5a3 3 0 013 3 3 3 0 011.5 5.6 3 3 0 01-3.5 4.4 2.5 2.5 0 01-4 1"/>',
   search: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',
   sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/>',
+  "sidebar-left": '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/>',
   archive: '<rect x="3.5" y="4.5" width="17" height="4" rx="1"/><path d="M5 8.5v11h14v-11M10 12.5h4"/>',
   trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
   clip: '<path d="M19 11.5l-7.4 7.4a4.5 4.5 0 01-6.4-6.4l7.8-7.8a3 3 0 014.2 4.2l-7.8 7.8a1.5 1.5 0 01-2.1-2.1l7-7"/>',
@@ -761,7 +762,7 @@ function face(r, small) {
   const color = r && r.face && /^#[0-9a-f]{6}$/i.test(r.face.color) ? r.face.color.slice(1).toLowerCase() : "e9dee5";
   // Look's Initials: the first letter of the name on the Rivet's color, for pictures and poses alike.
   if (document.documentElement.dataset.faces === "initials") return '<span class="face ini' + (small ? " s" : "") + '"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" fill="#' + color + '"/><text x="20" y="26.5" text-anchor="middle" font-size="18" fill="' + RivetLook.onFill("#" + color) + '">' + esc(((r && r.name) || "").trim().slice(0, 1).toUpperCase()) + "</text></svg></span>";
-  return '<span class="face' + (small ? " s" : "") + '"><img src="faces/' + color + '.svg" alt=""></span>';
+  return '<span class="face bot' + (small ? " s" : "") + '"><img src="bots/' + color + '.svg" alt=""></span>';
 }
 
 function when(at) {
@@ -1809,7 +1810,7 @@ function lookHtml(c, look, label) {
   const newPic = look === c.after && look.face.picture && look.face.picture !== c.before.face.picture;
   const pic = /^[0-9a-f]{16}$/.test(look.face.picture || "") ? (newPic ? "/api/v1/riveting/changes/" + encodeURIComponent(c.id) + "/face" : "/api/v1/riveting/rivets/" + encodeURIComponent(c.rivet) + "/face") + "?v=" + look.face.picture : "";
   const color = /^#[0-9a-f]{6}$/i.test(look.face.color || "") ? look.face.color.slice(1).toLowerCase() : "e9dee5";
-  const img = pic ? '<span class="face pic"><img src="' + pic + '" alt=""></span>' : '<span class="face"><img src="faces/' + color + '.svg" alt=""></span>';
+  const img = pic ? '<span class="face pic"><img src="' + pic + '" alt=""></span>' : '<span class="face bot"><img src="bots/' + color + '.svg" alt=""></span>';
   const hl = (k) => (look === c.after && parts.includes(k) ? " on" : "");
   return '<div class="ch-look" role="group" aria-label="' + label + ": " + esc(look.name) + ", " + esc(look.title) + '">' + img + '<div class="ch-words"><span class="muted small">' + label + '</span><span class="ch-name' + hl("name") + '">' + esc(look.name) + '</span><span class="ch-title' + hl("title") + '">' + esc(look.title) + "</span></div></div>";
 }

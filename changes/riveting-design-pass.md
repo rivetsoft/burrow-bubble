@@ -1,0 +1,2 @@
+- **The Rivets from the website.** The web app draws each Rivet as on the Riveting page, in its own color, as the desktop window does.
+- **The chat in the middle.** In a wide window the Rivet's name and title sit in a pill in the middle of the chat's header, the composer stays in the chat's column, and a button at the left of the header hides and shows the sidebar, remembered on that device.

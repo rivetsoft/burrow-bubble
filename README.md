@@ -1253,7 +1253,7 @@ that its own script can't read.
 | `GET /start` | The start page, for a paired browser; `/start/LINK` through a start page link |
 | `GET /`, `/pair`, `/join`, `/approve` | The web app, for a browser |
 | `GET /app/` | The web app where a phone installs it, with its manifest, icons and service worker |
-| `GET /app/faces/RRGGBB.svg` | A Rivet's face in its color |
+| `GET /app/bots/RRGGBB.svg` | A Rivet's face in its color, the drawn Rivet Riveting shows |
 
 ## Building on it
 

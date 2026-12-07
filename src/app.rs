@@ -67,7 +67,7 @@ pub fn routes() -> Router<App> {
         .route("/app", get(|| async { Redirect::permanent("/app/") }))
         .route("/app/", get(|| async { file("") }))
         .route("/app/{name}", get(|UrlPath(name): UrlPath<String>| async move { file(&name) }))
-        .route("/app/faces/{name}", get(|UrlPath(name): UrlPath<String>| async move { face(&name) }))
+        .route("/app/bots/{name}", get(|UrlPath(name): UrlPath<String>| async move { face(&name) }))
 }
 
 /// A Rivet's face, as the window draws it in the sidebar: the pixel snap with its paper shifted
@@ -76,12 +76,7 @@ fn face(name: &str) -> Response {
     let Some(color) = name.strip_suffix(".svg").filter(|c| c.len() == 6).and_then(|c| u32::from_str_radix(c, 16).ok()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let rgb = [(color >> 16) as u8, (color >> 8) as u8, color as u8];
-    let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
-    const INK: [u8; 3] = [0x24, 0x12, 0x1b];
-    let shade = std::array::from_fn(|i| (rgb[i] as f32 + (INK[i] as f32 - rgb[i] as f32) * 0.3).round() as u8);
-    let svg = std::str::from_utf8(FACE).expect("the face is text");
-    let svg = if hex(rgb) == "#e9dee5" { svg.to_string() } else { svg.replace("#e9dee5", &hex(rgb)).replace("#b09aa2", &hex(shade)) };
+    let svg = rivet_team::bots::tinted(rivet_team::bots::FACE, [(color >> 16) as u8, (color >> 8) as u8, color as u8], false);
     let mut res = svg.into_response();
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"));
@@ -89,9 +84,6 @@ fn face(name: &str) -> Response {
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     res
 }
-
-/// The pixel snap from docs/mascot (which the image's build leaves out), kept here as is.
-const FACE: &[u8] = include_bytes!("app/face.svg");
 
 /// The app's page, for the server's own addresses outside /app/. Its `<base>` points its files
 /// at /app/.
@@ -343,16 +335,14 @@ mod tests {
     }
 
     #[test]
-    fn faces_are_the_mascot_set_in_each_rivets_color() {
-        assert_eq!(FACE, include_bytes!("../../../docs/mascot/pixel/rivet-pixel.svg"), "copy docs/mascot/pixel/rivet-pixel.svg to apps/rivet-cloud/src/app/face.svg");
+    fn faces_are_the_drawn_rivets_in_each_rivets_color() {
         let (addr, _, data) = start_in("app-faces");
-        let (status, head, pink) = get_raw(&addr, "/app/faces/e07aab.svg");
+        let (status, head, pink) = get_raw(&addr, "/app/bots/e07aab.svg");
         let pink = String::from_utf8(pink).unwrap();
         assert_eq!((status, header(&head, "content-type")), (200, Some("image/svg+xml")));
-        assert!(pink.contains("#e07aab") && !pink.contains("#e9dee5") && !pink.contains("#b09aa2"));
-        assert!(pink.contains("#a85b80"), "the shade is 30% toward ink");
-        assert_eq!(get_raw(&addr, "/app/faces/e9dee5.svg").2, FACE, "paper is the drawing as it is");
-        for bad in ["/app/faces/zzzzzz.svg", "/app/faces/e07aab.png", "/app/faces/e07a.svg"] {
+        assert_eq!(pink, rivet_team::bots::tinted(rivet_team::bots::FACE, [0xe0, 0x7a, 0xab], false), "the face Riveting draws");
+        assert!(pink.contains("#e07aab"));
+        for bad in ["/app/bots/zzzzzz.svg", "/app/bots/e07aab.png", "/app/bots/e07a.svg", "/app/faces/e07aab.svg"] {
             assert_eq!(get_raw(&addr, bad).0, 404, "{bad}");
         }
         let _ = std::fs::remove_dir_all(&data);

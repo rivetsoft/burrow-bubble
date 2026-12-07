@@ -189,7 +189,7 @@ function todoRow(it, hideDue) {
 }
 
 // The mascot and a line, for a group with nothing in it (Aaron asked for him here, 2026-12-03).
-const tdEmpty = (title, line) => '<div class="tempty"><div class="tmascot"><img src="faces/e9dee5.svg" alt=""></div><div class="ttl">' + esc(title) + '</div><p class="muted">' + esc(line) + "</p></div>";
+const tdEmpty = (title, line) => '<div class="tempty"><div class="tmascot"><img src="bots/e9dee5.svg" alt=""></div><div class="ttl">' + esc(title) + '</div><p class="muted">' + esc(line) + "</p></div>";
 const EMPTY = {
   today: ["Nothing due today", "Add one below with “today” in its words."],
   upcoming: ["Nothing coming up", "Add one with a day in its words, such as “fri”."],
