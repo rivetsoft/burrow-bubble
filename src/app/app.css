@@ -2033,3 +2033,31 @@ button.hm-th:hover { background: var(--faint); }
 [data-look="retro"] .cm-field { border-top: var(--line-w) solid var(--outline); }
 .cm-field textarea.input, .cm-field textarea.input:focus { flex: 1; border: 0; box-shadow: none; outline: none; background: transparent; min-height: 40px; padding: 9px 10px; }
 .cm-field .btn.tall { min-height: 40px; width: 40px; flex: none; }
+
+.cal-wide { display: flex; min-height: 0; height: 100%; }
+.cal-side { width: 240px; flex: none; display: flex; flex-direction: column; border-right: var(--line-w) solid var(--line); background: var(--chrome, var(--surface)); }
+.cal-sync { margin: 8px; text-align: left; background: none; color: var(--weak); border: 0; cursor: pointer; }
+.cal-main { flex: 1; min-width: 0; }
+.cal-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+.cal-title { flex: 1; text-align: center; font-size: calc(16px * var(--ts)); margin: 0; }
+.cal-views { position: relative; }
+.cal-menu { position: absolute; right: 0; z-index: 2; display: flex; flex-direction: column; background: var(--pop, var(--surface)); border: var(--line-w) solid var(--line); border-radius: var(--r-md); padding: 4px; }
+.cal-grid { padding: 0 12px 16px; }
+.cal-heads, .cal-month { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.cal-heads { color: var(--weak); font-size: calc(12px * var(--ts)); padding: 0 0 4px; }
+.cal-cell { min-height: 72px; background: var(--surface); border-radius: var(--r-sm, 6px); padding: 4px; }
+.cal-cell.dim { opacity: .45; }
+.cal-chip { display: block; width: 100%; text-align: left; border: 0; border-radius: 4px; color: #fff; font-size: calc(12px * var(--ts)); padding: 2px 4px; margin-top: 2px; cursor: pointer; }
+.cal-week-head, .cal-hour, .cal-allday { display: grid; grid-template-columns: 36px repeat(7, 1fr); }
+.days-1.cal-week-head, .days-1 .cal-hour { grid-template-columns: 36px 1fr; }
+.cal-week-head { color: var(--weak); font-size: calc(12px * var(--ts)); }
+.cal-hour { min-height: 48px; border-top: var(--line-w) solid var(--line); }
+.cal-app .cal-hour { grid-template-columns: 36px 1fr; }
+.gutter { color: var(--weak); font-size: calc(11px * var(--ts)); }
+.cal-edit { margin: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.cal-edit h3 { margin: 0; }
+@media (max-width: 720px) {
+  .cal-cell { min-height: 52px; }
+  .cal-bar { flex-wrap: wrap; }
+  .cal-title { order: -1; flex-basis: 100%; }
+}

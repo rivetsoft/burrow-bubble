@@ -120,7 +120,7 @@ const APPS = [
   { id: "rivets", icon: "chat", label: "Rivets", about: "Chat with your Rivets and your rooms." },
   { id: "notes", icon: "note", label: "Notes", about: "Read and change the vaults you sync." },
   { id: "todos", icon: "check", label: "Todos", about: "Add, change and tick off the todos in your vaults." },
-  { id: "calendar", icon: "cal", label: "Calendar", about: "The next two weeks from your calendars on the server." },
+  { id: "calendar", icon: "cal", label: "Calendar", about: "Day, week, month and agenda from your calendars on the server." },
   { id: "contacts", icon: "people", label: "Contacts", about: "Look up, change and add the contacts in your address books." },
   { id: "bookmarks", icon: "mark", label: "Bookmarks", about: "The bookmarks Rivet Bookmarks syncs." },
 ];
@@ -330,7 +330,7 @@ async function refresh() {
     // The board is read whatever shows, for the count of late cards on its tab.
     if (S.tab === "board" || (S.tab === "rivets" && S.wide && RV.view === "board") || bdKnown()) await loadBoard();
     await loadRoutines();
-    if (S.tab === "calendar") await loadCalendar();
+    if (S.tab === "calendar") await loadCalView();
     if (S.tab === "contacts") await loadContacts().catch((e) => { if (e.status !== 0) throw e; });
     if (S.tab === "bookmarks" || S.waiting.length) await syncMarks().catch((e) => { if (e.status !== 0) throw e; });
     if (S.tab === "notes" || S.notesWaiting.length) await loadNotes().catch((e) => { if (e.status !== 0) throw e; });
@@ -981,7 +981,7 @@ function draw() {
   app.innerHTML = layout();
   app.dataset.view = view;
   // Each calendar's color, set here since the page's policy allows no inline styles.
-  for (const dot of app.querySelectorAll(".dot[data-color]")) if (dot.dataset.color) dot.style.background = dot.dataset.color;
+  for (const dot of app.querySelectorAll(".dot[data-color], .cal-chip[data-color]")) if (dot.dataset.color) dot.style.background = dot.dataset.color;
   rvPaint();
   hmFit();
 
@@ -1130,7 +1130,7 @@ function appScreen() {
   if (S.tab === "routines") return rtView(true);
   if (S.tab === "memory") return rvMemScreen();
   if (S.tab === "board") return bar("Board", "Cards move as your Rivets work on them.").replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="tab" data-tab="rivets" aria-label="Back to Rivets">' + I("back") + "</button>") + offlineBanner() + '<div class="scroll" id="board">' + bdBody() + "</div>";
-  if (S.tab === "calendar") return bar("Calendar", "The next two weeks") + offlineBanner() + '<div class="scroll" id="cal">' + calAccounts() + agenda() + "</div>";
+  if (S.tab === "calendar") return typeof calScreen === "function" ? calScreen() : bar("Calendar") + agenda();
   if (S.tab === "bookmarks") return S.markEdit ? markForm() : bookmarks();
   if (S.tab === "contacts") return contactsScreen();
   if (S.tab === "todos") return todosScreen();
@@ -2209,7 +2209,7 @@ async function openTab(id) {
   if (S.tab === "board") await loadBoard().then(draw, (err) => toast(err.message));
   if (S.tab === "routines") await rtChanged();
   if (S.tab === "rivets" && S.wide && S.conv) await loadConv(S.conv).then(draw, () => {});
-  if (S.tab === "calendar") await loadCalendar().then(draw, (err) => toast(err.message));
+  if (S.tab === "calendar") await loadCalView().then(draw, (err) => toast(err.message));
   if (S.tab === "contacts") await loadContacts().then(draw, (err) => (err.status === 0 && S.contacts ? draw() : toast(err.message)));
   if (S.tab === "bookmarks") await syncMarks().then(draw, (err) => (err.status === 0 && S.marks ? draw() : toast(err.message)));
   if (S.tab === "notes") await loadNotes().then(draw, (err) => (err.status === 0 && S.notes.vaults ? draw() : toast(err.message)));
@@ -2295,6 +2295,10 @@ app.addEventListener("click", async (e) => {
     return loadNotes().then(draw, () => draw());
   }
   if (act === "note-new") return newNote();
+  if (act.startsWith("cal-") && act !== "cal-add" && act !== "cal-own" && act !== "cal-save" && act !== "cal-sign" && act !== "cal-ask-remove" && act !== "cal-keep" && act !== "cal-remove") {
+    const handled = calClick(act, el);
+    if (handled !== false) return;
+  }
   if (act === "cal-add") {
     S.calAdd = !S.calAdd;
     S.calOwn = false;

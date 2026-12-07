@@ -514,6 +514,16 @@ fn scopeguard(data: &Path, now: i64) -> Ran {
     Ran
 }
 
+/// Sync this instance's accounts now. The web Calendar's Sync Now calls it.
+pub(crate) fn sync_instance_now(dir: &Path, sealer: &Sealer, now: i64) -> Result<(), String> {
+    sync_instance(dir, sealer, now)
+}
+
+/// Accounts as the web page lists them, without secrets.
+pub(crate) fn list_json(dir: &Path) -> Vec<Value> {
+    load(dir).iter().map(json_of).collect()
+}
+
 fn sync_instance(dir: &Path, sealer: &Sealer, now: i64) -> Result<(), String> {
     let mut list = load(dir);
     let mut changed = false;
@@ -652,6 +662,7 @@ fn call_tool(dir: &Path, allowed: &[String], params: &Value) -> Value {
 
 /// Events a Rivet would be given for these calendars. Tests use it; the tool server calls the
 /// same read.
+#[cfg(test)]
 pub fn events_text(dir: &Path, allowed: &[String], from: chrono::NaiveDate, days: i64) -> Value {
     let params = json!({"name": "list_events", "arguments": {"from": from.to_string(), "days": days}});
     call_tool(dir, allowed, &params)

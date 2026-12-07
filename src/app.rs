@@ -35,6 +35,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("tree.js", "text/javascript; charset=utf-8", include_bytes!("app/tree.js")),
     ("conflicts.js", "text/javascript; charset=utf-8", include_bytes!("app/conflicts.js")),
     ("contacts.js", "text/javascript; charset=utf-8", include_bytes!("app/contacts.js")),
+    ("calendar.js", "text/javascript; charset=utf-8", include_bytes!("app/calendar.js")),
     ("qr.js", "text/javascript; charset=utf-8", include_bytes!("app/qr.js")),
     ("app.css", "text/css; charset=utf-8", include_bytes!("app/app.css")),
     ("sw.js", "text/javascript; charset=utf-8", include_bytes!("app/sw.js")),
