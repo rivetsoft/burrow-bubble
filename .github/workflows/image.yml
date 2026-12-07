@@ -74,6 +74,13 @@ jobs:
           labels: org.opencontainers.image.source=https://github.com/rivetsoft/apps
           cache-from: type=gha,scope=rivet-cloud-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=rivet-cloud-${{ matrix.arch }}
+          # Client IDs are compiled in. Pull requests from forks get none: a fork's run cannot
+          # read this repository's secrets. The values are secret mounts, so they are not in a
+          # layer or the build log.
+          secrets: |
+            "RIVET_GOOGLE_CLIENT_ID=${{ github.repository == 'rivetsoft/apps' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.RIVET_GOOGLE_CLIENT_ID || '' }}"
+            "RIVET_GOOGLE_CLIENT_SECRET=${{ github.repository == 'rivetsoft/apps' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.RIVET_GOOGLE_CLIENT_SECRET || '' }}"
+            "RIVET_MICROSOFT_CLIENT_ID=${{ github.repository == 'rivetsoft/apps' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.RIVET_MICROSOFT_CLIENT_ID || '' }}"
           outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) || 'type=docker,name=rivet-cloud:check' }}
 
       - name: The image starts and answers its health check
@@ -86,6 +93,17 @@ jobs:
           done
           docker logs rivet-cloud
           exit 1
+
+      # The IDs are inside the program, not printed. Skipped for a fork, which was built without them.
+      - name: The image has Rivet's client IDs
+        if: env.PUBLISH != 'true' && github.repository == 'rivetsoft/apps' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          RIVET_GOOGLE_CLIENT_ID: ${{ secrets.RIVET_GOOGLE_CLIENT_ID }}
+          RIVET_MICROSOFT_CLIENT_ID: ${{ secrets.RIVET_MICROSOFT_CLIENT_ID }}
+        run: |
+          set +x
+          [ -z "$RIVET_GOOGLE_CLIENT_ID" ] || docker run --rm --entrypoint grep rivet-cloud:check -qaF "$RIVET_GOOGLE_CLIENT_ID" /usr/local/bin/rivet-cloud || { echo "::error::the image has no Google client ID"; exit 1; }
+          [ -z "$RIVET_MICROSOFT_CLIENT_ID" ] || docker run --rm --entrypoint grep rivet-cloud:check -qaF "$RIVET_MICROSOFT_CLIENT_ID" /usr/local/bin/rivet-cloud || { echo "::error::the image has no Microsoft client ID"; exit 1; }
 
       - name: Keep the digest
         if: env.PUBLISH == 'true'
