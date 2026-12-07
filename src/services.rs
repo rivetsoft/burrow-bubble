@@ -34,7 +34,7 @@ pub fn any_key(signins: &Path) -> bool {
 /// Each service as the Providers page reads it, with whether the person has a key for it. Never
 /// the key.
 pub fn status(signins: &Path) -> Value {
-    json!(SERVICES.iter().map(|s| json!({ "id": s.id, "name": s.name, "key": signins.parent().is_some_and(|dir| key_file(dir, s).is_file()) })).collect::<Vec<_>>())
+    json!(SERVICES.iter().filter(|s| s.has_catalog()).map(|s| json!({ "id": s.id, "name": s.name, "key": signins.parent().is_some_and(|dir| key_file(dir, s).is_file()) })).collect::<Vec<_>>())
 }
 
 /// One person's keys for the model services.
