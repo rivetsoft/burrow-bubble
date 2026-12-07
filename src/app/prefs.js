@@ -1105,6 +1105,10 @@ PAGES.look = async (box) => {
   // Two lines of a chat, so faces, bubbles, rows, corners and text show as they're changed.
   const sample = { name: "Nova", face: { color: "#e07aab" } };
   const talk = h("div", { class: "conv lp-talk", html: '<div class="ln them">' + face(sample, true) + '<div class="body"><div class="who">Nova</div><div class="bub">The train is booked for Friday.</div></div></div><div class="ln me"><div class="body"><div class="bub">Thanks. Two seats?</div></div></div>' });
+  if (o.bubbles === "rivet") {
+    talk.style.setProperty("--mine", sample.face.color);
+    talk.style.setProperty("--on-mine", RivetLook.onFill(sample.face.color));
+  }
   put(box, h("div", { class: "lookprev", role: "img", "aria-label": "The look as it's used" }, [level("Base", "lp-base", level("Card", "lp-card", level("Panel", "lp-panel", top))), talk]));
 
   // Where the colors come from, and a line on what that gives.
@@ -1173,6 +1177,7 @@ PAGES.look = async (box) => {
   if (!(ch.source === "computer" && s.style)) style.push(setrow("Style", seg("Style", [["modern", "Modern"], ["retro", "Retro"]], retro ? "retro" : "modern", (v) => keep("rivet-cloud-look", v))));
   if (retro) style.push(pickOne("Retro", "retro", [["", "Calm"], ["loud", "Loud"]], o.retro === "loud" ? "Ink outlines, hard shadows and stickers everywhere." : "Quiet borders, with stickers kept for a few accents."));
   style.push(pickOne("Chat", "chat", [["", "Bubbles"], ["flat", "Flat"]], o.chat === "flat" ? "Lines one under another, like a transcript." : ""));
+  style.push(pickOne("Your messages", "bubbles", [["", "Accent"], ["rivet", "Rivet’s Color"]], o.bubbles === "rivet" ? "In a room, they keep the accent." : ""));
   style.push(pickOne("Rivets’ faces", "faces", [["", "Pictures"], ["initials", "Initials"]], o.faces === "initials" ? "Each Rivet’s initial on its color." : ""));
   // Behind Home: nothing, a pattern, or a picture of the person's own, which the server keeps for
   // their devices. A guest has no server of their own to keep one on. Choosing Picture with none

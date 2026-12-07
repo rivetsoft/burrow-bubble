@@ -230,15 +230,15 @@ a { color: var(--link); }
 .bub { padding: 9px 12px; border-radius: 14px; background: var(--bubble); color: var(--fg); line-height: 1.45; overflow-wrap: anywhere; }
 .ln.me { justify-content: flex-end; }
 .ln.me .body { max-width: min(82%, 560px); display: flex; flex-direction: column; align-items: flex-end; }
-.ln.me .bub { background: var(--accent); color: var(--on-accent); border-bottom-right-radius: 4px; }
-.ln.me .bub a { color: var(--on-accent); }
+.ln.me .bub { background: var(--mine, var(--accent)); color: var(--on-mine, var(--on-accent)); border-bottom-right-radius: 4px; }
+.ln.me .bub a { color: var(--on-mine, var(--on-accent)); }
 .ln.them .bub { border-top-left-radius: 4px; margin-top: 3px; }
 .ln.failed .bub { border: var(--line-w) solid var(--bad); }
 [data-look="retro"] .bub { border: var(--line-w) solid var(--outline); border-radius: var(--r-xs) !important; }
 .bub p { margin: 0 0 6px; } .bub p:last-child { margin: 0; }
 .bub code { font-family: var(--mono); font-size: calc(13px * var(--ts)); background: rgba(127,127,127,.18); padding: 1px 4px; border-radius: 4px; }
 .mention { color: var(--link); font-weight: 600; }
-.ln.me .mention { color: var(--on-accent); text-decoration: underline; }
+.ln.me .mention { color: var(--on-mine, var(--on-accent)); text-decoration: underline; }
 .reacts { display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
 .reacts span { font-size: calc(14px * var(--ts)); padding: 1px 7px; border-radius: 11px; background: var(--btn); }
 .working { color: var(--weak); display: inline-flex; gap: 6px; align-items: center; }
@@ -1797,7 +1797,7 @@ button.hm-th:hover { background: var(--faint); }
    rule in the accent. */
 [data-chat="flat"] .bub, [data-chat="flat"] .ln.me .bub { background: none; color: var(--fg); padding: 0; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
 [data-chat="flat"] .ln.me { justify-content: flex-start; }
-[data-chat="flat"] .ln.me .body { align-items: flex-start; max-width: 100%; padding-left: 10px; border-left: 3px solid var(--accent); margin-left: 38px; }
+[data-chat="flat"] .ln.me .body { align-items: flex-start; max-width: 100%; padding-left: 10px; border-left: 3px solid var(--mine, var(--accent)); margin-left: 38px; }
 [data-chat="flat"] .ln .body { max-width: 100%; }
 [data-chat="flat"] .ln.me .bub a, [data-chat="flat"] .ln.me .mention { color: var(--link); }
 [data-chat="flat"] .ln.failed .bub { color: var(--bad); }

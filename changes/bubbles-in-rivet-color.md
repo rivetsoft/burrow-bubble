@@ -1,0 +1,1 @@
+- **Your messages in the Rivet's color.** Look has a Your messages choice: Rivet's Color draws your messages in a Rivet's chat in that Rivet's color, with dark or white text, whichever reads on it, and follows you to your other devices like the rest of your look. In a room they keep the accent.

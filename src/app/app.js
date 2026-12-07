@@ -1761,7 +1761,7 @@ function chatPane() {
   else if (settings) who = '<button class="rv-who" data-act="rv-room-settings" title="Room Settings" aria-haspopup="dialog">' + who + "</button>";
   let h = '<header class="top rv-phone-top"><button class="btn ghost icon back" data-act="back" aria-label="Back">' + I("back") + "</button>" + who + tools + "</header>" + offlineBanner();
   if (pane) return h + '<div class="scroll" id="board">' + (pane === "board" ? sharedBoard(shared) : sharedMemory(shared)) + "</div>";
-  h += '<div class="scroll" id="chat"><div class="conv">';
+  h += '<div class="scroll" id="chat"><div class="conv"' + mineColor(r) + ">";
   if (!c) h += '<div class="empty"><div class="spin"></div></div>';
   else {
     if (c.from > 0) h += '<div class="day">Earlier messages are in Riveting on a computer.</div>';

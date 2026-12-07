@@ -12,8 +12,9 @@
 //   4. walks Home, the chat, Todos, Notes and Look in several palettes, both looks, wide and at
 //      390x844, and fails if any text is under WCAG AA against what's behind it;
 //   5. chooses each of Look's other options (rows, text, widths, corners, a schedule, Retro's
-//      Loud, flat chat, initials, Home's pattern, motion), checks what each does and that it
-//      reaches the phone, then walks the views with each alone and all together.
+//      Loud, flat chat, your messages in the Rivet's color, initials, Home's pattern, motion),
+//      checks what each does and that it reaches the phone, then walks the views with each
+//      alone and all together.
 //
 //   cargo build -p rivet-cloud
 //   npm install --no-save playwright && npx playwright install chromium
@@ -331,6 +332,10 @@ async function main() {
   await wide.getByRole("slider", { name: "Corners" }).fill("0");
   await wide.waitForTimeout(150);
   expect("square corners", await css(wide, ".boxed", "borderTopLeftRadius"), "0px");
+  expect("your messages in the accent until it's chosen", (await css(wide, ".lp-talk .ln.me .bub", "backgroundColor")) !== "rgb(224, 122, 171)", true);
+  await press(wide, "Rivet’s Color");
+  expect("your messages in Nova's pink", await css(wide, ".lp-talk .ln.me .bub", "backgroundColor"), "rgb(224, 122, 171)");
+  expect("in ink, which reads on it", await css(wide, ".lp-talk .ln.me .bub", "color"), "rgb(36, 18, 27)");
   await press(wide, "Flat");
   expect("flat chat has no bubble", await css(wide, ".lp-talk .ln.me .bub", "backgroundColor"), "rgba(0, 0, 0, 0)");
   await press(wide, "Initials");
@@ -367,7 +372,7 @@ async function main() {
   expect("and light in its hours", await theme(wide), "light");
   await press(wide, "Auto");
   // Choosing the usual again forgets the option.
-  for (const name of ["Comfortable", "Default", "Rivet’s", "As the App", "Medium", "Bubbles", "Pictures", "Plain"]) await press(wide, name);
+  for (const name of ["Comfortable", "Default", "Rivet’s", "As the App", "Medium", "Bubbles", "Accent", "Pictures", "Plain"]) await press(wide, name);
   await wide.getByRole("slider", { name: "Corners" }).fill("1");
   await wide.getByRole("switch", { name: "Reduce motion" }).click();
   await wide.waitForTimeout(200);
@@ -453,6 +458,8 @@ async function main() {
     ["retro loud home", { retro: "loud" }, "retro", "home", gruvbox],
     ["chat flat", { chat: "flat" }, "modern", "chat"],
     ["faces initials", { faces: "initials" }, "modern", "chat"],
+    ["bubbles rivet", { bubbles: "rivet" }, "modern", "chat"],
+    ["bubbles rivet retro", { bubbles: "rivet" }, "retro", "chat", gruvbox],
     ["home rays", { pattern: "rays" }, "modern", "home"],
     ["home dots", { pattern: "dots" }, "retro", "home", gruvbox],
     ["all together", { density: "compact", size: "xl", font: "system", note_font: "serif", width: "narrow", round: 2, retro: "loud", chat: "flat", faces: "initials", pattern: "dots", motion: "reduce" }, "retro", "all"],
@@ -486,6 +493,13 @@ async function main() {
         await page.waitForSelector("[data-act=tab]");
         await go[v]();
         await page.waitForTimeout(450);
+        // Your messages in a Rivet's chat take its color, with text that reads on it.
+        if (options.bubbles === "rivet" && v === "chat") {
+          const mine = await page.evaluate(() => { const c = document.querySelector(".conv[data-mine]"), b = document.querySelector(".conv[data-mine] .ln.me .bub"); return c && b ? [getComputedStyle(b).backgroundColor, c.dataset.mine] : null; });
+          checked++;
+          if (!mine) failures.push(tag + " chat: no message of yours in the Rivet's color");
+          else expect(tag + " chat: your message in the Rivet's color", mine[0], "rgb(" + [1, 3, 5].map((i) => parseInt(mine[1].slice(i, i + 2), 16)).join(", ") + ")");
+        }
         checked++;
         const bad = await page.evaluate(unreadable);
         if (bad.length) failures.push(tag + " " + v + ": text under AA\n    " + bad.join("\n    "));

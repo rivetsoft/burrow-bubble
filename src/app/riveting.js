@@ -418,7 +418,7 @@ function rvChat() {
   const c = S.convs[key];
   const side = !r && !room && !sharedRoom(key);
   const working = busy(key) || (c && Object.values(c.lines).some((l) => l.state === "working"));
-  let h = '<div class="scroll" id="chat"><div class="conv rv-conv">';
+  let h = '<div class="scroll" id="chat"><div class="conv rv-conv"' + mineColor(r) + ">";
   const q = RV.query.trim().toLowerCase();
   if (!c) h += '<div class="empty"><div class="spin"></div></div>';
   else {
@@ -1021,8 +1021,19 @@ function deleteRivet(r) {
 }
 
 // Colors the swatches, which the page's policy can't do with a style attribute.
+// Your messages' color in a Rivet's own chat when Look asks for the Rivet's: the attribute rvPaint
+// makes into --mine and --on-mine, which app.css uses before the accent. Rooms keep the accent.
+function mineColor(r) {
+  const c = r && r.face && r.face.color;
+  return RivetLook.options().bubbles === "rivet" && /^#[0-9a-f]{6}$/i.test(c || "") ? ' data-mine="' + c.toLowerCase() + '"' : "";
+}
+
 function rvPaint(root) {
   for (const s of (root || app).querySelectorAll(".rv-swatch[data-color]")) s.style.background = s.dataset.color;
+  for (const c of (root || app).querySelectorAll(".conv[data-mine]")) {
+    c.style.setProperty("--mine", c.dataset.mine);
+    c.style.setProperty("--on-mine", RivetLook.onFill(c.dataset.mine));
+  }
   paintTiles(root || app);
 }
 

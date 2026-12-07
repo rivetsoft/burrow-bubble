@@ -50,6 +50,11 @@ for (const o of V.own) {
   same(what + ": drawn", theme(p), o.theme);
 }
 for (const r of V.roles) same("the colors made from " + r.accent, L.madeRoles(r.accent), [r.secondary, r.tertiary]);
+for (const o of V.on_fill) {
+  same("the text on " + o.fill, L.onFill(o.fill), o.text);
+  checks++;
+  if (L.ratio(o.text, o.fill) < 4.5) fails.push("the text on " + o.fill + " is " + L.ratio(o.text, o.fill).toFixed(2) + " to 1");
+}
 
 // ---- Text that reads ----
 
@@ -127,8 +132,9 @@ for (const look of ["modern", "retro"]) {
   });
 }
 // Look's options: what's kept is what's offered, and the usual is empty.
-same("no options", L.options({}), { density: "", size: "", font: "", note_font: "", width: "", retro: "", chat: "", faces: "", pattern: "", home_rows: "", motion: "", round: 1, light_at: "07:00", dark_at: "19:00", picture: "", dim: 30 });
-same("options are kept to what's offered", L.options({ density: "compact", size: "huge", round: 7, light_at: "25:00", chat: "flat", faces: 3 }), { ...L.options({}), density: "compact", chat: "flat" });
+same("no options", L.options({}), { density: "", size: "", font: "", note_font: "", width: "", retro: "", chat: "", bubbles: "", faces: "", pattern: "", home_rows: "", motion: "", round: 1, light_at: "07:00", dark_at: "19:00", picture: "", dim: 30 });
+same("options are kept to what's offered", L.options({ density: "compact", size: "huge", round: 7, light_at: "25:00", chat: "flat", bubbles: "pink", faces: 3 }), { ...L.options({}), density: "compact", chat: "flat" });
+same("your messages in the Rivet's color", L.options({ bubbles: "rivet" }).bubbles, "rivet");
 same("square corners", L.options({ round: 0 }).round, 0);
 for (const [now, light, dark, want] of [["12:00", "07:00", "19:00", "light"], ["19:00", "07:00", "19:00", "dark"], ["06:59", "07:00", "19:00", "dark"], ["07:00", "07:00", "19:00", "light"], ["23:30", "22:00", "06:00", "light"], ["12:00", "22:00", "06:00", "dark"], ["05:00", "22:00", "06:00", "light"]]) same("at " + now + ", light from " + light + " and dark from " + dark, L.scheduled(now, light, dark), want);
 // Loud gives a palette's outlines the ink line.
