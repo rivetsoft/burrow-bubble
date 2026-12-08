@@ -654,6 +654,7 @@ fn call_tool(dir: &Path, allowed: &[String], params: &Value) -> Value {
 
 /// Events a Rivet would be given for these calendars. Tests use it; the tool server calls the
 /// same read.
+#[cfg(test)]
 pub fn events_text(dir: &Path, allowed: &[String], from: chrono::NaiveDate, days: i64) -> Value {
     let params = json!({"name": "list_events", "arguments": {"from": from.to_string(), "days": days}});
     call_tool(dir, allowed, &params)
