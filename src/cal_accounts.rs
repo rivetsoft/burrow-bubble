@@ -219,13 +219,25 @@ fn calendars_dir(dir: &Path) -> PathBuf {
     dir.join("calendars")
 }
 
-fn linked<'a>(dir: &Path, id: &str) -> Vec<PathBuf> {
+fn linked(dir: &Path, id: &str) -> Vec<PathBuf> {
     std::fs::read_dir(calendars_dir(dir)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| caldav::link(p).is_some_and(|l| l.account == id)).collect()
+}
+
+/// What a hand-off or a web sign-in asks the server to keep.
+struct Incoming<'a> {
+    kind: &'a str,
+    name: &'a str,
+    user: &'a str,
+    url: &'a str,
+    client: &'a str,
+    secret: &'a str,
+    client_secret: &'a str,
 }
 
 /// Save an account and its sealed secret, find its calendars, and sync them once. A later sync
 /// is scheduled even when this one fails.
-fn hold(dir: &Path, sealer: &Sealer, kind: &str, name: &str, user: &str, url: &str, client: &str, secret: &str, client_secret: &str, now: i64) -> Result<Rec, String> {
+fn hold(dir: &Path, sealer: &Sealer, incoming: &Incoming<'_>, now: i64) -> Result<Rec, String> {
+    let Incoming { kind, name, user, url, client, secret, client_secret } = *incoming;
     if !kind_ok(kind) {
         return Err("Choose Google, Microsoft or a CalDAV server.".into());
     }
@@ -316,19 +328,7 @@ async fn adopt(State(app): State<App>, headers: HeaderMap, Json(body): Json<Valu
     let cloud = http::lock_cloud(&app.cloud);
     let (dir, _) = instance_of(&cloud, &who)?;
     let kind = body.get("kind").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let rec = hold(
-        &dir,
-        &sealer,
-        &kind,
-        body.get("name").and_then(Value::as_str).unwrap_or(""),
-        body.get("user").and_then(Value::as_str).unwrap_or(""),
-        body.get("url").and_then(Value::as_str).unwrap_or(""),
-        body.get("client").and_then(Value::as_str).unwrap_or(""),
-        body.get("secret").and_then(Value::as_str).unwrap_or(""),
-        body.get("client_secret").and_then(Value::as_str).unwrap_or(""),
-        http::now(),
-    )
-    .map_err(Error::BadRequest)?;
+    let rec = hold(&dir, &sealer, &Incoming { kind: &kind, name: body.get("name").and_then(Value::as_str).unwrap_or(""), user: body.get("user").and_then(Value::as_str).unwrap_or(""), url: body.get("url").and_then(Value::as_str).unwrap_or(""), client: body.get("client").and_then(Value::as_str).unwrap_or(""), secret: body.get("secret").and_then(Value::as_str).unwrap_or(""), client_secret: body.get("client_secret").and_then(Value::as_str).unwrap_or("") }, http::now()).map_err(Error::BadRequest)?;
     Ok(Json(json_of(&rec)))
 }
 
@@ -483,7 +483,8 @@ async fn signed_in(State(app): State<App>, uri: Uri) -> Response {
     };
     let dir = store::instance_dir(&data, &pending_value(&text, "instance"));
     let user = if tokens.email.is_empty() { pending_value(&text, "name") } else { tokens.email };
-    match hold(&dir, &sealer, &kind, &pending_value(&text, "name"), &user, "", &client.id, &tokens.refresh, &client_secret, http::now()) {
+    let name = pending_value(&text, "name");
+    match hold(&dir, &sealer, &Incoming { kind: &kind, name: &name, user: &user, url: "", client: &client.id, secret: &tokens.refresh, client_secret: &client_secret }, http::now()) {
         Ok(_) => page(true, "Signed in. This account now syncs from the server. You can close this tab."),
         Err(e) => page(false, &e),
     }
@@ -491,19 +492,21 @@ async fn signed_in(State(app): State<App>, uri: Uri) -> Response {
 
 /// Sync every account that is due. An account that needs signing in again is left until a new
 /// sign-in arrives. One sync at a time, so a slow account doesn't start twice.
-pub fn sync_due(data: &Path, now: i64) {
-    static BUSY: AtomicBool = AtomicBool::new(false);
-    if BUSY.swap(true, Ordering::AcqRel) {
-        return;
+static SYNCING: AtomicBool = AtomicBool::new(false);
+
+struct SyncGuard;
+
+impl Drop for SyncGuard {
+    fn drop(&mut self) {
+        SYNCING.store(false, Ordering::Release);
     }
-    let guard = scopeguard(data, now);
-    drop(guard);
-    BUSY.store(false, Ordering::Release);
 }
 
-struct Ran;
-
-fn scopeguard(data: &Path, now: i64) -> Ran {
+pub fn sync_due(data: &Path, now: i64) {
+    if SYNCING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let _guard = SyncGuard;
     if let Some(sealer) = Sealer::from_env() {
         for ent in std::fs::read_dir(data.join("instances")).into_iter().flatten().flatten() {
             if accounts_path(&ent.path()).is_file() {
@@ -511,7 +514,6 @@ fn scopeguard(data: &Path, now: i64) -> Ran {
             }
         }
     }
-    Ran
 }
 
 /// Sync this instance's accounts now. The web Calendar's Sync Now calls it.
@@ -748,7 +750,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sealer = Sealer::new("a server secret that is long enough");
-        let rec = hold(&dir, &sealer, "caldav", "Work", "sam", &url, "", "secret-pass", "", 1_700_000_000).unwrap();
+        let rec = hold(&dir, &sealer, &Incoming { kind: "caldav", name: "Work", user: "sam", url: &url, client: "", secret: "secret-pass", client_secret: "" }, 1_700_000_000).unwrap();
         assert_eq!(rec.state, "ok", "{}", rec.detail);
         let secrets = std::fs::read_to_string(secrets_path(&dir)).unwrap();
         assert!(!secrets.contains("secret-pass"), "the password is sealed, not written out");
