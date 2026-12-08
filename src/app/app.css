@@ -2110,8 +2110,6 @@ button.hm-th:hover { background: var(--faint); }
 .lk-panel .lk-url .btn { flex: none; min-height: 44px; }
 .lk-panel .lk-days { margin-top: 4px; }
 .lk-panel .lk-new { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 16px; }
-.lk-panel .lk-new .hint { margin: 0; }
-.lk-panel .lk-warn { margin: 18px 0 0; border: 0; border-radius: var(--r-md); }
 .lk-panel .lk-error { color: var(--bad); margin: 14px 0 0; font-size: calc(14px * var(--ts)); }
 .nshared { height: 18px; padding: 0 6px; gap: 3px; font-size: calc(11px * var(--ts)); }
 .nshared .i { width: 12px; height: 12px; }

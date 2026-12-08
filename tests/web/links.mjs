@@ -8,7 +8,7 @@
 //   npm install --no-save playwright && npx playwright install chromium
 //   node apps/rivet-cloud/tests/web/links.mjs [target/debug/rivet-cloud]
 //
-// RIVET_CLOUD_LINKS_SHOTS=FOLDER also saves pictures there: the panel wide and on a phone, and the
+// RIVET_CLOUD_LINKS_SHOTS=FOLDER also saves pictures there: the panel wide (and at 127.0.0.1) and on a phone, and the
 // page wide and on a phone, light and dark.
 
 import { spawn } from "node:child_process";
@@ -26,6 +26,10 @@ const shots = process.env.RIVET_CLOUD_LINKS_SHOTS || "";
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-links-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
+// The browser reaches the server by a name, as people do: at 127.0.0.1 only this computer could
+// open a link, so the panel turns sharing off there.
+const web = "http://notes.test:" + port;
+const here = (u) => u.replace(web, base);
 
 let log = "";
 const server = spawn(bin, ["serve", "--data", data, "--listen", "127.0.0.1:" + port], { stdio: ["ignore", "pipe", "pipe"] });
@@ -119,15 +123,15 @@ const ok = (label, cond, extra) => {
 
 async function main() {
   const { token, phone, guest } = await seed();
-  const browser = await playwright.chromium.launch();
+  const browser = await playwright.chromium.launch({ args: ["--host-resolver-rules=MAP notes.test 127.0.0.1"] });
   if (shots) fs.mkdirSync(shots, { recursive: true });
   const sizes = { wide: { viewport: { width: 1400, height: 900 } }, phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } };
-  const open = async (size, tok, theme = "dark") => {
+  const open = async (size, tok, theme = "dark", at = web) => {
     const ctx = await browser.newContext(sizes[size]);
-    await ctx.addCookies([{ name: "rivet_cloud", value: tok, url: base }]);
+    await ctx.addCookies([{ name: "rivet_cloud", value: tok, url: at }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push(size + ": page error " + e.message));
-    await page.goto(base + "/app/?theme=" + theme);
+    await page.goto(at + "/app/?theme=" + theme);
     await page.waitForSelector("[data-act=tab]");
     await page.locator("[data-act=tab][data-tab=notes]:visible").first().click();
     await page.click("[data-act=ft-folder][data-path=Projects]");
@@ -148,13 +152,13 @@ async function main() {
     await page.click(".lk-panel [data-lk=toggle]");
     await page.waitForSelector("#lk-url");
     const first = await page.inputValue("#lk-url");
-    ok("wide: the link is the server's page", first.startsWith(base + "/s/") && first.length === base.length + 3 + 64, first);
+    ok("wide: the link is the server's page", first.startsWith(web + "/s/") && first.length === web.length + 3 + 64, first);
     await page.selectOption("#lk-days", "7");
-    await page.waitForSelector(".lk-panel .hint:has-text('Stops working')");
+    await page.waitForFunction(() => document.getElementById("lk-days").selectedOptions[0].textContent !== "Never");
     const listed = await call("GET", "/api/v1/note-links", token);
     const trip = listed.links.find((l) => l.path === "Projects/Trip to Lisbon.md");
     ok("wide: the expiry reached the server", trip && trip.expires > Date.now() / 1000 + 6 * 86400, JSON.stringify(trip));
-    ok("wide: the panel says the address isn't https", (await page.locator(".lk-warn").innerText()).includes("doesn't use https"));
+    ok("wide: the panel is labels and one line", (await page.locator(".lk-panel .banner, .lk-panel .hint").count()) === 0 && (await page.locator(".lk-panel .sub").innerText()) === "Anyone with the link can read it");
     const covered = await page.evaluate(() => {
       app.inert = false;
       const r = document.querySelector(".lk-panel").getBoundingClientRect();
@@ -167,7 +171,7 @@ async function main() {
     await page.click(".lk-panel [data-lk=regenerate]");
     await page.waitForFunction((old) => document.getElementById("lk-url") && document.getElementById("lk-url").value !== old, first);
     const second = await page.inputValue("#lk-url");
-    ok("wide: New Link stops the old one", (await fetch(first)).status === 404 && (await fetch(second)).status === 200);
+    ok("wide: New Link stops the old one", (await fetch(here(first))).status === 404 && (await fetch(here(second))).status === 200);
     await page.keyboard.press("Escape");
     ok("wide: Esc closes the panel", (await page.locator(".lk-panel").count()) === 0);
     const chip = page.locator('[data-act=note][data-path="Projects/Trip to Lisbon.md"] .nshared');
@@ -207,19 +211,30 @@ async function main() {
     await page.waitForSelector("#lk-url");
     await page.click(".lk-panel [data-lk=toggle]");
     await page.waitForSelector(".lk-panel [data-lk=toggle][aria-checked=false]");
-    ok("wide: off stops the link", (await fetch(second)).status === 404);
+    ok("wide: off stops the link", (await fetch(here(second))).status === 404);
     await page.keyboard.press("Escape");
     ok("wide: the marker goes", (await chip.count()) === 0);
+    await ctx.close();
+  }
+
+  // At 127.0.0.1 only this computer could open a link, so the switch is off and says why.
+  {
+    const { ctx, page } = await open("wide", token, "dark", base);
+    await page.click("[data-act=note-share]");
+    await page.waitForSelector(".lk-panel [data-lk=toggle]");
+    ok("loopback: the switch can't be turned on", await page.isDisabled(".lk-panel [data-lk=toggle]"));
+    ok("loopback: its row says why", (await page.getAttribute(".lk-panel .setrow", "title")) === "Only this computer can open this server's address");
+    if (shots) await page.screenshot({ path: path.join(shots, "panel-wide-loopback.png") });
     await ctx.close();
   }
 
   // The owner's computer at a phone's width: the panel is a sheet.
   {
     const ctx = await browser.newContext(sizes.phone);
-    await ctx.addCookies([{ name: "rivet_cloud", value: token, url: base }]);
+    await ctx.addCookies([{ name: "rivet_cloud", value: token, url: web }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push("phone: page error " + e.message));
-    await page.goto(base + "/app/?theme=light");
+    await page.goto(web + "/app/?theme=light");
     await page.waitForSelector("[data-act=tab]");
     await page.locator("[data-act=tab][data-tab=notes]:visible").first().click();
     await page.click("[data-act=ft-folder][data-path=Projects]");
@@ -244,9 +259,9 @@ async function main() {
   // A browser paired as a phone, and a guest the vault is shared with: no Share Note.
   for (const [who, tok] of [["phone device", phone], ["guest", guest]]) {
     const ctx = await browser.newContext(sizes.wide);
-    await ctx.addCookies([{ name: "rivet_cloud", value: tok, url: base }]);
+    await ctx.addCookies([{ name: "rivet_cloud", value: tok, url: web }]);
     const page = await ctx.newPage();
-    await page.goto(base + "/app/");
+    await page.goto(web + "/app/");
     await page.waitForSelector("[data-act=tab]");
     await page.locator("[data-act=tab][data-tab=notes]:visible").first().click();
     await page.click("[data-act=ft-folder][data-path=Projects]");
