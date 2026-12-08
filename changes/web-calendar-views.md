@@ -3,3 +3,4 @@
 - **Accounts open from that status, or from Accounts in the sidebar,** not under every view.
 - **A repeating event asks whether the change is this event or all repeats** before you save or delete it.
 - **An all-day event stays on the day it was written,** not the evening before.
+- **The event editor shows the start and end as a date and a time in your own format,** such as Tue, Dec 8 and 3:00 PM, and the panel fits the screen. The time zone is a search, and it starts as the zone this device is in.

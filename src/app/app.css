@@ -2071,14 +2071,27 @@ button.hm-th:hover { background: var(--faint); }
 .cal-block { position: absolute; overflow: hidden; border: 0; border-radius: 4px; color: #fff; text-align: left; padding: 2px 4px; font-size: calc(12px * var(--ts)); cursor: pointer; pointer-events: auto; }
 .cal-slot { min-height: 0; }
 .gutter { color: var(--weak); font-size: calc(11px * var(--ts)); }
-.cal-edit, .cal-sheet { position: absolute; z-index: 4; top: 52px; width: min(400px, calc(100% - 32px)); max-height: calc(100% - 68px); overflow: auto; box-shadow: 0 8px 28px rgba(0, 0, 0, .18); }
-.cal-edit { right: 16px; margin: 0; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.cal-edit, .cal-sheet { position: absolute; z-index: 4; top: 52px; width: min(400px, calc(100% - 32px)); max-width: 100%; max-height: calc(100% - 68px); overflow-x: hidden; overflow-y: auto; box-shadow: 0 8px 28px rgba(0, 0, 0, .18); }
+.cal-edit { right: 16px; margin: 0; padding: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.cal-edit .row { flex-wrap: wrap; min-width: 0; }
+.cal-edit .input, .cal-edit .searchbox { max-width: 100%; min-width: 0; }
+.cal-when { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.cal-when-row { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.cal-when-row .input { display: block; width: 100%; min-width: 0; text-align: left; cursor: pointer; }
+.cal-edit.all-day .cal-time { display: none; }
+.cal-zone-box, .cal-edit .searchbox { width: 100%; }
+.cal-zones { display: flex; flex-direction: column; margin-top: 6px; max-height: 180px; overflow: auto; background: var(--pop, var(--surface)); border: var(--line-w) solid var(--line); border-radius: var(--r-md); padding: 4px; }
+.cal-zones button { display: block; width: 100%; text-align: left; background: none; border: 0; color: inherit; padding: 8px 10px; border-radius: var(--r-sm); cursor: pointer; }
+.cal-zones button[aria-selected="true"] { background: var(--tint); color: var(--link); }
+.cal-native { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .cal-sheet { left: 16px; }
 .cal-sheet .cal-accounts { margin: 0; }
 .cal-edit h3 { margin: 0; }
 .cal-scope { flex-wrap: wrap; }
 .cal-scope .btn[aria-pressed="true"] { background: var(--tint); color: var(--link); }
-.cal-app .cal-edit, .cal-app .cal-sheet { position: static; width: auto; max-height: none; margin: 12px; box-shadow: none; }
+.cal-app .cal-edit, .cal-app .cal-sheet { position: static; width: auto; max-width: calc(100% - 24px); max-height: none; margin: 12px; box-shadow: none; overflow-x: hidden; }
+.cal-app .cal-when { grid-template-columns: minmax(0, 1fr); }
+.cal-app .cal-when-row { flex-direction: row; }
 @media (max-width: 720px) {
   .cal-cell { min-height: 52px; }
   .cal-bar { flex-wrap: wrap; }

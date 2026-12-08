@@ -331,26 +331,69 @@ function calGrid() {
   return calHours();
 }
 
+function calHereZone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch (e) {
+    return "UTC";
+  }
+}
+
+function calParts(raw) {
+  const d = calParse(raw);
+  if (!d) return { date: "", time: "09:00", label: "", clock: "" };
+  const p = (n) => String(n).padStart(2, "0");
+  return {
+    date: d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()),
+    time: p(d.getHours()) + ":" + p(d.getMinutes()),
+    label: d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }),
+    clock: d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+  };
+}
+
+function calWhen(name, raw) {
+  const part = calParts(raw);
+  const machine = part.date ? part.date + "T" + part.time : "";
+  return '<label class="field"><span>' + (name === "start" ? "Starts" : "Ends") + '</span><span class="cal-when-row">'
+    + '<button type="button" class="input" data-act="cal-pick" data-part="' + name + '" data-kind="date">' + esc(part.label) + "</button>"
+    + '<button type="button" class="input cal-time" data-act="cal-pick" data-part="' + name + '" data-kind="time">' + esc(part.clock) + "</button>"
+    + '</span><input type="hidden" name="' + name + '" value="' + esc(machine) + '"></label>';
+}
+
+function calZoneRows(q, selected) {
+  const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [selected];
+  const n = (q || "").trim().toLowerCase();
+  const hit = (z) => !n || z.toLowerCase().replace(/_/g, " ").includes(n) || z.toLowerCase().includes(n.replace(/\s+/g, "_"));
+  let found = zones.filter(hit);
+  if (!n) {
+    const region = selected.split("/")[0] + "/";
+    const same = zones.filter((z) => z !== selected && z.startsWith(region));
+    found = [selected].concat(same);
+  }
+  return found.slice(0, 4).map((z) => '<button type="button" data-act="cal-zone" data-zone="' + esc(z) + '" aria-selected="' + (z === selected) + '">' + esc(z.replace(/_/g, " ")) + "</button>").join("") || '<p class="muted">No time zones match.</p>';
+}
+
 function calEditor() {
   const e = CAL.editor;
   if (!e) return "";
   const repeats = (CAL.face && CAL.face.repeats) || [];
   const cals = (S.cal && S.cal.calendars) || [];
-  const opts = cals.map((c, i) => '<option value="' + esc(c.id || "") + '"' + (c.id === e.calendar ? " selected" : "") + ">" + esc(c.name || "Calendar") + "</option>").join("");
+  const opts = cals.map((c) => '<option value="' + esc(c.id || "") + '"' + (c.id === e.calendar ? " selected" : "") + ">" + esc(c.name || "Calendar") + "</option>").join("");
   const ropts = repeats.filter((r) => r.id !== "custom").map((r) => '<option value="' + r.id + '"' + (r.id === e.repeat ? " selected" : "") + ">" + esc(r.label) + "</option>").join("");
   const face = CAL.face || {};
   const scope = e.scope || (e.repeats ? "one" : "all");
+  const zone = e.zone || calHereZone();
   const choice = e.repeats ? '<div class="row cal-scope"><span class="muted">' + esc(face.change || "Change") + '</span><button type="button" class="btn" data-act="cal-scope" data-scope="one" aria-pressed="' + (scope === "one") + '">' + esc(face.this_event || "This Event") + '</button><button type="button" class="btn" data-act="cal-scope" data-scope="all" aria-pressed="' + (scope === "all") + '">' + esc(face.all_repeats || "All Repeats") + "</button></div>" : "";
   const ask = CAL.ask ? '<div class="row"><span class="grow"></span><button class="btn danger" data-act="cal-delete" data-scope="one">' + esc(face.this_event || "This Event") + '</button><button class="btn danger" data-act="cal-delete" data-scope="all">' + esc(face.all_repeats || "All Repeats") + '</button><button class="btn ghost" data-act="cal-ask-no">' + esc(face.keep || "Keep It") + "</button></div>" : "";
-  return '<form class="cal-edit card" data-cal="edit" onsubmit="return false"><h3>' + esc(e.uid ? "Event" : (face.new_event || "New Event")) + "</h3>" + choice
-    + '<label class="field"><span>Title</span><input name="summary" value="' + esc(e.summary || "") + '" required></label>'
-    + '<label class="field"><span>Location</span><input name="location" value="' + esc(e.location || "") + '"></label>'
+  return '<form class="cal-edit card' + (e.all_day ? " all-day" : "") + '" data-cal="edit" onsubmit="return false"><h3>' + esc(e.uid ? "Event" : (face.new_event || "New Event")) + "</h3>" + choice
+    + '<label class="field"><span>Title</span><input class="input" name="summary" value="' + esc(e.summary || "") + '" required></label>'
+    + '<label class="field"><span>Location</span><input class="input" name="location" value="' + esc(e.location || "") + '"></label>'
     + '<label class="check"><input type="checkbox" name="all_day"' + (e.all_day ? " checked" : "") + "> All day</label>"
-    + '<div class="row"><label class="field grow"><span>Starts</span><input name="start" value="' + esc(e.start || "") + '" required></label><label class="field grow"><span>Ends</span><input name="end" value="' + esc(e.end || "") + '" required></label></div>'
-    + '<label class="field"><span>Time zone</span><input name="zone" value="' + esc(e.zone || "") + '" placeholder="America/Detroit"></label>'
-    + '<label class="field"><span>Calendar</span><select name="calendar">' + opts + "</select></label>"
-    + '<label class="field"><span>Repeats</span><select name="repeat">' + ropts + "</select></label>"
-    + '<label class="field"><span>Notes</span><textarea name="description">' + esc(e.description || "") + "</textarea></label>"
+    + '<div class="cal-when">' + calWhen("start", e.start) + calWhen("end", e.end) + "</div>"
+    + '<label class="field"><span>Time zone</span><div class="searchbox"><input class="input" data-cal="zone" role="combobox" aria-autocomplete="list" aria-expanded="true" autocomplete="off" value="' + esc(zone.replace(/_/g, " ")) + '" placeholder="Search time zones"></div><input type="hidden" name="zone" value="' + esc(zone) + '"><div class="cal-zones">' + calZoneRows("", zone) + "</div></label>"
+    + '<label class="field"><span>Calendar</span><select class="input" name="calendar">' + opts + "</select></label>"
+    + '<label class="field"><span>Repeats</span><select class="input" name="repeat">' + ropts + "</select></label>"
+    + '<label class="field"><span>Notes</span><textarea class="input" name="description">' + esc(e.description || "") + "</textarea></label>"
     + '<div class="row"><button type="button" class="btn ghost" data-act="cal-close">Cancel</button><span class="grow"></span>'
     + (e.uid && e.repeats ? '<button type="button" class="btn dangertext" data-act="cal-ask">Delete</button>' : e.uid ? '<button type="button" class="btn dangertext" data-act="cal-delete" data-scope="all">Delete</button>' : "")
     + '<button type="button" class="btn accent" data-act="cal-save">Save</button></div>' + ask + "</form>";
@@ -381,7 +424,7 @@ function calOpen(uid, id) {
   if (!ev) return;
   const start = calLocal(ev.start, ev.all_day);
   const end = calLocal(ev.end, ev.all_day);
-  CAL.editor = { uid: ev.uid, calendar: ev.calendar_id, summary: ev.summary, location: ev.location, description: ev.description, all_day: ev.all_day, start, end, zone: ev.zone || "", repeat: ev.repeat || "never", repeats: ev.repeats, scope: ev.repeats ? "one" : "all", original: start };
+  CAL.editor = { uid: ev.uid, calendar: ev.calendar_id, summary: ev.summary, location: ev.location, description: ev.description, all_day: ev.all_day, start, end, zone: ev.zone || calHereZone(), repeat: ev.repeat || "never", repeats: ev.repeats, scope: ev.repeats ? "one" : "all", original: start };
   CAL.ask = null;
   CAL.settings = false;
   draw();
@@ -393,7 +436,7 @@ function calNew(day, hour) {
   const start = d + "T" + String(h).padStart(2, "0") + ":00";
   const end = d + "T" + String(h + 1).padStart(2, "0") + ":00";
   const cals = (S.cal && S.cal.calendars) || [];
-  CAL.editor = { summary: "", start, end, all_day: false, zone: "", repeat: "never", calendar: (cals[0] && cals[0].id) || "" };
+  CAL.editor = { summary: "", start, end, all_day: false, zone: calHereZone(), repeat: "never", calendar: (cals[0] && cals[0].id) || "" };
   CAL.ask = null;
   draw();
 }
@@ -461,6 +504,8 @@ function calClick(act, el) {
     CAL.ask = null;
     return draw();
   }
+  if (act === "cal-pick") return calPick(el);
+  if (act === "cal-zone") return calZonePick(el);
   if (act === "cal-scope") {
     if (CAL.editor) CAL.editor.scope = el.dataset.scope;
     const row = el.parentElement;
@@ -527,6 +572,7 @@ function calPaint() {
     el.style.left = "calc(" + (col / n) * 100 + "% + 1px)";
     el.style.width = "calc(" + 100 / n + "% - 2px)";
   }
+  calEditorBind();
   const box = document.getElementById("cal-hours");
   if (!box || CAL.view === "month" || CAL.view === "agenda") return;
   const key = CAL.view + ":" + calDay(calSpan().from);
@@ -535,4 +581,72 @@ function calPaint() {
   if (block && box.clientHeight > 0 && box.scrollHeight > box.clientHeight + 8) box.scrollTop = Math.max(0, block.offsetTop - hour);
   else if (block) block.scrollIntoView({ block: "center" });
   CAL.scrolled = key;
+}
+
+function calEditorBind() {
+  const form = document.querySelector('[data-cal="edit"]');
+  if (!form || form.dataset.bound) return;
+  form.dataset.bound = "1";
+  const all = form.querySelector('[name="all_day"]');
+  if (all) all.addEventListener("change", () => {
+    form.classList.toggle("all-day", all.checked);
+    if (CAL.editor) CAL.editor.all_day = all.checked;
+  });
+  const q = form.querySelector('[data-cal="zone"]');
+  const list = form.querySelector(".cal-zones");
+  if (!q || !list) return;
+  const show = () => {
+    const selected = (form.querySelector('[name="zone"]') || {}).value || calHereZone();
+    list.innerHTML = calZoneRows(q.value === selected.replace(/_/g, " ") ? "" : q.value, selected);
+    list.hidden = false;
+    q.setAttribute("aria-expanded", "true");
+  };
+  q.addEventListener("focus", show);
+  q.addEventListener("input", show);
+}
+
+function calPick(el) {
+  const form = el.closest("form");
+  const hidden = form && form.querySelector('[name="' + el.dataset.part + '"]');
+  if (!hidden) return;
+  const kind = el.dataset.kind;
+  const current = hidden.value || "";
+  const input = document.createElement("input");
+  input.type = kind;
+  input.className = "cal-native";
+  input.value = kind === "date" ? current.slice(0, 10) : current.slice(11, 16);
+  el.after(input);
+  const apply = () => {
+    if (!input.value) return;
+    const date = kind === "date" ? input.value : current.slice(0, 10);
+    const time = kind === "time" ? input.value : (current.slice(11, 16) || "09:00");
+    const next = date + "T" + time;
+    hidden.value = next;
+    if (CAL.editor) CAL.editor[el.dataset.part] = next;
+    const shown = calParts(next);
+    el.textContent = kind === "date" ? shown.label : shown.clock;
+  };
+  input.addEventListener("change", () => (apply(), input.remove()));
+  input.addEventListener("blur", () => setTimeout(() => input.remove(), 300));
+  if (input.showPicker) input.showPicker();
+  else input.focus();
+}
+
+function calZonePick(el) {
+  const form = el.closest("form");
+  if (!form) return;
+  const id = el.dataset.zone || "";
+  const hidden = form.querySelector('[name="zone"]');
+  const q = form.querySelector('[data-cal="zone"]');
+  const list = form.querySelector(".cal-zones");
+  if (hidden) hidden.value = id;
+  if (q) {
+    q.value = id.replace(/_/g, " ");
+    q.setAttribute("aria-expanded", "false");
+  }
+  if (CAL.editor) CAL.editor.zone = id;
+  if (list) {
+    list.innerHTML = calZoneRows("", id);
+    list.hidden = true;
+  }
 }
