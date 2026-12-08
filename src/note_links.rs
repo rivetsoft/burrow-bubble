@@ -97,6 +97,7 @@ impl Cloud {
     }
 
     /// A link as the owner sees it: the note, its title now, and whether the note is still there.
+    #[allow(clippy::too_many_arguments)]
     fn link_json(&self, instance: &str, id: &str, token: &str, vault: &str, path: &str, created: i64, expires: Option<i64>) -> Value {
         let file = notes::vault_dir(&self.data, instance, vault).join(path);
         let here = matches!(notes::row(self.db(), instance, vault, path), Ok(Some((_, _, false))));
@@ -560,8 +561,8 @@ impl Draw<'_> {
                         resolve(self.folder, &url).and_then(|p| self.note_page(&p)).map(|h| (h, false))
                     };
                     match &href {
-                        Some((h, true)) => self.out.push_str(&format!("<a href=\"{}\" rel=\"noopener noreferrer nofollow ugc\">", esc(&h))),
-                        Some((h, false)) => self.out.push_str(&format!("<a href=\"{}\">", esc(&h))),
+                        Some((h, true)) => self.out.push_str(&format!("<a href=\"{}\" rel=\"noopener noreferrer nofollow ugc\">", esc(h))),
+                        Some((h, false)) => self.out.push_str(&format!("<a href=\"{}\">", esc(h))),
                         None => self.out.push_str("<span class=\"nolink\">"),
                     }
                     self.styled(&label, &st);
