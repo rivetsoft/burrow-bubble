@@ -516,6 +516,16 @@ pub fn sync_due(data: &Path, now: i64) {
     }
 }
 
+/// Sync this instance's accounts now. The web Calendar's Sync Now calls it.
+pub(crate) fn sync_instance_now(dir: &Path, sealer: &Sealer, now: i64) -> Result<(), String> {
+    sync_instance(dir, sealer, now)
+}
+
+/// Accounts as the web page lists them, without secrets.
+pub(crate) fn list_json(dir: &Path) -> Vec<Value> {
+    load(dir).iter().map(json_of).collect()
+}
+
 fn sync_instance(dir: &Path, sealer: &Sealer, now: i64) -> Result<(), String> {
     let mut list = load(dir);
     let mut changed = false;

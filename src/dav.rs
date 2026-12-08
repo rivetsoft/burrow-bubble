@@ -885,7 +885,14 @@ async fn agenda(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Result<
     // The person's own calendars, then each one shared with them, which says who shared it.
     let mut stores: Vec<(rivet_cal::Store, Option<&str>)> = Vec::new();
     if let Some(instance) = &who.instance {
-        stores.push((rivet_cal::Store::open(&store::instance_dir(&data, instance).join("calendars")), None));
+        let root = store::instance_dir(&data, instance).join("calendars");
+        if !root.join("personal").is_dir() {
+            let first = root.join("personal");
+            let _ = store::make_private_dir(&first);
+            let _ = std::fs::write(first.join("displayname"), "Personal");
+            let _ = std::fs::write(first.join("color"), "#7287fd");
+        }
+        stores.push((rivet_cal::Store::open(&root), None));
     }
     for (_, g) in &lent {
         let mut s = rivet_cal::Store::open(&store::instance_dir(&data, &g.instance).join("calendars"));
@@ -896,7 +903,7 @@ async fn agenda(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Result<
     let (mut calendars, mut events) = (Vec::new(), Vec::new());
     for (store, by) in &stores {
         let first = calendars.len();
-        calendars.extend(store.calendars.iter().map(|c| json!({ "name": c.name, "color": c.color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")), "shared_by": by })));
+        calendars.extend(store.calendars.iter().map(|c| json!({ "id": c.id, "name": c.name, "color": c.color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")), "account": c.account, "shared_by": by })));
         events.extend(store.occurrences(from, to, &[]).iter().filter_map(|o| {
             let ev = store.event(o)?;
             if ev.cancelled() {
@@ -910,7 +917,11 @@ async fn agenda(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Result<
             } else {
                 (instant(o.start), instant(o.end))
             };
-            Some(json!({ "calendar": first + o.cal, "summary": ev.summary, "location": ev.location, "start": start, "end": end, "all_day": o.all_day }))
+            let zone = match &o.original {
+                rivet_cal::When::Zoned(_, z) => Some(z.clone()),
+                _ => None,
+            };
+            Some(json!({ "calendar": first + o.cal, "calendar_id": store.calendars.get(o.cal).and_then(|c| c.dir.file_name()).and_then(|n| n.to_str()), "uid": ev.uid, "summary": ev.summary, "location": ev.location, "description": ev.description, "start": start, "end": end, "all_day": o.all_day, "repeats": o.repeats, "repeat": rivet_cal::face::repeat_id(ev.rrule.as_deref()), "rule": ev.rrule, "zone": zone }))
         }));
     }
     Ok(Json(json!({ "from": from.to_string(), "days": days, "calendars": calendars, "events": events })))
@@ -1299,7 +1310,7 @@ mod tests {
         assert!(s == 207 && body.contains("standup-1.ics"), "{body}");
         let since = token_of(&body);
         let (_, _, agenda) = call(&addr, "GET", "/api/v1/calendar?from=2026-12-01&days=7", &[("Authorization", &sam)], None);
-        assert_eq!(agenda["calendars"], json!([{ "name": "Work", "color": null, "shared_by": "Aaron" }]));
+        assert_eq!(agenda["calendars"], json!([{ "id": "work", "name": "Work", "color": null, "account": null, "shared_by": "Aaron" }]));
         assert_eq!(agenda["events"][0]["summary"], "Standup");
 
         // To read: no changes, each refused with a plain message.

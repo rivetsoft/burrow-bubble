@@ -55,6 +55,7 @@ pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Rout
         .merge(crate::routines::routes())
         .merge(crate::integrations::routes())
         .merge(crate::cal_accounts::routes())
+        .merge(crate::calendar::routes())
         .merge(crate::composio::routes())
         .merge(crate::composio::events::routes())
         .merge(crate::computers::routes())

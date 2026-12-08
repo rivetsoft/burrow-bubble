@@ -1,0 +1,1 @@
+- **A full Calendar on the web.** Day, week, month and agenda, with a view menu and New Event. Create, change, move and delete events, including repeating events, all-day events and time zones. Calendar colors are the same set as Rivet Calendar. Sync status sits at the bottom of the sidebar on a wide window.

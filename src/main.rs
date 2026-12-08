@@ -12,6 +12,7 @@ mod auth;
 mod board;
 mod bookmarks;
 mod cal_accounts;
+mod calendar;
 mod composio;
 mod computer_files;
 mod computers;

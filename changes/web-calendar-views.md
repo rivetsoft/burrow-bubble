@@ -1,0 +1,6 @@
+- **The web Calendar's week shows a timed event on its hour,** with its length, and an overlapping one beside it. The week scrolls to the first one, so an afternoon event is not left below the fold. All-day events stay in the strip above the hours.
+- **The sidebar lists each calendar with its color and an on/off toggle, grouped by account.** Turning one off hides its events here. Sync status sits at the bottom left: Synced just now, Synced N min ago, Syncing…, or Couldn't sync, with Sync Now.
+- **Accounts open from that status, or from Accounts in the sidebar,** not under every view.
+- **A repeating event asks whether the change is this event or all repeats** before you save or delete it.
+- **An all-day event stays on the day it was written,** not the evening before.
+- **The event editor shows the start and end as a date and a time in your own format,** such as Tue, Dec 8 and 3:00 PM, and the panel fits the screen. The time zone is a search, and it starts as the zone this device is in.
