@@ -5,6 +5,9 @@ const CAL = {
   face: null,
   editor: null,
   ask: null,
+  settings: false,
+  syncing: false,
+  scrolled: "",
 };
 
 function calDay(d) {
@@ -18,6 +21,9 @@ function calToday() {
 
 function calParse(s) {
   if (!s) return null;
+  // A date with no time is that day here, not UTC midnight, which is the evening before.
+  const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (date) return new Date(+date[1], +date[2] - 1, +date[3]);
   const d = new Date(s);
   return Number.isNaN(+d) ? null : d;
 }
@@ -58,8 +64,18 @@ async function loadCalView() {
   CAL.face = face;
 }
 
+function calHourPx() {
+  return (CAL.face && CAL.face.hour) || 48;
+}
+
+function calHidden() {
+  const raw = S.web && S.web.cal_hidden;
+  return typeof raw === "string" && raw ? raw.split(",").filter(Boolean) : [];
+}
+
 function calEvents() {
-  return (S.cal && S.cal.events) || [];
+  const hidden = calHidden();
+  return ((S.cal && S.cal.events) || []).filter((ev) => !hidden.includes(ev.calendar_id || ""));
 }
 
 function calName(i) {
@@ -90,13 +106,55 @@ function calStep(n) {
   CAL.day = d;
 }
 
-function calSyncLine() {
+function calAgo(secs) {
+  if (secs < 60) return "just now";
+  if (secs < 3600) return Math.floor(secs / 60) + " min ago";
+  if (secs < 86400) return Math.floor(secs / 3600) + " h ago";
+  return Math.floor(secs / 86400) + " days ago";
+}
+
+function calSyncFoot() {
+  if (CAL.syncing) return { text: "Syncing…", problem: false, can: false };
   const accounts = (S.calAccounts && S.calAccounts.accounts) || [];
+  if (!accounts.length) return null;
   const bad = accounts.find((a) => a.needs_sign_in || a.state === "error");
-  if (bad && bad.needs_sign_in) return "Needs signing in again";
-  if (bad) return bad.detail || "Couldn't sync";
-  if (!accounts.length) return "";
-  return "Synced";
+  if (bad && bad.needs_sign_in) return { text: "Needs signing in again", problem: true, can: true };
+  if (bad) return { text: "Couldn't sync", problem: true, can: true };
+  const synced = accounts.map((a) => a.synced || 0).filter(Boolean);
+  if (!synced.length) return { text: "Not synced yet", problem: false, can: true };
+  const secs = Math.max(0, Math.floor(Date.now() / 1000) - Math.max.apply(null, synced));
+  return { text: "Synced " + calAgo(secs), problem: false, can: true };
+}
+
+function calGroups() {
+  const cals = (S.cal && S.cal.calendars) || [];
+  const accounts = (S.calAccounts && S.calAccounts.accounts) || [];
+  const groups = [];
+  const index = new Map();
+  const group = (key, label) => {
+    let g = index.get(key);
+    if (!g) {
+      g = { key, label, rows: [] };
+      index.set(key, g);
+      groups.push(g);
+    }
+    return g;
+  };
+  cals.forEach((c, i) => {
+    if (c.shared_by) group("shared:" + c.shared_by, "Shared by " + c.shared_by).rows.push({ c, i });
+    else if (c.account) {
+      const a = accounts.find((x) => x.id === c.account);
+      const label = a ? (a.user && a.user.includes("@") ? a.user : a.name || a.user || "Account") : "Account";
+      group("acct:" + c.account, label).rows.push({ c, i });
+    } else group("local", "On this computer").rows.push({ c, i });
+  });
+  return groups;
+}
+
+function calFootHtml() {
+  const foot = calSyncFoot();
+  if (!foot) return guest() ? "" : '<div class="cal-foot"><span class="grow"></span><button class="btn ghost small" data-act="cal-settings">Accounts</button></div>';
+  return '<div class="cal-foot"><button class="cal-sync' + (foot.problem ? " bad" : "") + '" data-act="cal-settings">' + esc(foot.text) + '</button><button class="btn ghost small" data-act="cal-sync"' + (foot.can ? "" : " disabled") + ">Sync Now</button></div>";
 }
 
 function calToolbar() {
@@ -114,11 +172,20 @@ function calToolbar() {
 }
 
 function calSidebar() {
-  const cals = (S.cal && S.cal.calendars) || [];
-  let rows = cals.map((c, i) => '<div class="item"><span class="dot" data-color="' + calColor(i) + '"></span><span class="grow ell">' + esc(c.name || "Calendar") + (c.shared_by ? " · " + esc(c.shared_by) : "") + "</span></div>").join("");
-  if (!rows) rows = '<p class="muted">No calendars yet.</p>';
-  const sync = calSyncLine();
-  return '<aside class="cal-side"><div class="pad grow">' + rows + "</div>" + (sync ? '<button class="cal-sync" data-act="cal-sync">' + esc(sync) + "</button>" : "") + "</aside>";
+  const hidden = calHidden();
+  const groups = calGroups();
+  let rows = "";
+  if (!groups.length) rows = '<p class="muted">No calendars yet.</p>';
+  for (const g of groups) {
+    rows += '<div class="cal-group">' + esc(g.label) + "</div>";
+    for (const { c, i } of g.rows) {
+      const id = c.id || "";
+      const on = !hidden.includes(id);
+      rows += '<button class="cal-cal" data-act="cal-toggle" data-id="' + esc(id) + '" aria-pressed="' + on + '"><span class="cal-box' + (on ? " on" : "") + '" data-color="' + calColor(i) + '"></span><span class="ell">' + esc(c.name || "Calendar") + "</span></button>";
+    }
+  }
+  const accounts = guest() ? "" : '<button class="btn ghost small" data-act="cal-settings">Accounts</button>';
+  return '<aside class="cal-side"><div class="pad grow scroll" id="cal-side"><div class="cal-side-head"><span>Calendars</span>' + accounts + "</div>" + rows + "</div>" + calFootHtml() + "</aside>";
 }
 
 function calOn(day, ev) {
@@ -147,47 +214,115 @@ function calMonth() {
   return h + "</div>";
 }
 
+function calChip(ev) {
+  return '<button class="cal-chip" data-act="cal-open" data-uid="' + esc(ev.uid || "") + '" data-cal="' + esc(ev.calendar_id || "") + '" data-color="' + calColor(ev.calendar) + '">' + esc(ev.summary || "Untitled event") + "</button>";
+}
+
+function calDayBounds(day) {
+  const a = new Date(day.getFullYear(), day.getMonth(), day.getDate());
+  const b = new Date(a);
+  b.setDate(b.getDate() + 1);
+  return { a, b };
+}
+
+function calSpanPx(day, ev) {
+  const start = calParse(ev.start);
+  const end = calParse(ev.end) || (start && new Date(+start + 36e5));
+  if (!start || !end) return null;
+  const { a, b } = calDayBounds(day);
+  const s = Math.max(+start, +a);
+  const e = Math.min(+end, +b);
+  if (e <= s) return null;
+  const hour = calHourPx();
+  return { top: ((s - +a) / 36e5) * hour, h: Math.max(((e - s) / 36e5) * hour, 22) };
+}
+
+function calColumns(items) {
+  const sorted = items.slice().sort((a, b) => a.top - b.top || b.h - a.h);
+  const out = [];
+  let group = [];
+  let cols = [];
+  let groupEnd = -1;
+  const flush = () => {
+    const n = Math.max(cols.length, 1);
+    for (const g of group) out.push(Object.assign({}, g, { cols: n }));
+    group = [];
+    cols = [];
+  };
+  for (const it of sorted) {
+    if (group.length && it.top >= groupEnd - 0.5) flush();
+    let c = cols.findIndex((end) => end <= it.top + 0.5);
+    if (c < 0) {
+      cols.push(it.top);
+      c = cols.length - 1;
+    }
+    const end = it.top + it.h;
+    cols[c] = end;
+    groupEnd = Math.max(groupEnd, end);
+    group.push(Object.assign({}, it, { col: c }));
+  }
+  flush();
+  return out;
+}
+
 function calHours() {
   const span = calSpan();
   const n = CAL.view === "day" ? 1 : 7;
   const cols = n === 1 ? " days-1" : "";
-  let allday = '<div class="cal-allday' + cols + '"><span></span>';
+  const days = [];
   for (let i = 0; i < n; i++) {
     const day = new Date(span.from);
     day.setDate(span.from.getDate() + i);
-    const chips = calEvents().filter((ev) => calOn(day, ev)).slice(0, 2).map((ev) => '<button class="cal-chip" data-act="cal-open" data-uid="' + esc(ev.uid || "") + '" data-cal="' + esc(ev.calendar_id || "") + '" data-color="' + calColor(ev.calendar) + '">' + esc(ev.summary || "Untitled event") + "</button>").join("");
-    allday += "<span>" + chips + "</span>";
+    days.push(day);
   }
+  let allday = '<div class="cal-allday' + cols + '"><span></span>';
+  for (const day of days) allday += "<span>" + calEvents().filter((ev) => ev.all_day && calOn(day, ev)).map(calChip).join("") + "</span>";
   allday += "</div>";
   let head = '<div class="cal-week-head' + cols + '"><span></span>';
-  for (let i = 0; i < n; i++) {
-    const day = new Date(span.from);
-    day.setDate(span.from.getDate() + i);
-    head += "<span>" + esc(day.toLocaleDateString([], { weekday: "short", day: "numeric" })) + "</span>";
-  }
+  for (const day of days) head += "<span>" + esc(day.toLocaleDateString([], { weekday: "short", day: "numeric" })) + "</span>";
   head += "</div>";
-  let body = '<div class="cal-week' + cols + '">';
+  let lines = "";
   for (let h = 0; h < 24; h++) {
-    body += '<div class="cal-hour"><span class="gutter">' + (h === 0 ? "" : h) + "</span>";
-    for (let i = 0; i < n; i++) {
-      const day = new Date(span.from);
-      day.setDate(span.from.getDate() + i);
-      const events = calEvents().filter((ev) => !ev.all_day && calOn(day, ev));
-      const chips = events.map((ev) => {
-        const start = calParse(ev.start);
-        if (!start || start.getHours() !== h) return "";
-        return '<button class="cal-chip" data-act="cal-open" data-uid="' + esc(ev.uid || "") + '" data-cal="' + esc(ev.calendar_id || "") + '" data-color="' + calColor(ev.calendar) + '">' + esc(ev.summary || "Untitled event") + "</button>";
-      }).join("");
-      body += '<div class="cal-slot" data-act="cal-slot" data-day="' + calDay(day) + '" data-hour="' + h + '">' + chips + "</div>";
-    }
-    body += "</div>";
+    lines += '<div class="cal-hour"><span class="gutter">' + (h === 0 ? "" : h) + "</span>";
+    for (const day of days) lines += '<div class="cal-slot" data-act="cal-slot" data-day="' + calDay(day) + '" data-hour="' + h + '"></div>';
+    lines += "</div>";
   }
-  return head + allday + body + "</div>";
+  let columns = '<div class="cal-cols' + cols + '">';
+  for (const day of days) {
+    const placed = [];
+    for (const ev of calEvents()) {
+      if (ev.all_day || !calOn(day, ev)) continue;
+      const box = calSpanPx(day, ev);
+      if (box) placed.push(Object.assign({ ev }, box));
+    }
+    columns += '<div class="cal-col">';
+    for (const it of calColumns(placed)) {
+      const ev = it.ev;
+      columns += '<button class="cal-block" data-act="cal-open" data-uid="' + esc(ev.uid || "") + '" data-cal="' + esc(ev.calendar_id || "") + '" data-color="' + calColor(ev.calendar) + '" data-top="' + it.top + '" data-h="' + it.h + '" data-col="' + it.col + '" data-cols="' + it.cols + '">' + esc(ev.summary || "Untitled event") + "</button>";
+    }
+    columns += "</div>";
+  }
+  return head + allday + '<div class="cal-hours scroll" id="cal-hours"><div class="cal-hours-body">' + lines + columns + "</div></div></div>";
 }
 
 function calAgenda() {
-  if (typeof agenda === "function") return agenda();
-  return "";
+  const events = calEvents().slice().sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  if (!events.length) return '<div class="empty"><div class="big-ic">' + I("cal") + '</div><div class="ttl">Nothing in this span</div><p class="muted">Events from calendars on this server show here.</p></div>';
+  let h = "";
+  let last = "";
+  for (const ev of events) {
+    const start = calParse(ev.start);
+    const end = calParse(ev.end);
+    const day = start ? start.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }) : "Undated";
+    if (day !== last) {
+      if (last) h += "</div>";
+      h += '<div class="hd"><span class="t">' + esc(day) + '</span></div><div class="boxed">';
+      last = day;
+    }
+    const when = ev.all_day ? "All day" : (start ? start.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "") + (end ? " – " + end.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "");
+    h += '<button class="item calev" data-act="cal-open" data-uid="' + esc(ev.uid || "") + '" data-cal="' + esc(ev.calendar_id || "") + '"><span class="dot" data-color="' + calColor(ev.calendar) + '"></span><span class="grow"><span class="ttl ell block">' + esc(ev.summary || "Untitled event") + '</span><span class="sub ell block">' + esc([when, calName(ev.calendar)].filter(Boolean).join(" · ")) + "</span></span></button>";
+  }
+  return h + "</div>";
 }
 
 function calGrid() {
@@ -203,8 +338,11 @@ function calEditor() {
   const cals = (S.cal && S.cal.calendars) || [];
   const opts = cals.map((c, i) => '<option value="' + esc(c.id || "") + '"' + (c.id === e.calendar ? " selected" : "") + ">" + esc(c.name || "Calendar") + "</option>").join("");
   const ropts = repeats.filter((r) => r.id !== "custom").map((r) => '<option value="' + r.id + '"' + (r.id === e.repeat ? " selected" : "") + ">" + esc(r.label) + "</option>").join("");
-  const ask = CAL.ask ? '<div class="row"><span class="grow"></span><button class="btn danger" data-act="cal-delete" data-scope="one">This Event</button><button class="btn danger" data-act="cal-delete" data-scope="all">All Events</button><button class="btn ghost" data-act="cal-ask-no">Keep It</button></div>' : "";
-  return '<form class="cal-edit card" data-cal="edit" onsubmit="return false"><h3>' + esc(e.uid ? "Event" : ((CAL.face && CAL.face.new_event) || "New Event")) + '</h3>'
+  const face = CAL.face || {};
+  const scope = e.scope || (e.repeats ? "one" : "all");
+  const choice = e.repeats ? '<div class="row cal-scope"><span class="muted">' + esc(face.change || "Change") + '</span><button type="button" class="btn" data-act="cal-scope" data-scope="one" aria-pressed="' + (scope === "one") + '">' + esc(face.this_event || "This Event") + '</button><button type="button" class="btn" data-act="cal-scope" data-scope="all" aria-pressed="' + (scope === "all") + '">' + esc(face.all_repeats || "All Repeats") + "</button></div>" : "";
+  const ask = CAL.ask ? '<div class="row"><span class="grow"></span><button class="btn danger" data-act="cal-delete" data-scope="one">' + esc(face.this_event || "This Event") + '</button><button class="btn danger" data-act="cal-delete" data-scope="all">' + esc(face.all_repeats || "All Repeats") + '</button><button class="btn ghost" data-act="cal-ask-no">' + esc(face.keep || "Keep It") + "</button></div>" : "";
+  return '<form class="cal-edit card" data-cal="edit" onsubmit="return false"><h3>' + esc(e.uid ? "Event" : (face.new_event || "New Event")) + "</h3>" + choice
     + '<label class="field"><span>Title</span><input name="summary" value="' + esc(e.summary || "") + '" required></label>'
     + '<label class="field"><span>Location</span><input name="location" value="' + esc(e.location || "") + '"></label>'
     + '<label class="check"><input type="checkbox" name="all_day"' + (e.all_day ? " checked" : "") + "> All day</label>"
@@ -218,20 +356,34 @@ function calEditor() {
     + '<button type="button" class="btn accent" data-act="cal-save">Save</button></div>' + ask + "</form>";
 }
 
+function calSettings() {
+  if (!CAL.settings || guest()) return "";
+  return '<div class="cal-sheet">' + calAccounts() + "</div>";
+}
+
 function calScreen() {
   const wide = S.wide;
-  const main = calToolbar() + '<div class="cal-grid">' + calGrid() + "</div>" + calEditor() + calAccounts();
-  if (!wide) return bar("Calendar", calTitle()) + offlineBanner() + '<div class="scroll cal-app">' + main + "</div>";
-  return '<div class="cal-wide">' + calSidebar() + '<section class="cal-main scroll">' + main + "</section></div>";
+  const main = calToolbar() + '<div class="cal-grid">' + calGrid() + "</div>" + calEditor() + calSettings();
+  if (!wide) return bar("Calendar", calTitle()) + offlineBanner() + '<div class="scroll cal-app">' + main + calFootHtml() + "</div>";
+  return '<div class="cal-wide">' + calSidebar() + '<section class="cal-main">' + main + "</section></div>";
+}
+
+function calLocal(raw, allDay) {
+  if (allDay) return (raw || "").slice(0, 10);
+  const d = calParse(raw);
+  if (!d) return (raw || "").slice(0, 16);
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + p(d.getHours()) + ":" + p(d.getMinutes());
 }
 
 function calOpen(uid, id) {
   const ev = calEvents().find((e) => e.uid === uid && (e.calendar_id || "") === id) || calEvents().find((e) => e.uid === uid);
   if (!ev) return;
-  const start = ev.all_day ? (ev.start || "").slice(0, 10) : (ev.start || "").slice(0, 16);
-  const end = ev.all_day ? (ev.end || "").slice(0, 10) : (ev.end || "").slice(0, 16);
-  CAL.editor = { uid: ev.uid, calendar: ev.calendar_id, summary: ev.summary, location: ev.location, description: ev.description, all_day: ev.all_day, start, end, zone: ev.zone || "", repeat: ev.repeat || "never", repeats: ev.repeats, original: start };
+  const start = calLocal(ev.start, ev.all_day);
+  const end = calLocal(ev.end, ev.all_day);
+  CAL.editor = { uid: ev.uid, calendar: ev.calendar_id, summary: ev.summary, location: ev.location, description: ev.description, all_day: ev.all_day, start, end, zone: ev.zone || "", repeat: ev.repeat || "never", repeats: ev.repeats, scope: ev.repeats ? "one" : "all", original: start };
   CAL.ask = null;
+  CAL.settings = false;
   draw();
 }
 
@@ -257,7 +409,7 @@ async function calSave() {
   }
   const e = CAL.editor || {};
   data.rule = e.rule;
-  data.scope = e.repeats ? "all" : "";
+  data.scope = e.repeats ? (e.scope || "one") : "";
   try {
     if (e.uid) await api("PUT", "/api/v1/calendar/events/" + encodeURIComponent(e.calendar || data.calendar) + "/" + encodeURIComponent(e.uid), data);
     else await api("POST", "/api/v1/calendar/events", data);
@@ -309,6 +461,12 @@ function calClick(act, el) {
     CAL.ask = null;
     return draw();
   }
+  if (act === "cal-scope") {
+    if (CAL.editor) CAL.editor.scope = el.dataset.scope;
+    const row = el.parentElement;
+    if (row) for (const b of row.querySelectorAll("[data-act=cal-scope]")) b.setAttribute("aria-pressed", b === el ? "true" : "false");
+    return;
+  }
   if (act === "cal-save") return calSave();
   if (act === "cal-ask") {
     CAL.ask = true;
@@ -320,7 +478,61 @@ function calClick(act, el) {
   }
   if (act === "cal-delete") return calDelete(el.dataset.scope || "all");
   if (act === "cal-sync") {
-    return api("POST", "/api/v1/calendar/sync", {}).then(() => loadCalView()).then(draw, (err) => toast(err.message));
+    CAL.syncing = true;
+    draw();
+    return api("POST", "/api/v1/calendar/sync", {}).then(() => loadCalView()).then(() => {
+      CAL.syncing = false;
+      draw();
+    }, (err) => {
+      CAL.syncing = false;
+      toast(err.message);
+      draw();
+    });
   }
+  if (act === "cal-settings") {
+    CAL.settings = true;
+    CAL.editor = null;
+    return draw();
+  }
+  if (act === "cal-settings-close") {
+    CAL.settings = false;
+    return draw();
+  }
+  if (act === "cal-toggle") return calToggle(el.dataset.id || "");
   return false;
+}
+
+function calToggle(id) {
+  if (!id) return;
+  const hidden = calHidden().filter((x) => x !== id);
+  if (!calHidden().includes(id)) hidden.push(id);
+  return setWeb("cal_hidden", hidden.join(",")).then(draw, (err) => toast(err.message));
+}
+
+function calPaint() {
+  const hour = calHourPx();
+  const body = app.querySelector(".cal-hours-body");
+  if (body) body.style.setProperty("--cal-hour", hour + "px");
+  for (const el of app.querySelectorAll(".cal-block, .cal-box.on")) if (el.dataset.color) el.style.background = el.dataset.color;
+  for (const el of app.querySelectorAll(".cal-box:not(.on)")) {
+    if (!el.dataset.color) continue;
+    el.style.borderColor = el.dataset.color;
+    el.style.background = "transparent";
+  }
+  for (const el of app.querySelectorAll(".cal-block")) {
+    const n = +el.dataset.cols || 1;
+    const col = +el.dataset.col || 0;
+    el.style.top = (+el.dataset.top || 0) + "px";
+    el.style.height = Math.max(+el.dataset.h || 22, 22) + "px";
+    el.style.left = "calc(" + (col / n) * 100 + "% + 1px)";
+    el.style.width = "calc(" + 100 / n + "% - 2px)";
+  }
+  const box = document.getElementById("cal-hours");
+  if (!box || CAL.view === "month" || CAL.view === "agenda") return;
+  const key = CAL.view + ":" + calDay(calSpan().from);
+  if (CAL.scrolled === key) return;
+  const block = box.querySelector(".cal-block");
+  if (block && box.clientHeight > 0 && box.scrollHeight > box.clientHeight + 8) box.scrollTop = Math.max(0, block.offsetTop - hour);
+  else if (block) block.scrollIntoView({ block: "center" });
+  CAL.scrolled = key;
 }

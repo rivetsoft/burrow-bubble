@@ -529,7 +529,7 @@ function calAccounts() {
   if (!box || guest()) return "";
   const accounts = box.accounts || [];
   let h = '<div class="card cal-accounts"><div class="pad">';
-  h += '<div class="row"><span class="ttl">Accounts</span><span class="grow"></span><button class="btn ghost small" data-act="cal-add">' + (S.calAdd ? "Cancel" : "Add CalDAV Account") + "</button></div>";
+  h += '<div class="row"><span class="ttl">Accounts</span><span class="grow"></span>' + (typeof CAL !== "undefined" && CAL.settings ? '<button class="btn ghost small" data-act="cal-settings-close">Close</button>' : "") + '<button class="btn ghost small" data-act="cal-add">' + (S.calAdd ? "Cancel" : "Add CalDAV Account") + "</button></div>";
   if (!accounts.length) h += '<p class="muted">No accounts yet. Move one from Rivet Calendar on a paired computer, or add a CalDAV account here.</p>';
   for (const a of accounts) {
     const who = a.user ? a.name + " · " + a.user : a.name;
@@ -982,6 +982,7 @@ function draw() {
   app.dataset.view = view;
   // Each calendar's color, set here since the page's policy allows no inline styles.
   for (const dot of app.querySelectorAll(".dot[data-color], .cal-chip[data-color]")) if (dot.dataset.color) dot.style.background = dot.dataset.color;
+  if (typeof calPaint === "function") calPaint();
   rvPaint();
   hmFit();
 
@@ -2309,7 +2310,7 @@ app.addEventListener("click", async (e) => {
     S.calAdd = false;
     return draw();
   }
-  if (act === "cal-save") return saveCalAccount();
+  if (act === "cal-save") return el.closest('[data-cal="edit"]') ? calSave() : saveCalAccount();
   if (act === "cal-sign") return startCalSignIn();
   if (act === "cal-ask-remove") {
     S.calRemove = el.dataset.id;

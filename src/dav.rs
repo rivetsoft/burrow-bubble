@@ -903,7 +903,7 @@ async fn agenda(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Result<
     let (mut calendars, mut events) = (Vec::new(), Vec::new());
     for (store, by) in &stores {
         let first = calendars.len();
-        calendars.extend(store.calendars.iter().map(|c| json!({ "name": c.name, "color": c.color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")), "shared_by": by })));
+        calendars.extend(store.calendars.iter().map(|c| json!({ "id": c.id, "name": c.name, "color": c.color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")), "account": c.account, "shared_by": by })));
         events.extend(store.occurrences(from, to, &[]).iter().filter_map(|o| {
             let ev = store.event(o)?;
             if ev.cancelled() {
@@ -1310,7 +1310,7 @@ mod tests {
         assert!(s == 207 && body.contains("standup-1.ics"), "{body}");
         let since = token_of(&body);
         let (_, _, agenda) = call(&addr, "GET", "/api/v1/calendar?from=2026-12-01&days=7", &[("Authorization", &sam)], None);
-        assert_eq!(agenda["calendars"], json!([{ "name": "Work", "color": null, "shared_by": "Aaron" }]));
+        assert_eq!(agenda["calendars"], json!([{ "id": "work", "name": "Work", "color": null, "account": null, "shared_by": "Aaron" }]));
         assert_eq!(agenda["events"][0]["summary"], "Standup");
 
         // To read: no changes, each refused with a plain message.
