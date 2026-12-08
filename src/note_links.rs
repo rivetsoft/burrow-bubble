@@ -196,39 +196,34 @@ pub(crate) fn moved(db: &rusqlite::Connection, instance: &str, vault: &str, from
     Ok(())
 }
 
-/// What the Share panel says about the server's address: whether it's https, and whether people
-/// outside this network can reach it.
-pub(crate) fn address(headers: &HeaderMap) -> (String, bool, bool) {
+/// The server's address as this request reached it, and whether anyone but this computer can
+/// open a link made from it: not when it's localhost or a loopback address.
+pub(crate) fn address(headers: &HeaderMap) -> (String, bool) {
     let origin = crate::agents::origin(headers);
-    let https = origin.starts_with("https://");
     let host = origin.split_once("://").map_or(origin.as_str(), |(_, h)| h);
-    (origin.clone(), https, public_host(host))
+    let outside = !only_here(host);
+    (origin, outside)
 }
 
-/// Whether a host (with its port, if any) is reachable from the internet as far as its name or
-/// address tells: not a private, loopback or link-local address, not a name with no dot, and not
-/// a name only a home or a tailnet resolves.
-pub(crate) fn public_host(host: &str) -> bool {
-    let bare = match host.strip_prefix('[') {
+/// Whether a host (with its port, if any) names this computer only.
+fn only_here(host: &str) -> bool {
+    let bare = bare_host(host);
+    match bare.parse::<IpAddr>() {
+        Ok(ip) => ip.to_canonical().is_loopback() || ip.is_unspecified(),
+        Err(_) => {
+            let name = bare.trim_end_matches('.').to_ascii_lowercase();
+            name == "localhost" || name.ends_with(".localhost")
+        }
+    }
+}
+
+/// A host without its port or an IPv6 address's brackets.
+fn bare_host(host: &str) -> &str {
+    match host.strip_prefix('[') {
         Some(rest) => rest.split(']').next().unwrap_or(rest),
         None if host.matches(':').count() == 1 => host.split(':').next().unwrap_or(host),
         None => host,
-    };
-    if let Ok(ip) = bare.parse::<IpAddr>() {
-        return match ip.to_canonical() {
-            IpAddr::V4(v) => {
-                let o = v.octets();
-                !(v.is_private() || v.is_loopback() || v.is_link_local() || v.is_unspecified() || v.is_broadcast() || v.is_documentation() || (o[0] == 100 && (64..128).contains(&o[1])))
-            }
-            IpAddr::V6(v) => {
-                let s = v.segments()[0];
-                !(v.is_loopback() || v.is_unspecified() || (s & 0xfe00) == 0xfc00 || (s & 0xffc0) == 0xfe80)
-            }
-        };
     }
-    let name = bare.trim_end_matches('.').to_ascii_lowercase();
-    const INSIDE: [&str; 10] = [".local", ".lan", ".home", ".home.arpa", ".internal", ".localhost", ".ts.net", ".intranet", ".corp", ".private"];
-    name.contains('.') && !INSIDE.iter().any(|s| name.ends_with(s))
 }
 
 pub fn routes() -> Router<App> {
@@ -244,10 +239,10 @@ fn with_url(mut link: Value, origin: &str) -> Value {
 /// device may make links.
 async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Response, Error> {
     let by = session(&app.cloud, &headers)?;
-    let (origin, https, public) = address(&headers);
+    let (origin, outside) = address(&headers);
     let links: Vec<Value> = lock_cloud(&app.cloud).note_links(&by, now())?.into_iter().map(|l| with_url(l, &origin)).collect();
     let may = by.instance.is_some() && by.scope == Scope::Full;
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(json!({ "links": links, "address": { "https": https, "public": public }, "may_share": may }))).into_response())
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(json!({ "links": links, "address": { "outside": outside }, "may_share": may }))).into_response())
 }
 
 /// Shares a note by link ("vault", "path", "days"), or changes how long its link works.
@@ -623,7 +618,7 @@ mod tests {
         // Nothing shared yet: the list is empty and the person's computer may share.
         let (s, _, got) = call(&addr, "GET", "/api/v1/note-links", &auth, None);
         assert_eq!((s, &got["links"], &got["may_share"]), (200, &json!([]), &json!(true)));
-        assert_eq!(got["address"], json!({ "https": false, "public": false }), "127.0.0.1 over plain http");
+        assert_eq!(got["address"], json!({ "outside": false }), "127.0.0.1 is this computer only");
 
         // Share the trip for 7 days, then the packing list.
         let (s, _, trip) = call(&addr, "POST", "/api/v1/note-links", &auth, Some(json!({ "vault": "Work", "path": "Plans/Trip.md", "days": 7 })));
@@ -776,10 +771,12 @@ mod tests {
     }
 
     #[test]
-    fn public_addresses() {
-        assert!(public_host("cloud.example.org") && public_host("8.8.8.8:80") && public_host("[2001:4860::1]:8443"));
-        for host in ["localhost:8080", "127.0.0.1", "192.168.5.151:8080", "10.0.0.2", "172.20.1.1", "100.101.102.103", "[::1]:8080", "[fd12::1]", "nas", "cloud.local", "box.lan", "rivet.tail1234.ts.net", "server.home.arpa"] {
-            assert!(!public_host(host), "{host}");
+    fn addresses_only_this_computer_reaches() {
+        for host in ["localhost:8080", "LOCALHOST.", "notes.localhost", "127.0.0.1", "127.1.2.3:80", "[::1]:8080", "0.0.0.0", "[::ffff:127.0.0.1]"] {
+            assert!(only_here(host), "{host}");
+        }
+        for host in ["192.168.5.151:8080", "box.lan", "rivet.tail1234.ts.net", "cloud.example.org", "[fd12::1]"] {
+            assert!(!only_here(host), "{host}");
         }
     }
 

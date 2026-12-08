@@ -61,6 +61,8 @@ function lkClose() {
   if (back) back.focus();
 }
 
+const LK_HERE = "Only this computer can open this server's address";
+
 function lkDate(at) {
   return new Date(at * 1000).toLocaleDateString([], { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
@@ -72,17 +74,15 @@ function lkDraw() {
   let h = '<div class="lk-top"><h2 id="lk-h">Share note</h2><button type="button" class="btn ghost icon" data-lk="close" aria-label="Close" title="Close">' + I("close") + "</button></div>";
   h += '<p class="muted lk-note ell">' + esc(LK.note.title) + "</p>";
   if (!LK.data && !LK.error) return (LK.panel.innerHTML = h + '<div class="empty"><div class="spin"></div></div>');
-  h += '<div class="setrow"><div class="grow"><div class="ttl">Share by link</div><div class="sub">Anyone with the link can read this note, but not change it.</div></div><button type="button" class="switch" role="switch" data-lk="toggle" aria-checked="' + on + '" aria-label="Share by link"' + (LK.busy ? " disabled" : "") + "><span></span></button></div>";
+  const here = !on && LK.data && LK.data.address && LK.data.address.outside === false;
+  const why = here ? ' title="' + LK_HERE + '"' : "";
+  h += '<div class="setrow"' + why + '><div class="grow"><div class="ttl">Share by link</div><div class="sub">Anyone with the link can read it</div></div><button type="button" class="switch" role="switch" data-lk="toggle" aria-checked="' + on + '" aria-label="Share by link"' + (LK.busy || here ? " disabled" : "") + "><span></span></button></div>";
   if (on) {
     h += '<div class="lk-url"><input class="input" id="lk-url" readonly value="' + esc(link.url) + '" aria-label="Link"><button type="button" class="btn accent" data-lk="copy">' + I(LK.copied ? "check" : "copy") + (LK.copied ? "Copied" : "Copy Link") + "</button></div>";
     const days = link.expires == null ? 0 : null;
     h += '<label class="field lk-days"><span>Link expires</span><select class="input" id="lk-days"' + (LK.busy ? " disabled" : "") + ">" + LK_DAYS.map(([d, label]) => '<option value="' + d + '"' + (d === days ? " selected" : "") + ">" + label + "</option>").join("") + (days == null ? '<option value="" selected hidden>' + esc(lkDate(link.expires)) + "</option>" : "") + "</select></label>";
-    if (link.expires != null) h += '<p class="hint">Stops working ' + esc(lkDate(link.expires)) + ".</p>";
-    h += '<div class="lk-new"><button type="button" class="btn ghost" data-lk="regenerate"' + (LK.busy ? " disabled" : "") + ">" + I("refresh") + 'New Link</button><p class="hint">The old link stops working.</p></div>';
+    h += '<div class="lk-new"><button type="button" class="btn ghost" data-lk="regenerate" title="The old link stops working"' + (LK.busy ? " disabled" : "") + ">" + I("refresh") + "New Link</button></div>";
   }
-  const a = LK.data && LK.data.address;
-  if (a && !a.https) h += '<div class="banner lk-warn" role="note">' + I("warn") + '<div class="grow">This server\'s address doesn\'t use https, so the note can be read on its way to whoever opens it. Set up https before sharing.</div></div>';
-  else if (a && !a.public) h += '<div class="banner lk-warn" role="note">' + I("warn") + '<div class="grow">Only devices that can reach this server\'s address, such as those on your network, can open the link.</div></div>';
   if (LK.error) h += '<p class="lk-error" role="alert">' + esc(LK.error) + "</p>";
   const focus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.lk || document.activeElement.id : "";
   LK.panel.innerHTML = h;

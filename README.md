@@ -355,12 +355,13 @@ Stop Sharing.
   expires or makes a new one; their phone lists links and turns them off. A guest, whose vaults are
   all someone else's, can't share by link, and Rivet memories can't be shared. Moving a note in the
   web app takes its link along; renaming it in Rivet Notes deletes the old file, so its link stops.
-- **The address.** The link uses the address the device reached the server at. When that isn't
-  https, or is one only your network reaches (a private or Tailscale address, a `.local` name), the
-  Share panel says so. Anyone with the link can read the note; passwords on links are a later
-  change.
-- **API.** `GET /api/v1/note-links` (the person's links, the address's `https` and `public`, and
-  `may_share`), `POST /api/v1/note-links` (`vault`, `path`, `days`: 0, 1, 7 or 30),
+- **The address.** The link uses the address the device reached the server at, so use https: over
+  plain http the note can be read on its way to whoever opens it, and a private or Tailscale
+  address (or a `.local` name) only reaches devices on that network. At `localhost` or a loopback
+  address, only the server's own computer could open the link, so the Share panel's switch is off.
+  Anyone with the link can read the note; passwords on links are a later change.
+- **API.** `GET /api/v1/note-links` (the person's links, `address.outside`: whether anyone but the
+  server's own computer can open them, and `may_share`), `POST /api/v1/note-links` (`vault`, `path`, `days`: 0, 1, 7 or 30),
   `PATCH /api/v1/note-links/ID` (`days`, or `regenerate: true`) and `DELETE /api/v1/note-links/ID`.
 
 ## AI agents
