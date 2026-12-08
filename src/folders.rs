@@ -76,6 +76,7 @@ pub async fn move_files(State(app): State<App>, headers: HeaderMap, Path(at): Pa
         if notes::delete_file(&cloud, &t.instance, &t.vault, &p, v, &t.who.device)?.is_err() {
             return Err(Error::Conflict(format!("{p} changed on another device while it moved, so it's kept in both places.")));
         }
+        crate::note_links::moved(cloud.db(), &t.instance, &t.vault, &p, &n)?;
         moved.push(json!({ "from": p, "to": n }));
     }
     Ok(Json(json!({ "moved": moved })))

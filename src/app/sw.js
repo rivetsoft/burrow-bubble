@@ -6,7 +6,7 @@
 // It also shows the server's notifications, and opens the conversation one is about, or the
 // board at the late card one names.
 const VERSION = "__VERSION__";
-const SHELL = ["./", "look.js", "qr.js", "schemes.js", "prefs.js", "computer-tools.js", "composio.js", "start.js", "riveting.js", "screen.js", "routines.js", "models.js", "todos.js", "board.js", "home.js", "tree.js", "conflicts.js", "contacts.js", "calendar.js", "md.js", "editor.js", "app.js", "app.css", "manifest.webmanifest", "icon.svg", "icon-192.png", "apple-touch-icon.png"];
+const SHELL = ["./", "look.js", "qr.js", "schemes.js", "prefs.js", "computer-tools.js", "composio.js", "start.js", "riveting.js", "screen.js", "routines.js", "models.js", "todos.js", "board.js", "home.js", "tree.js", "conflicts.js", "contacts.js", "calendar.js", "md.js", "editor.js", "links.js", "app.js", "app.css", "manifest.webmanifest", "icon.svg", "icon-192.png", "apple-touch-icon.png"];
 
 // Home's picture: from the server whenever it answers, so one the server no longer gives this
 // person (removed, or someone else is signed in) leaves the cache; the kept one only when the

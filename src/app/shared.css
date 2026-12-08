@@ -1,0 +1,80 @@
+/* A note shared by link, on a page of its own (note_links.rs): the web app's Modern look, light or
+   dark as the reader's device prefers (?theme=light or dark picks one), and nothing to load but
+   this file and the note's pictures. */
+:root {
+  --font: "Inter", "Cantarell", "Noto Sans", system-ui, sans-serif;
+  --mono: "Space Mono", "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+  --accent: #d53f8c; --on-accent: #fff;
+  --view: #ffffff; --chrome: #eaeaec; --faint: #f3f3f5;
+  --fg: #2a2a2a; --strong: #111; --weak: #727272; --line: #dcdce0;
+  --tint: rgba(213, 63, 140, .10); --link: #b8306f;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --view: #242424; --chrome: #303030; --faint: #2b2b2b;
+    --fg: #d6d6d6; --strong: #f2f2f2; --weak: #8e8e8e; --line: #3d3d3d;
+    --tint: rgba(213, 63, 140, .16); --link: #f08fbd;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --view: #242424; --chrome: #303030; --faint: #2b2b2b;
+  --fg: #d6d6d6; --strong: #f2f2f2; --weak: #8e8e8e; --line: #3d3d3d;
+  --tint: rgba(213, 63, 140, .16); --link: #f08fbd;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { background: var(--chrome); -webkit-text-size-adjust: 100%; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; font: 16px/1.6 var(--font); color: var(--fg); -webkit-font-smoothing: antialiased; }
+a { color: var(--link); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.page { flex: 1; width: 100%; max-width: 760px; margin: 0 auto; padding: 32px 20px 12px; }
+.note, .notice { background: var(--view); border-radius: 14px; padding: 32px 40px 36px; overflow-wrap: anywhere; }
+.note > header { margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+h1, h2, h3, h4, h5, h6 { color: var(--strong); font-weight: 650; line-height: 1.3; margin: 1.1em 0 .4em; }
+h1 { font-size: 30px; margin: 0; }
+h2 { font-size: 24px; } h3 { font-size: 20px; } h4, h5, h6 { font-size: 17px; }
+.note > header + * { margin-top: 0; }
+.when { margin: 6px 0 0; font-size: 13px; color: var(--weak); }
+p { margin: 0 0 .9em; }
+strong { color: var(--strong); }
+code { font-family: var(--mono); font-size: .88em; background: var(--faint); border-radius: 4px; padding: 1px 4px; }
+pre { margin: 0 0 1em; padding: 12px 14px; background: var(--faint); border-radius: 10px; overflow-x: auto; line-height: 1.5; }
+pre code { padding: 0; background: none; font-size: 13.5px; white-space: pre; }
+blockquote { margin: 0 0 1em; padding: 2px 0 2px 14px; border-left: 3px solid var(--accent); color: var(--weak); }
+blockquote > :last-child { margin-bottom: 0; }
+hr { border: 0; height: 1px; background: var(--line); margin: 20px 0; }
+img { display: block; max-width: 100%; height: auto; max-height: 70vh; margin: 8px 0; border-radius: 6px; }
+.tag { color: var(--link); background: var(--tint); border-radius: 4px; padding: 0 3px; }
+.list { list-style: none; margin: 0 0 1em; padding: 0; }
+.list li { display: flex; gap: 8px; align-items: baseline; padding: 1px 0; }
+.list .d1 { padding-left: 24px; } .list .d2 { padding-left: 48px; } .list .d3 { padding-left: 72px; } .list .d4 { padding-left: 96px; } .list .d5 { padding-left: 120px; }
+.list .bul { flex: none; width: 14px; color: var(--link); }
+.list .bul::before { content: "\2022"; }
+.list .num { flex: none; min-width: 14px; color: var(--link); font-variant-numeric: tabular-nums; }
+.list .box { flex: none; align-self: flex-start; position: relative; width: 18px; height: 18px; margin-top: 4px; border: 1.5px solid var(--weak); border-radius: 4px; }
+.list .box.x { background: var(--accent); border-color: var(--accent); }
+.list .box.x::after { content: ""; position: absolute; left: 5px; top: 1px; width: 5px; height: 10px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.list .box.half::after { content: ""; position: absolute; left: 3px; right: 3px; top: 6.5px; height: 2px; background: var(--weak); }
+.list .done .it { color: var(--weak); text-decoration: line-through; }
+.table { overflow-x: auto; margin: 0 0 1em; }
+table { border-collapse: collapse; font-size: 15px; }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+th { background: var(--faint); color: var(--strong); font-weight: 600; }
+.notice h1 { font-size: 22px; margin-bottom: 8px; }
+.notice p { margin: 0; color: var(--weak); }
+.foot { padding: 14px 20px 24px; padding-bottom: max(24px, env(safe-area-inset-bottom)); text-align: center; font-size: 13px; color: var(--weak); }
+@media (max-width: 600px) {
+  html { background: var(--view); }
+  .page { padding: 0; }
+  .foot { border-top: 1px solid var(--line); margin: 0 18px; padding-left: 0; padding-right: 0; }
+  .note, .notice { border-radius: 0; padding: 22px 18px 26px; }
+  h1 { font-size: 25px; }
+  h2 { font-size: 21px; } h3 { font-size: 18px; }
+  .list .d1 { padding-left: 16px; } .list .d2 { padding-left: 32px; } .list .d3 { padding-left: 48px; } .list .d4 { padding-left: 64px; } .list .d5 { padding-left: 80px; }
+}
+@media print {
+  html, .note { background: none; }
+  .foot { padding-top: 0; }
+}

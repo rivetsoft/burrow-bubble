@@ -268,6 +268,19 @@ pub const MIGRATIONS: &[&str] = &[
     );",
     // 15: whether a device's notifications tell it when a card on the board is late.
     "ALTER TABLE push ADD COLUMN late INTEGER NOT NULL DEFAULT 1;",
+    // 16: notes shared by link (note_links.rs). Each a note in a vault, by its place, with the
+    // token its link carries and when it stops working (NULL: when it's turned off).
+    "CREATE TABLE note_links (
+        id TEXT PRIMARY KEY,
+        token TEXT NOT NULL UNIQUE,
+        by_person TEXT NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+        instance TEXT NOT NULL,
+        vault TEXT NOT NULL,
+        path TEXT NOT NULL,
+        created INTEGER NOT NULL,
+        expires INTEGER,
+        UNIQUE (instance, vault, path)
+    );",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {

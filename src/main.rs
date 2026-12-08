@@ -26,6 +26,7 @@ mod http;
 mod integrations;
 mod look;
 mod mcp;
+mod note_links;
 mod notes;
 mod people;
 mod picture;

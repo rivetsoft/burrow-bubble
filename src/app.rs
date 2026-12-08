@@ -20,6 +20,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("app.js", "text/javascript; charset=utf-8", include_bytes!("app/app.js")),
     ("md.js", "text/javascript; charset=utf-8", include_bytes!("app/md.js")),
     ("editor.js", "text/javascript; charset=utf-8", include_bytes!("app/editor.js")),
+    ("links.js", "text/javascript; charset=utf-8", include_bytes!("app/links.js")),
     ("prefs.js", "text/javascript; charset=utf-8", include_bytes!("app/prefs.js")),
     ("computer-tools.js", "text/javascript; charset=utf-8", include_bytes!("app/computer-tools.js")),
     ("composio.js", "text/javascript; charset=utf-8", include_bytes!("app/composio.js")),
@@ -38,6 +39,8 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("calendar.js", "text/javascript; charset=utf-8", include_bytes!("app/calendar.js")),
     ("qr.js", "text/javascript; charset=utf-8", include_bytes!("app/qr.js")),
     ("app.css", "text/css; charset=utf-8", include_bytes!("app/app.css")),
+    // The look of a note shared by link, on its own page (note_links.rs).
+    ("shared.css", "text/css; charset=utf-8", include_bytes!("app/shared.css")),
     ("sw.js", "text/javascript; charset=utf-8", include_bytes!("app/sw.js")),
     ("manifest.webmanifest", "application/manifest+json", include_bytes!("app/manifest.webmanifest")),
     ("icon.svg", "image/svg+xml", include_bytes!("../data/rivet-cloud.svg")),

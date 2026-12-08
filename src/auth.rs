@@ -239,6 +239,8 @@ pub struct Cloud {
     /// Told each time a file in a vault changes: the instance, the vault and its new version.
     /// The notes' event stream passes it on to the devices that can see that vault.
     pub(crate) notes_changed: tokio::sync::broadcast::Sender<(String, String, i64)>,
+    /// Requests to notes shared by link this minute, which are limited per address.
+    pub(crate) link_hits: crate::note_links::Hits,
 }
 
 impl Cloud {
@@ -256,6 +258,7 @@ impl Cloud {
             password_misses: Default::default(),
             shares_ended: tokio::sync::watch::Sender::new(()),
             notes_changed: tokio::sync::broadcast::channel(256).0,
+            link_hits: Default::default(),
         };
         if !cloud.has_owner().map_err(|e| format!("{e:?}"))? {
             cloud.new_setup_code(now, false);

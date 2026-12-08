@@ -446,6 +446,8 @@ async fn list(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap
     let dir = vault_dir(&cloud.data, &instance, &vault);
     let mut stmt = db.prepare("SELECT path, version, modified, size FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0 AND path LIKE '%.md' ORDER BY modified DESC, path LIMIT ?3")?;
     let rows: Vec<(String, i64, i64, i64)> = stmt.query_map(params![instance, vault, MAX_LISTED as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_, _>>()?;
+    // The person's own notes say which are shared by link, for the list's Shared marker.
+    let linked = if who.instance.as_deref() == Some(instance.as_str()) { cloud.linked_in(&instance, &vault, now())? } else { HashMap::new() };
     let mut notes = Vec::new();
     for (path, v, modified, size) in rows {
         let text = std::fs::read_to_string(dir.join(&path)).unwrap_or_default();
@@ -460,6 +462,9 @@ async fn list(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap
         let mut note = json!({ "path": path, "version": v, "modified": modified, "size": size, "title": title, "snippet": snippet, "tags": tags, "open_tasks": open_tasks });
         if with_tasks {
             note["tasks"] = Value::Array(task_lines(&text));
+        }
+        if linked.contains_key(&path) {
+            note["link"] = json!(true);
         }
         notes.push(note);
     }
@@ -504,7 +509,7 @@ async fn read(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap
 }
 
 /// A picture's type by its file's ending, as Rivet Notes takes them into a vault.
-fn picture_kind(path: &str) -> Option<&'static str> {
+pub(crate) fn picture_kind(path: &str) -> Option<&'static str> {
     let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
     Some(match ext.as_str() {
         "png" => "image/png",

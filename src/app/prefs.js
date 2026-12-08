@@ -577,6 +577,13 @@ PAGES.shares = async (box) => {
     const acts = [btn(other === "edit" ? widen : "Make It Read Only", "ghost", () => act(() => api("PATCH", "/api/v1/shares/" + s.id, { access: other }))), btn("Stop Sharing", "ghost", () => act(() => api("DELETE", "/api/v1/shares/" + s.id)))];
     rows.push(row(shareIcon(s), shareName(s), null, "Shared with " + s.person.name + " · they " + ACCESS_WORDS[s.kind][s.access] + limit, s.kind === "room" ? shows(s).concat(acts) : acts));
   }
+  // Notes shared by link: anyone with the link reads them, so each says which and offers to stop.
+  const links = guest() ? null : await api("GET", "/api/v1/note-links").catch(() => null);
+  for (const l of (links && links.links) || []) {
+    const until = l.expires ? " · until " + new Date(l.expires * 1000).toLocaleDateString([], { month: "short", day: "numeric" }) : "";
+    const copy = btn("Copy Link", "ghost", () => (navigator.clipboard ? navigator.clipboard.writeText(l.url).then(() => toast("Link copied."), () => toast(l.url)) : toast(l.url)));
+    rows.push(row("link", l.title, null, l.vault + " · " + (l.gone ? "the note was deleted, so the link opens nothing" : "anyone with the link can read it") + until, [copy, btn("Stop Sharing", "ghost", () => act(() => api("DELETE", "/api/v1/note-links/" + encodeURIComponent(l.id))))]));
+  }
   for (const v of got.invites) rows.push(inviteRow(Object.assign({}, v, { by: me.person.name }), "Invite to " + shareName(v.share) + (v.name ? " for " + v.name : "")));
   const text = got.can_share
     ? vaults.length || rooms.length || calendars.length || books.length || groups.length ? "Share a vault, a room, a calendar, an address book or a bookmark group with someone. Stop sharing and their access ends at once." : "Turn on sync for a vault in Rivet Notes, make a room in Rivets, or add a calendar or bookmarks, and you can share it from here."

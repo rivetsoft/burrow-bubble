@@ -57,6 +57,7 @@ const ICONS = {
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5z"/>',
   share: '<circle cx="6.5" cy="12" r="2.5"/><circle cx="17.5" cy="6" r="2.5"/><circle cx="17.5" cy="18" r="2.5"/><path d="M8.7 10.8l6.6-3.6M8.7 13.2l6.6 3.6"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/>',
   // The note editor's formatting bar.
   bold: '<path d="M7 4.5h6a3.75 3.75 0 010 7.5H7zM7 12h7a3.75 3.75 0 010 7.5H7z"/>',
   task: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12.5l3 3 5-6"/>',
@@ -1675,7 +1676,7 @@ function noteRows(notes) {
     const folder = n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : "";
     const line = [folder, n.snippet].filter(Boolean).join(" · ") || (tags ? "" : "Empty");
     const open = S.wide && S.note && S.note.vault === S.vault && S.note.path === n.path;
-    h += '<button class="nrow" data-act="note" data-path="' + esc(n.path) + '" aria-current="' + Boolean(open) + '">' + I("note", "sm") + '<span class="nbody"><span class="nline"><span class="ttl ell">' + esc(n.title) + "</span>" + (n.open_tasks ? '<span class="ntasks" title="' + (n.open_tasks === 1 ? "1 open todo" : n.open_tasks + " open todos") + '">' + I("check", "sm") + n.open_tasks + "</span>" : "") + cfMark(n.path) + '</span><span class="sub ell">' + (tags ? '<span class="ntag">' + esc(tags) + "</span> " : "") + esc(cfSub(n.path) || line) + "</span></span></button>";
+    h += '<button class="nrow" data-act="note" data-path="' + esc(n.path) + '" aria-current="' + Boolean(open) + '">' + I("note", "sm") + '<span class="nbody"><span class="nline"><span class="ttl ell">' + esc(n.title) + "</span>" + (n.open_tasks ? '<span class="ntasks" title="' + (n.open_tasks === 1 ? "1 open todo" : n.open_tasks + " open todos") + '">' + I("check", "sm") + n.open_tasks + "</span>" : "") + lkChip(n) + cfMark(n.path) + '</span><span class="sub ell">' + (tags ? '<span class="ntag">' + esc(tags) + "</span> " : "") + esc(cfSub(n.path) || line) + "</span></span></button>";
   }
   return h + '</div><div class="gap"></div>';
 }
@@ -2296,6 +2297,7 @@ app.addEventListener("click", async (e) => {
     return loadNotes().then(draw, () => draw());
   }
   if (act === "note-new") return newNote();
+  if (act === "note-share") return lkOpen();
   if (act.startsWith("cal-") && act !== "cal-add" && act !== "cal-own" && act !== "cal-save" && act !== "cal-sign" && act !== "cal-ask-remove" && act !== "cal-keep" && act !== "cal-remove") {
     const handled = calClick(act, el);
     if (handled !== false) return;

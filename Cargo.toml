@@ -38,6 +38,8 @@ chrono = "0.4.45"
 rivet-marks = { path = "../../crates/rivet-marks" }
 # Notes: the merge for a note changed on two devices, conflict copies' names and comparing them.
 rivet-merge = { path = "../../crates/rivet-merge" }
+# Shared notes' page: Markdown read as Rivet Notes reads it.
+rivet-md = { path = "../../crates/rivet-md" }
 # Integrations: the same catalog, records and tool server as Riveting on a computer.
 rivet-integrations = { path = "../../crates/rivet-integrations" }
 # Home's own picture in the web app: read as a PNG, JPEG or WebP, made smaller and kept as a JPEG

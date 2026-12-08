@@ -328,6 +328,41 @@ The web app's Notes lists shared vaults under Shared with me in its vault menu, 
 room's Rivets will answer on the room owner's provider sign-ins, and the Share screen will say so
 before anything is shared.
 
+## Notes shared by link
+
+A note in one of your own vaults can have a link anyone can open to read it, with no Rivet Cloud
+of their own. Share Note in the note's header (the web app) or Share… on its right-click menu
+(Rivet Notes, for a vault that syncs) turns it on; the panel copies the link, sets when it expires
+(never, or in 1, 7 or 30 days), makes a new link so the old one stops working, and turns it off.
+Notes shared by link are marked Shared in the notes list, and Preferences, Shares lists them with
+Stop Sharing.
+
+- **The page** is `/s/TOKEN`, where TOKEN is 32 random bytes as hex, kept in the database as it is
+  so the owner can copy the link again. It shows the note's title, when it was last saved and its
+  text, drawn on the server from the Markdown with Rivet Notes' parser (`rivet-md`), in the web
+  app's Modern look, light or dark as the reader's device prefers, with "Shared from Rivet Cloud"
+  under it. Nothing else of the owner's is on it: no name, no vault, no other notes. Its content
+  policy lets it load only its stylesheet and the note's pictures, and every text is escaped.
+- **What it shows** is the note as it's saved now, read on each visit. Pictures the note embeds
+  from its vault are served through the link (`/s/TOKEN/file?path=…`), and only those. A link to
+  another note opens that note's page when it's shared by link too, and is plain text when it
+  isn't. Pictures from other sites are left out, so opening the page tells no one else.
+- **Kept private.** Pages and pictures say `noindex, nofollow, noarchive` (header and meta tag),
+  send no Referer, are never cached and can't be framed. Each address may make 120 requests a
+  minute to shared pages, and the whole server answers 3000. A link that was turned off, expired,
+  or whose note was deleted answers 404 with a page saying so.
+- **Who.** Only a paired computer of the person whose vault it is makes a link, changes when it
+  expires or makes a new one; their phone lists links and turns them off. A guest, whose vaults are
+  all someone else's, can't share by link, and Rivet memories can't be shared. Moving a note in the
+  web app takes its link along; renaming it in Rivet Notes deletes the old file, so its link stops.
+- **The address.** The link uses the address the device reached the server at. When that isn't
+  https, or is one only your network reaches (a private or Tailscale address, a `.local` name), the
+  Share panel says so. Anyone with the link can read the note; passwords on links are a later
+  change.
+- **API.** `GET /api/v1/note-links` (the person's links, the address's `https` and `public`, and
+  `may_share`), `POST /api/v1/note-links` (`vault`, `path`, `days`: 0, 1, 7 or 30),
+  `PATCH /api/v1/note-links/ID` (`days`, or `regenerate: true`) and `DELETE /api/v1/note-links/ID`.
+
 ## AI agents
 
 The server is an MCP server at `/mcp` (MCP's Streamable HTTP transport), so an AI agent such as

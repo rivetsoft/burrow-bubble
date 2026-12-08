@@ -1198,7 +1198,7 @@ function edScreen() {
   // while writing, and a pencil in the header starts writing.
   const inline = !edTouch();
   const write = ro ? '<span class="chip">To read</span>' : inline ? "" : '<button type="button" class="btn ghost icon tall" data-ed="write" aria-label="Edit Note" title="Edit Note">' + I("edit") + "</button>";
-  const head = '<header class="top">' + back + '<h1 class="titles" id="ed-title"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(edFolder(n)) + '</span></h1>' + (n.gone ? "" : '<span class="edstate" id="ed-state" role="status"></span>' + write) + "</header>";
+  const head = '<header class="top">' + back + '<h1 class="titles" id="ed-title"><span class="ell">' + esc(noteTitle(n)) + '</span><span class="muted ell">' + esc(edFolder(n)) + '</span></h1>' + (n.gone ? "" : '<span class="edstate" id="ed-state" role="status"></span>' + (lkMay(n.vault) ? '<button type="button" class="btn ghost icon tall" data-act="note-share" aria-label="Share Note" title="Share Note" aria-haspopup="dialog">' + I("share") + "</button>" : "") + write) + "</header>";
   // Deleted on another device while it was open here, with nothing typed that would bring it back.
   if (n.gone) return head + offlineBanner() + '<div class="scroll" id="note"><div class="empty" id="ed-gone"><div class="big-ic">' + I("note") + '</div><div class="ttl">This note was deleted</div><p class="muted">' + esc(n.gone.by || "Another device") + " deleted it, and it's in the server's trash for 30 days.</p></div></div>";
   if (n.text == null) return head + offlineBanner() + '<div class="scroll" id="note"><div class="empty"><div class="spin"></div></div></div>';

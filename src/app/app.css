@@ -2097,3 +2097,22 @@ button.hm-th:hover { background: var(--faint); }
   .cal-bar { flex-wrap: wrap; }
   .cal-title { order: -1; flex-basis: 100%; }
 }
+
+/* Share by link (links.js): the panel over the note, and the Shared marker in the notes list. The
+   panel sits over the note's formatting bar too. */
+.sheet-wrap.lk-wrap { z-index: 55; }
+.lk-panel .lk-top { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+.lk-panel .lk-top h2 { flex: 1; margin: 0; font-size: calc(18px * var(--ts)); color: var(--strong); }
+.lk-panel .lk-note { margin: 0 0 8px; }
+.lk-panel .setrow { padding: 12px 0; }
+.lk-panel .lk-url { display: flex; gap: 8px; align-items: center; margin: 6px 0 14px; }
+.lk-panel .lk-url .input { flex: 1; min-width: 0; font-family: var(--mono); font-size: calc(13px * var(--ts)); }
+.lk-panel .lk-url .btn { flex: none; min-height: 44px; }
+.lk-panel .lk-days { margin-top: 4px; }
+.lk-panel .lk-new { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 16px; }
+.lk-panel .lk-new .hint { margin: 0; }
+.lk-panel .lk-warn { margin: 18px 0 0; border: 0; border-radius: var(--r-md); }
+.lk-panel .lk-error { color: var(--bad); margin: 14px 0 0; font-size: calc(14px * var(--ts)); }
+.nshared { height: 18px; padding: 0 6px; gap: 3px; font-size: calc(11px * var(--ts)); }
+.nshared .i { width: 12px; height: 12px; }
+body:has(.lk-wrap) #toast { z-index: 56; }
