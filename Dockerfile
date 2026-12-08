@@ -10,8 +10,18 @@ FROM rust:1-slim-trixie AS build
 WORKDIR /src
 COPY . .
 # The cache mounts keep crates and compiled dependencies between builds on the same machine.
+# Rivet's Google and Microsoft client IDs are compiled into the program when the build is given
+# them as secret mounts. They are not written into a layer, and the finished image has them only
+# inside the program, the same way a desktop release does. A local build:
+#   docker build --secret id=RIVET_GOOGLE_CLIENT_ID,env=RIVET_GOOGLE_CLIENT_ID ...
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
+    --mount=type=secret,id=RIVET_GOOGLE_CLIENT_ID,required=false \
+    --mount=type=secret,id=RIVET_GOOGLE_CLIENT_SECRET,required=false \
+    --mount=type=secret,id=RIVET_MICROSOFT_CLIENT_ID,required=false \
+    RIVET_GOOGLE_CLIENT_ID="$(cat /run/secrets/RIVET_GOOGLE_CLIENT_ID 2>/dev/null || true)" \
+    RIVET_GOOGLE_CLIENT_SECRET="$(cat /run/secrets/RIVET_GOOGLE_CLIENT_SECRET 2>/dev/null || true)" \
+    RIVET_MICROSOFT_CLIENT_ID="$(cat /run/secrets/RIVET_MICROSOFT_CLIENT_ID 2>/dev/null || true)" \
     cargo build --release --locked -p rivet-cloud && \
     cp target/release/rivet-cloud /usr/local/bin/rivet-cloud
 
