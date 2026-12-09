@@ -47,3 +47,20 @@ rivet-integrations = { path = "../../crates/rivet-integrations" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # HTTP through curl and URL encoding, for signing in to Activepieces from the web app.
 rivet-accounts = { path = "../../crates/rivet-accounts" }
+
+# What the rivet command knows about this app (docs/cli.md).
+[package.metadata.rivet]
+id = "cloud"
+name = "Rivet Cloud"
+program = "rivet-cloud"
+icon = "rivet-cloud"
+desktop = "rivet-cloud.desktop"
+launcher = false
+kind = "server"
+aliases = ["rivet-cloud"]
+
+[package.metadata.rivet.release]
+channel = "alpha"
+tag = "rivet-cloud-v"
+dist = "rivet-cloud"
+held = true
