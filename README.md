@@ -79,7 +79,7 @@ Burrow Bubble is a CalDAV and CardDAV server at `/dav`, with `/.well-known/calda
 `/.well-known/carddav` leading there, so most apps find it from the server's address alone. It
 starts you with one calendar (Personal) and one address book (Contacts); apps can add more.
 
-- **Rivet Calendar** on a paired computer: Add a Burrow Bubble Account in the calendars' + menu. It
+- **Rivet Calendar** on a paired computer: Add a Burrow Bubble Account… in the Accounts menu. It
   signs in as that computer, so there's no password, and syncs both ways like any CalDAV account. A
   computer that isn't paired yet can be paired there with a code. Right-click a Google, Microsoft
   or CalDAV calendar and choose Move to Burrow Bubble to hand that account to the server. The server
@@ -150,8 +150,8 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
 
 ## Notes
 
-- **Rivet Notes** on a computer: on the Vaults page of Preferences, pair the computer with a code
-  (if it isn't yet) and turn on Sync with Burrow Bubble for each vault you want on the server. The
+- **Rivet Notes** on a computer: on the Burrow Bubble page of Preferences, pair the computer with
+  a code (if it isn't yet), turn on Sync vaults and tick each vault you want on the server. The
   server keeps it under the vault's folder name; another computer with a vault of the same name
   joins it. While the window is open, it syncs a few seconds after each save and every few
   seconds. Turning it off leaves every file here and on the server.
@@ -251,8 +251,8 @@ its next sync.
 
 ## Settings
 
-Rivet Notes, Rivet Edit and Rivet Terminal each have a Sync settings with Burrow Bubble switch in
-their Preferences (Vaults, Window and Behavior), with pairing beside it when the computer isn't
+Rivet Notes, Rivet Edit and Rivet Terminal each have a Sync settings switch on the Burrow Bubble
+page of their Preferences, with pairing beside it when the computer isn't
 paired yet. Each app lists the settings that make sense on another computer (its look, fonts,
 color scheme, keys and editor choices) and only those are sent. Window sizes, vaults, folders,
 recent files and the shell to run stay on each computer. Each setting is kept with the time it
@@ -345,9 +345,7 @@ what's shared with them and their own activity, nothing else.
   the server, so removing one, or one leaving, is immediate.
 - **Activity** says who shared with whom, never what.
 
-The web app's Notes lists shared vaults under Shared with me in its vault menu, to read or change as shared. When rooms can be shared, a shared
-room's Rivets will answer on the room owner's provider sign-ins, and the Share screen will say so
-before anything is shared.
+The web app's Notes lists shared vaults under Shared with me in its vault menu, to read or change as shared.
 
 ## Notes shared by link
 
@@ -486,8 +484,9 @@ and tools, and Advanced need a browser paired as a computer. Riveting's Files
 view isn't here yet (the server offers the files in a Rivet's computer, and only Riveting shows them so far), and cards move only as the
 Rivets move them, as in Riveting.
 
-**Preferences** has a page for each part of the server: Apps, Devices, People, Shares, Providers,
-Calendars and contacts, Start page, AI agents, Activity, Look and About. The owner and admins see
+**Preferences** has a page for each part of the server: Look, Devices, Apps, Todos, Calendars and
+contacts, Start page, Shares, Providers, Integrations, AI access, People, Computers (the owner
+only), Activity and About. The owner and admins see
 everyone on People with their limits; a teammate sees their own Burrow Bubble. A guest sees only
 Devices, People, Shares, Activity, Look and About, and only Notes among the apps, with Rivets too
 once a room is shared with them.
