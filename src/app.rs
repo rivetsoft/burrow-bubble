@@ -1,4 +1,4 @@
-//! Rivet Cloud's web app: an installable app the server serves at /app/, and at /, /pair,
+//! Burrow Bubble's web app: an installable app the server serves at /app/, and at /, /pair,
 //! /approve and /join for a browser. It sets the server up, pairs a browser or a phone with a
 //! code, and then reads and writes through the same API and event stream as the window, so what
 //! a device may do is what its token allows. A wide window gets a ribbon of apps and
@@ -43,7 +43,8 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("shared.css", "text/css; charset=utf-8", include_bytes!("app/shared.css")),
     ("sw.js", "text/javascript; charset=utf-8", include_bytes!("app/sw.js")),
     ("manifest.webmanifest", "application/manifest+json", include_bytes!("app/manifest.webmanifest")),
-    ("icon.svg", "image/svg+xml", include_bytes!("../data/rivet-cloud.svg")),
+    ("icon.svg", "image/svg+xml", include_bytes!("app/favicon.svg")),
+    ("favicon.ico", "image/x-icon", include_bytes!("app/favicon.ico")),
     ("icon-192.png", "image/png", include_bytes!("app/icon-192.png")),
     ("icon-512.png", "image/png", include_bytes!("app/icon-512.png")),
     ("icon-maskable-512.png", "image/png", include_bytes!("app/icon-maskable-512.png")),

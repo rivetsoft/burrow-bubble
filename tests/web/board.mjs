@@ -22,9 +22,9 @@
 // With BOARD_SHOTS=FOLDER it also saves the board, an open card, a Needs you card and New Card,
 // on a phone and wide, light and dark. Due days are set from today, so no check hangs on a date.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/board.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/board.mjs [target/debug/burrow-bubble]
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -38,9 +38,9 @@ const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
 const shots = process.env.BOARD_SHOTS ? path.resolve(process.env.BOARD_SHOTS) : "";
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-board-"));
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-board-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 
@@ -219,7 +219,7 @@ async function main() {
   // A page on the board: the wide window's Board view, or the phone's Board screen.
   const open = async (size, tok, theme = "light", init) => {
     const ctx = await browser.newContext(Object.assign({ colorScheme: theme }, sizes[size]));
-    await ctx.addCookies([{ name: "rivet_cloud", value: tok, url: base }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: tok, url: base }]);
     if (init) await init(ctx);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push(size + ": page error " + e.message));

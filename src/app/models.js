@@ -5,7 +5,7 @@
 // The model under the pointer, or the one in use on a phone, gets a card with its reasoning level
 // and a favorite button. A pick is the Rivet's own model from its next message on.
 
-const FAVORITES = "rivet-cloud-favorite-models";
+const FAVORITES = "burrow-bubble-favorite-models";
 const LEVELS = [["", "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]];
 // The app's element; app.js names it `app`, but loads after this file.
 const mpRoot = document.getElementById("app");

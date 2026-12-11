@@ -9,9 +9,9 @@
 
 // When each conversation was last open on this device, to tell which have a new reply:
 // { start, at: { conv: seconds } }. A conversation never opened here counts from start.
-const SEEN = "rivet-cloud-seen";
+const SEEN = "burrow-bubble-seen";
 // The shares this device has already shown as new, by id.
-const SHARES_SEEN = "rivet-cloud-shares-seen";
+const SHARES_SEEN = "burrow-bubble-shares-seen";
 
 const HM = { data: null, engines: null, seen: null, shares: null, kept: false };
 // Reads what this device keeps, once.
@@ -75,10 +75,10 @@ const hmMarkRows = () => ({ 3: 1, 5: 2, 8: 4 })[hmN()];
 function hmOptions(el) {
   const b = el.getBoundingClientRect();
   const set = (n) => {
-    const all = recall("rivet-cloud-options") || {};
+    const all = recall("burrow-bubble-options") || {};
     if (n === 5) delete all.home_rows;
     else all.home_rows = String(n);
-    remember("rivet-cloud-options", Object.keys(all).length ? all : null);
+    remember("burrow-bubble-options", Object.keys(all).length ? all : null);
     RivetLook.apply();
     sendLook();
     draw();
@@ -251,7 +251,7 @@ function homeScreen() {
   // Rivet is in this greeting because Aaron asked for him here (2026-12-03).
   const head = '<header class="hm-hello"><div class="hm-mascot"><img src="bots/e9dee5.svg" alt=""></div><div class="grow"><div class="tdate">' + WEEKDAYS[now.getDay()] + " " + now.getDate() + " " + MONTHS[now.getMonth()] + '</div><h1 class="tbig">' + esc(hello) + '</h1></div><button class="btn ghost icon" data-act="hm-options" title="Home Options" aria-label="Home Options" aria-haspopup="menu">' + I("more") + "</button></header>";
   const page = (body) => '<div class="hm">' + offlineBanner() + '<div class="scroll" id="home"><div class="hm-wrap">' + head + body + "</div></div></div>";
-  if (!HM.data) return page('<div class="empty">' + (S.online ? '<div class="spin"></div>' : '<p class="muted">Home shows again once Rivet Cloud answers.</p>') + "</div>");
+  if (!HM.data) return page('<div class="empty">' + (S.online ? '<div class="spin"></div>' : '<p class="muted">Home shows again once Burrow Bubble answers.</p>') + "</div>");
 
   const waiting = hmWaiting();
   const todos = shown("todos") ? hmTodos() : [], due = todos.filter((t) => !t.done), late = due.filter((t) => t.due < tdToday()).length;

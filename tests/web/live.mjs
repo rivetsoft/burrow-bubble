@@ -14,9 +14,9 @@
 // - the board follows too: a card added, moved or deleted on another device shows on an open board
 //   in a wide window and on a phone, and a guest's board of a shared room follows with no notes.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/live.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/live.mjs [target/debug/burrow-bubble]
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -28,8 +28,8 @@ import { freePort } from "./port.mjs";
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-live-"));
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-live-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 
@@ -148,7 +148,7 @@ async function main() {
   };
   const open = async (size, tok, note) => {
     const ctx = await browser.newContext(sizes[size]);
-    await ctx.addCookies([{ name: "rivet_cloud", value: tok, url: base }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: tok, url: base }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push(size + ": page error " + e.message));
     // Every page the client loads: a note that follows the server never loads one again.
@@ -404,7 +404,7 @@ async function main() {
     const ana = (await call("POST", "/api/v1/join", null, { code: invite.code, name: "Ana", device: "Phone" })).token;
     const board = async (size, tok, go) => {
       const ctx = await browser.newContext(sizes[size]);
-      await ctx.addCookies([{ name: "rivet_cloud", value: tok, url: base }]);
+      await ctx.addCookies([{ name: "burrow_bubble", value: tok, url: base }]);
       const page = await ctx.newPage();
       page.on("pageerror", (e) => failures.push(size + " board: page error " + e.message));
       await page.goto(base + "/");

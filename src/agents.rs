@@ -64,7 +64,7 @@ pub fn with_cors(mut res: Response) -> Response {
 
 async fn resource_metadata(headers: HeaderMap) -> Response {
     let o = origin(&headers);
-    with_cors(Json(json!({ "resource": format!("{o}/mcp"), "authorization_servers": [o], "bearer_methods_supported": ["header"], "scopes_supported": RIGHTS, "resource_name": "Rivet Cloud" })).into_response())
+    with_cors(Json(json!({ "resource": format!("{o}/mcp"), "authorization_servers": [o], "bearer_methods_supported": ["header"], "scopes_supported": RIGHTS, "resource_name": "Burrow Bubble" })).into_response())
 }
 
 async fn server_metadata(headers: HeaderMap) -> Response {
@@ -166,7 +166,7 @@ async fn authorize(State(app): State<App>, uri: Uri) -> Response {
     let checked = ask_of(&lock_cloud(&app.cloud), &form(&query));
     match checked {
         Ok(_) => (StatusCode::FOUND, [(header::LOCATION, format!("/approve?{query}")), (header::CACHE_CONTROL, "no-store".to_string())]).into_response(),
-        Err(why) => (StatusCode::BAD_REQUEST, [(header::CACHE_CONTROL, "no-store")], Html(format!("<!doctype html><meta charset=utf-8><title>Rivet Cloud</title><p style=\"font:16px system-ui;margin:3em auto;max-width:32em\">{}</p>", why.replace('<', "&lt;")))).into_response(),
+        Err(why) => (StatusCode::BAD_REQUEST, [(header::CACHE_CONTROL, "no-store")], Html(format!("<!doctype html><meta charset=utf-8><title>Burrow Bubble</title><p style=\"font:16px system-ui;margin:3em auto;max-width:32em\">{}</p>", why.replace('<', "&lt;")))).into_response(),
     }
 }
 

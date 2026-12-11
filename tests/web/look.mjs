@@ -5,7 +5,7 @@
 // Starts a scratch server from the built binary with a little of everything, a second computer
 // and a phone, then:
 //   1. picks a palette, an accent, a surface and a tint in Look and checks the page's colors;
-//   2. sends desktop colors as a paired computer would (rivet-cloud-client's request) and checks
+//   2. sends desktop colors as a paired computer would (burrow-bubble-client's request) and checks
 //      "Follow NAME's Desktop" appears, recolors the page, and recolors it again, with no
 //      reload, when the colors change, on a wide screen and a phone at once;
 //   3. checks a change on one device shows on the other, and not on one keeping its own look;
@@ -16,11 +16,11 @@
 //      checks what each does and that it reaches the phone, then walks the views with each
 //      alone and all together.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/look.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/look.mjs [target/debug/burrow-bubble]
 //
-// RIVET_CLOUD_LOOK_SHOTS=FOLDER also saves a picture of each view in each palette there.
+// BURROW_BUBBLE_LOOK_SHOTS=FOLDER also saves a picture of each view in each palette there.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -34,9 +34,9 @@ const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
-const shots = process.env.RIVET_CLOUD_LOOK_SHOTS || "";
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-look-"));
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
+const shots = process.env.BURROW_BUBBLE_LOOK_SHOTS || "";
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-look-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 
@@ -78,7 +78,7 @@ async function seed() {
   const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   await call("POST", "/api/v1/notes", token, { name: "Work" });
   const put = (p, text) => call("PUT", "/api/v1/notes/Work/file?path=" + encodeURIComponent(p) + "&base=0", token, text, "text/plain");
-  await put("Plans/Launch.md", "# Launch\n\nThe site goes live with `rivet-cloud serve`, and [the checklist](https://example.com) is nearly done.\n\n## Before Friday\n\n- [ ] Book the venue #task due:" + day(0) + " priority:high\n- [ ] Send invites #task #people due:" + day(4) + " priority:medium\n- [ ] Order the cake #task due:" + day(-1) + "\n- [x] Pick a date #task\n\n> Keep it small this year.\n");
+  await put("Plans/Launch.md", "# Launch\n\nThe site goes live with `burrow-bubble serve`, and [the checklist](https://example.com) is nearly done.\n\n## Before Friday\n\n- [ ] Book the venue #task due:" + day(0) + " priority:high\n- [ ] Send invites #task #people due:" + day(4) + " priority:medium\n- [ ] Order the cake #task due:" + day(-1) + "\n- [x] Pick a date #task\n\n> Keep it small this year.\n");
   await put("Ideas.md", "# Ideas\n\nA calendar view for todos.\n");
   const nova = await call("POST", "/api/v1/riveting/rivets", token, { name: "Nova", title: "Travel", model: "claude" });
   await call("POST", "/api/v1/riveting/rivets", token, { name: "Ada", title: "Invites", model: "claude" });
@@ -169,7 +169,7 @@ async function main() {
   if (shots) fs.mkdirSync(shots, { recursive: true });
   const open = async (who, vw, vh, init) => {
     const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, colorScheme: "dark" });
-    await ctx.addCookies([{ name: "rivet_cloud", value: who, url: base }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: who, url: base }]);
     if (init) await ctx.addInitScript(init.fn, init.arg);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push("page error: " + e.message));
@@ -314,7 +314,7 @@ async function main() {
   const data = (page, k) => page.evaluate((k) => document.documentElement.dataset[k] || "", k);
   const css = (page, sel, prop) => page.evaluate(([sel, prop]) => getComputedStyle(document.querySelector(sel))[prop], [sel, prop]);
   // What's kept of the options, in one order.
-  const kept = (page) => page.evaluate(() => { const o = JSON.parse(localStorage.getItem("rivet-cloud-options") || "null"); return o ? JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]])) : ""; });
+  const kept = (page) => page.evaluate(() => { const o = JSON.parse(localStorage.getItem("burrow-bubble-options") || "null"); return o ? JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]])) : ""; });
   expect("no option chosen: nothing kept", await kept(wide), "");
   expect("no option chosen: no attribute", (await wide.evaluate(() => Object.keys(document.documentElement.dataset).sort().join(","))), "look,theme");
   expect("no option chosen: the usual text size", await css(wide, "body", "fontSize"), "15px");
@@ -395,10 +395,10 @@ async function main() {
       for (const [name, colors, mode] of looks) {
         const page = await open(token, vw, vh, {
           fn: ([colors, style, mode]) => {
-            localStorage.setItem("rivet-cloud-look-own", "true");
-            localStorage.setItem("rivet-cloud-colors", JSON.stringify(colors));
-            localStorage.setItem("rivet-cloud-look", style);
-            if (mode) localStorage.setItem("rivet-cloud-theme", mode);
+            localStorage.setItem("burrow-bubble-look-own", "true");
+            localStorage.setItem("burrow-bubble-colors", JSON.stringify(colors));
+            localStorage.setItem("burrow-bubble-look", style);
+            if (mode) localStorage.setItem("burrow-bubble-theme", mode);
           },
           arg: [colors, style, mode || ""],
         });
@@ -473,10 +473,10 @@ async function main() {
     for (const [name, options, style, view, colors] of sets) {
       const page = await open(token, vw, vh, {
         fn: ([options, style, colors]) => {
-          localStorage.setItem("rivet-cloud-look-own", "true");
-          localStorage.setItem("rivet-cloud-look", style);
-          localStorage.setItem("rivet-cloud-options", JSON.stringify(options));
-          if (colors) localStorage.setItem("rivet-cloud-colors", JSON.stringify(colors));
+          localStorage.setItem("burrow-bubble-look-own", "true");
+          localStorage.setItem("burrow-bubble-look", style);
+          localStorage.setItem("burrow-bubble-options", JSON.stringify(options));
+          if (colors) localStorage.setItem("burrow-bubble-colors", JSON.stringify(colors));
         },
         arg: [options, style, colors || nord],
       });

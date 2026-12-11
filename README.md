@@ -1,6 +1,6 @@
-<img src="data/rivet-cloud.svg" width="96" alt="Rivet Cloud icon">
+<img src="data/burrow-bubble.svg" width="96" alt="Burrow Bubble icon">
 
-# Rivet Cloud
+# Burrow Bubble
 
 The Rivet server you host yourself, on a VPS, a box at home or a Coolify host. **Early alpha**:
 held back from release, and built from source.
@@ -8,13 +8,31 @@ held back from release, and built from source.
 It sets up the server's owner, pairs your computers and phones with a short code, and keeps a
 token for each device that you can forget at any time. Your Rivets can live on it: the server runs
 their providers, so they keep working with your laptop shut. Riveting moves your Rivets there from
-Preferences, Rivet Cloud, and shows them from the server; `riveting say --server` and the API reach
-them too. In a browser, the server's own address opens Rivet Cloud's web app: your Rivets, board,
+Preferences, Burrow Bubble, and shows them from the server; `riveting say --server` and the API reach
+them too. In a browser, the server's own address opens Burrow Bubble's web app: your Rivets, board,
 notes, calendar and bookmarks, with Preferences for the server. On your phone, the same app at
 `/app/` installs to the home screen.
 
-No Rivet app needs Rivet Cloud, and none connects to one unless you add a server. Rivetsoft
-doesn't run Rivet Cloud for anyone; it's yours to run, free, with nothing held back.
+No Rivet app needs Burrow Bubble, and none connects to one unless you add a server. Rivetsoft
+doesn't run Burrow Bubble for anyone; it's yours to run, free, with nothing held back.
+
+## Coming from Rivet Cloud
+
+Burrow Bubble was called Rivet Cloud until December 2026. A server and the computers paired with it
+carry on as they were:
+
+- **The image** is `ghcr.io/rivetsoft/burrow-bubble:edge`. For one release the same image is also
+  published as `ghcr.io/rivetsoft/rivet-cloud:edge`, so switch the image name before then.
+- **Settings** are `BURROW_BUBBLE_*` now. For one release each `RIVET_CLOUD_*` setting still
+  works, and the server's log names the ones in use when it starts; rename them, keeping their
+  values. The compose files read the old names too, so `BURROW_BUBBLE_SECRET_KEY` keeps the key
+  you had.
+- **Your data** stays where it is: keep the `rivet-cloud-data` volume, which the compose files
+  still use. On its first start the server renames `rivet-cloud.db` to `burrow-bubble.db`.
+  Without `--data`, an existing `~/.local/share/rivet-cloud` is still used.
+- **Computers** move their pairing from `~/.config/rivet-cloud` to `~/.config/burrow-bubble`, and
+  their token to the keyring entry for Burrow Bubble, the first time an app reaches the server.
+  Browsers and phones stay signed in.
 
 ## What's here, and what isn't yet
 
@@ -32,9 +50,9 @@ Here now:
 - **Devices.** Each device has its own token, and the server keeps only its digest. A phone can do
   less than a computer: it can't pair other devices or forget them. Forgetting a device ends its
   token at once. Your last computer can't be forgotten, because only a computer can pair others.
-- **Locked out.** If you can't reach a paired computer, run `rivet-cloud reset-owner-pairing` where
-  the server runs (`docker exec CONTAINER rivet-cloud reset-owner-pairing`, or `docker compose exec
-  rivet-cloud rivet-cloud reset-owner-pairing`). It prints a code that pairs a new computer as
+- **Locked out.** If you can't reach a paired computer, run `burrow-bubble reset-owner-pairing` where
+  the server runs (`docker exec CONTAINER burrow-bubble reset-owner-pairing`, or `docker compose exec
+  burrow-bubble burrow-bubble reset-owner-pairing`). It prints a code that pairs a new computer as
   yours for 10 minutes, and your other devices stay paired.
 - **`/health`**, for Docker's health check and for you.
 - **Rivets on the server.** The same Rivets, chats, rooms, hand-offs, board and memory as Riveting
@@ -57,16 +75,16 @@ Not yet: calendars and contacts don't have free/busy or invitations between peop
 
 ## Calendars and contacts
 
-Rivet Cloud is a CalDAV and CardDAV server at `/dav`, with `/.well-known/caldav` and
+Burrow Bubble is a CalDAV and CardDAV server at `/dav`, with `/.well-known/caldav` and
 `/.well-known/carddav` leading there, so most apps find it from the server's address alone. It
 starts you with one calendar (Personal) and one address book (Contacts); apps can add more.
 
-- **Rivet Calendar** on a paired computer: Add a Rivet Cloud Account in the calendars' + menu. It
+- **Rivet Calendar** on a paired computer: Add a Burrow Bubble Account in the calendars' + menu. It
   signs in as that computer, so there's no password, and syncs both ways like any CalDAV account. A
   computer that isn't paired yet can be paired there with a code. Right-click a Google, Microsoft
-  or CalDAV calendar and choose Move to Rivet Cloud to hand that account to the server. The server
+  or CalDAV calendar and choose Move to Burrow Bubble to hand that account to the server. The server
   then syncs it itself, even when Rivet Calendar isn't open. The sign-in is sealed with
-  `RIVET_CLOUD_SECRET_KEY`, the same key as integration keys, so the server can't keep one until
+  `BURROW_BUBBLE_SECRET_KEY`, the same key as integration keys, so the server can't keep one until
   that is set. Rivet's own Google and Microsoft sign-in comes back to the computer, not to the
   server, so a sign-in started on the web page works only with your own client that lists the
   server's address. A server build without Rivet's client IDs can refresh an account that was
@@ -130,7 +148,7 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
 ## Notes
 
 - **Rivet Notes** on a computer: on the Vaults page of Preferences, pair the computer with a code
-  (if it isn't yet) and turn on Sync with Rivet Cloud for each vault you want on the server. The
+  (if it isn't yet) and turn on Sync with Burrow Bubble for each vault you want on the server. The
   server keeps it under the vault's folder name; another computer with a vault of the same name
   joins it. While the window is open, it syncs a few seconds after each save and every few
   seconds. Turning it off leaves every file here and on the server.
@@ -147,7 +165,7 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
   the device for each vault. Search still looks through the whole vault. In a wide window the open
   note sits beside the list; on a phone it opens on its own, with Back to the list. A browser paired as a computer can make a new vault (New Vault, in the vault menu); it's kept
   on the server, and Rivet Notes on a computer joins it once a vault of the same name there has
-  Sync with Rivet Cloud on. It keeps the last lists and notes it saw, and a save made with no
+  Sync with Burrow Bubble on. It keeps the last lists and notes it saw, and a save made with no
   connection waits until the server answers.
 - **The web app's note editor** (`src/app/editor.js`): one surface that styles the Markdown as you
   type, as Rivet Notes does, with each line's marks shown only on the line being edited. The text
@@ -209,7 +227,7 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
   memories, with a note for each Rivet's and each room's memory (`rivets/ID.md`, `rooms/ID.md`).
   It is the Rivets' own memory folder (`instances/ID/riveting/memory/`), not a copy, so a Rivet
   reads a change on its next turn. A paired computer changes it, in the web app or by turning on
-  Sync with Rivet Cloud for a vault named Rivet memories in Rivet Notes; a phone reads it. The
+  Sync with Burrow Bubble for a vault named Rivet memories in Rivet Notes; a phone reads it. The
   server takes in what the Rivets wrote before every read, and makes each change on the thread
   the Rivets keep their memories on, so a Rivet adding a line while you edit another is merged
   like any note. A change past a memory's 4 KB is refused (keep it shorter and save again), and so
@@ -230,7 +248,7 @@ its next sync.
 
 ## Settings
 
-Rivet Notes, Rivet Edit and Rivet Terminal each have a Sync settings with Rivet Cloud switch in
+Rivet Notes, Rivet Edit and Rivet Terminal each have a Sync settings with Burrow Bubble switch in
 their Preferences (Vaults, Window and Behavior), with pairing beside it when the computer isn't
 paired yet. Each app lists the settings that make sense on another computer (its look, fonts,
 color scheme, keys and editor choices) and only those are sent. Window sizes, vaults, folders,
@@ -245,7 +263,7 @@ its first-run guide was seen. Those follow you to every device, phones included.
 
 ## Teammates
 
-A household or a small team can share one server, each with a Rivet Cloud of their own: Rivets,
+A household or a small team can share one server, each with a Burrow Bubble of their own: Rivets,
 chats, notes, calendars, bookmarks, settings and devices, kept apart. In Preferences, People, the
 owner, or an admin, chooses Invite a Teammate, sets limits and sends the link (or reads out its
 eight-letter code, entered at `/join`). The invite works once, for 1 to 7 days, and the device the
@@ -266,7 +284,7 @@ teammate joins on becomes their first computer.
 - **Activity.** Who did what in the last 90 days (devices, invites, people, access), never what
   anyone wrote. A teammate sees their own.
 
-Restoring an export on another Rivet Cloud isn't built yet; the file holds the plain folders the
+Restoring an export on another Burrow Bubble isn't built yet; the file holds the plain folders the
 desktop apps read.
 
 ## Shares
@@ -330,7 +348,7 @@ before anything is shared.
 
 ## Notes shared by link
 
-A note in one of your own vaults can have a link anyone can open to read it, with no Rivet Cloud
+A note in one of your own vaults can have a link anyone can open to read it, with no Burrow Bubble
 of their own. Share Note in the note's header (the web app) or Share… on its right-click menu
 (Rivet Notes, for a vault that syncs) turns it on; the panel copies the link, sets when it expires
 (never, or in 1, 7 or 30 days), makes a new link so the old one stops working, and turns it off.
@@ -340,7 +358,7 @@ Stop Sharing.
 - **The page** is `/s/TOKEN`, where TOKEN is 32 random bytes as hex, kept in the database as it is
   so the owner can copy the link again. It shows the note's title, when it was last saved and its
   text, drawn on the server from the Markdown with Rivet Notes' parser (`rivet-md`), in the web
-  app's Modern look, light or dark as the reader's device prefers, with "Shared from Rivet Cloud"
+  app's Modern look, light or dark as the reader's device prefers, with "Shared from Burrow Bubble"
   under it. Nothing else of the owner's is on it: no name, no vault, no other notes. Its content
   policy lets it load only its stylesheet and the note's pictures, and every text is escaped.
 - **What it shows** is the note as it's saved now, read on each visit. Pictures the note embeds
@@ -396,7 +414,7 @@ Bookmarks once they sync. The web app's Contacts marks an address book of yours 
 with Hidden from AI.
 
 - **What it covers.** Every way AI reaches your data on the server: agents at `/mcp`, and Rivets,
-  on the server or on a computer, that use Your Rivet Cloud integration. An item AI can't read isn't
+  on the server or on a computer, that use Your Burrow integration. An item AI can't read isn't
   listed, and a tool that names it is refused with a sentence saying where to turn it on, which the
   Rivet or agent passes on to you. Each refusal is in Activity.
 - **Rivet memories** is the exception: your Rivets always read it, since it's how they remember, and
@@ -467,7 +485,7 @@ Rivets move them, as in Riveting.
 
 **Preferences** has a page for each part of the server: Apps, Devices, People, Shares, Providers,
 Calendars and contacts, Start page, AI agents, Activity, Look and About. The owner and admins see
-everyone on People with their limits; a teammate sees their own Rivet Cloud. A guest sees only
+everyone on People with their limits; a teammate sees their own Burrow Bubble. A guest sees only
 Devices, People, Shares, Activity, Look and About, and only Notes among the apps, with Rivets too
 once a room is shared with them.
 
@@ -569,21 +587,21 @@ is on HTTPS.
 
 1. In your project, add a new resource: **Docker Compose Empty**.
 2. Paste in [`deploy/compose.yaml`](deploy/compose.yaml) and save.
-3. Give the `rivet-cloud` service a domain. Coolify's proxy adds HTTPS.
-4. Deploy. Coolify pulls the image, `ghcr.io/rivetsoft/rivet-cloud:edge`, which GitHub builds
+3. Give the `burrow-bubble` service a domain. Coolify's proxy adds HTTPS.
+4. Deploy. Coolify pulls the image, `ghcr.io/rivetsoft/burrow-bubble:edge`, which GitHub builds
    from `main`; nothing is compiled on your server.
 5. Open the service's **Logs**, find the line with the setup code, then open your domain and
    enter it.
 
 Behind Coolify's proxy, the server reads each client's address from `X-Forwarded-For`, because
-`compose.yaml` sets `RIVET_CLOUD_TRUSTED_PROXIES=1`. With a second proxy in front, such as
+`compose.yaml` sets `BURROW_BUBBLE_TRUSTED_PROXIES=1`. With a second proxy in front, such as
 Cloudflare, set it to 2 under Environment Variables.
 
 Your data lives in the `rivet-cloud-data` volume. The server is held to 2 GB of memory and two
 processors, so it can't crowd out what else runs on the host; Memory, below, says what it uses and
 how to change that.
 
-> **Never build Rivet Cloud on a server that runs anything else.** Building it compiles Rust: it
+> **Never build Burrow Bubble on a server that runs anything else.** Building it compiles Rust: it
 > needs about 4 GB of RAM and takes many minutes, and on a busy server it can take down every site
 > and service there until it ends. `compose.yaml` only pulls the image; `compose.build.yaml` builds
 > from source, and belongs on a computer of your own.
@@ -593,9 +611,9 @@ how to change that.
 From a checkout of this repository:
 
 ```sh
-cd apps/rivet-cloud/deploy
+cd apps/burrow-bubble/deploy
 docker compose -f compose.yaml -f compose.local.yaml up -d
-docker compose logs rivet-cloud    # the setup code
+docker compose logs burrow-bubble    # the setup code
 ```
 
 Then open http://127.0.0.1:8080 on that machine. To reach it from other devices, put HTTPS in front
@@ -605,25 +623,25 @@ To run your own checkout instead of the published image, add `compose.build.yaml
 your own, never on a production host:
 
 ```sh
-RIVET_CLOUD_SOURCE=../../.. docker compose -f compose.yaml -f compose.build.yaml -f compose.local.yaml up -d --build
+BURROW_BUBBLE_SOURCE=../../.. docker compose -f compose.yaml -f compose.build.yaml -f compose.local.yaml up -d --build
 ```
 
 ## Running it without Docker
 
 ```sh
-cargo build --release -p rivet-cloud
-target/release/rivet-cloud serve --data ~/rivet-cloud --listen 127.0.0.1:8080
+cargo build --release -p burrow-bubble
+target/release/burrow-bubble serve --data ~/burrow-bubble --listen 127.0.0.1:8080
 ```
 
 The build has the same needs (about 4 GB of RAM, many minutes), so build it somewhere other than
-the server, then copy the program over. `rivet-cloud --help` lists the commands. `RIVET_CLOUD_DATA`
-and `RIVET_CLOUD_LISTEN` do what `--data` and `--listen` do. `RIVET_CLOUD_ATTACHMENT_MB` sets the
+the server, then copy the program over. `burrow-bubble --help` lists the commands. `BURROW_BUBBLE_DATA`
+and `BURROW_BUBBLE_LISTEN` do what `--data` and `--listen` do. `BURROW_BUBBLE_ATTACHMENT_MB` sets the
 biggest file a message to a Rivet may carry (25 MB unless you set it; in Coolify, under
-Environment Variables). `RIVET_CLOUD_SECRET_KEY`, at least 16 characters, is the key the server
+Environment Variables). `BURROW_BUBBLE_SECRET_KEY`, at least 16 characters, is the key the server
 encrypts integration keys with; without it, integrations that need a key can't be added. Keep it
 out of the data folder, and keep it the same: a new one can't open the keys already kept.
 
-Behind Caddy or another proxy, add `--trusted-proxies 1` (or `RIVET_CLOUD_TRUSTED_PROXIES=1`) so a
+Behind Caddy or another proxy, add `--trusted-proxies 1` (or `BURROW_BUBBLE_TRUSTED_PROXIES=1`) so a
 wrong pairing code locks out the client's address and not the proxy's, which is everyone's. Leave
 it out when nothing stands in front, or a client could claim any address.
 
@@ -634,12 +652,12 @@ server and give your Rivets its hundreds of apps through its MCP server. It's op
 runs on your server: Rivetsoft runs nothing for it.
 
 1. Use [`deploy/compose.activepieces.yaml`](deploy/compose.activepieces.yaml) in place of
-   `compose.yaml`. It's the same Rivet Cloud with an `activepieces` service added. In Coolify,
+   `compose.yaml`. It's the same Burrow Bubble with an `activepieces` service added. In Coolify,
    paste it in and give the `activepieces` service a domain of its own. Without Coolify, set
    `ACTIVEPIECES_URL` to the https address Activepieces is reached at, and add
    `compose.activepieces.local.yaml` to publish both on this machine behind your proxy.
 2. Open Activepieces at its address and make its account.
-3. In Rivet Cloud, under Preferences, Integrations, add Activepieces and sign in to it; or do the
+3. In Burrow Bubble, under Preferences, Integrations, add Activepieces and sign in to it; or do the
    same in Riveting on a computer paired with the server. The sign-in asks which Activepieces
    project your Rivets use.
 4. Connect apps in Activepieces. Your Rivets use those connections, and ask you before a change.
@@ -655,13 +673,13 @@ more. Telemetry is off too.
 **What it needs.** One container, with its database and queue inside it, kept in the
 `activepieces-data` volume, including the key it encrypts connections with. The compose file
 allows it 2 GB and one processor; set `ACTIVEPIECES_MEMORY` and `ACTIVEPIECES_CPUS` to change
-that. The server learns its address from `RIVET_CLOUD_ACTIVEPIECES_URL`, which the compose file
+that. The server learns its address from `BURROW_BUBBLE_ACTIVEPIECES_URL`, which the compose file
 sets, and says in its log at start where Activepieces is. On the Integrations page it says when
 Activepieces doesn't answer.
 
 **How Rivets reach it.** The server signs in to Activepieces' MCP server the way MCP's
 authorization spec asks, and keeps the sign-in encrypted like a key, so it needs
-`RIVET_CLOUD_SECRET_KEY` set. It renews the sign-in itself; a Rivet's tool server only ever gets
+`BURROW_BUBBLE_SECRET_KEY` set. It renews the sign-in itself; a Rivet's tool server only ever gets
 the current access token. Riveting on a computer signs in to the same Activepieces in your browser
 and keeps its sign-in in your keyring.
 
@@ -673,7 +691,7 @@ plugins, hooks or memory, and every request to run something refused. A Rivet ha
 on the server unless the owner sets computers up, as "Computers for Rivets" below says.
 
 **Providers.** None is in the image. The owner installs them from a paired computer, under
-Preferences, Providers, in a computer's browser or on Riveting's Rivet Cloud page, and the
+Preferences, Providers, in a computer's browser or on Riveting's Burrow Bubble page, and the
 server fetches each one's Linux build from its maker's own package on the npm registry, checks
 it against the registry's SHA-512 and keeps it in `/data/tools`. Installing again updates it. All
 three take about 1 GB of the volume.
@@ -686,7 +704,7 @@ command line. The download is about 130 MB and it takes about 255 MB of the volu
 OpenCode comes with a newer server. It has no sign-in. From a paired computer, each person
 pastes their OpenRouter key under Preferences, Providers, and turns on the models they want from
 OpenRouter's list; all are off until then. The server seals the key with
-`RIVET_CLOUD_SECRET_KEY`, as it seals integration keys, in the person's own folder where no
+`BURROW_BUBBLE_SECRET_KEY`, as it seals integration keys, in the person's own folder where no
 Rivet's provider can read it, and never sends it back to a device. It opens the key only to start
 that person's Rivets' OpenCode and for Test, which asks OpenRouter whether the key works. Each
 person pays OpenRouter for what their Rivets use; nothing goes through Rivetsoft. OpenCode
@@ -702,8 +720,8 @@ own Claude, ChatGPT or xAI account on any device. The command writes its sign-in
 `signins` folder, every Rivet of yours uses it, and the server never reads it.
 
 **Memory.** Each open provider takes a few hundred MB. The compose file allows the server 2 GB and
-two processors, which fits a few Rivets answering at once. Set `RIVET_CLOUD_MEMORY` (such as `4G`)
-and `RIVET_CLOUD_CPUS` to change that; in Coolify they're under Environment Variables.
+two processors, which fits a few Rivets answering at once. Set `BURROW_BUBBLE_MEMORY` (such as `4G`)
+and `BURROW_BUBBLE_CPUS` to change that; in Coolify they're under Environment Variables.
 
 The server itself is small. Measured on the published `:edge` image (December 2026, amd64, in a
 container held to 2 GB and two processors, with no provider running): 11 MB of memory with no
@@ -716,14 +734,14 @@ the processor share is the container's `cpu.stat` over 60 seconds.
 then `POST /api/v1/pair`), then:
 
 ```sh
-export RIVET_CLOUD_TOKEN=…   # the token /api/v1/pair answered with
+export BURROW_BUBBLE_TOKEN=…   # the token /api/v1/pair answered with
 riveting say --server https://cloud.example.com --to Nova "Where should we go in May?"
 ```
 
 The same with curl:
 
 ```sh
-S=https://cloud.example.com; A="Authorization: Bearer $RIVET_CLOUD_TOKEN"
+S=https://cloud.example.com; A="Authorization: Bearer $BURROW_BUBBLE_TOKEN"
 curl -H "$A" -X POST $S/api/v1/riveting/engines/claude/install
 curl -H "$A" -X POST $S/api/v1/riveting/engines/claude/sign-in
 curl -H "$A" -N $S/api/v1/events        # the link to open; then send the code back:
@@ -740,11 +758,11 @@ a new mail in Gmail, instead of on a schedule. It works only on a server Composi
 
 - The server needs a public https address. Behind a home router, give it one with a tunnel of your
   choice (Cloudflare Tunnel, Tailscale Funnel) and open the web app at that address.
-- `RIVET_CLOUD_SECRET_KEY` must be set, as for the Composio key.
+- `BURROW_BUBBLE_SECRET_KEY` must be set, as for the Composio key.
 - The owner turns on App events in Preferences, Integrations, under the Composio key, from a paired
   computer. That adds one webhook to the Composio project, pointed at
   `https://ADDRESS/composio/events`. A project that already has a webhook is left as it is, and app
-  events stay off; Rivet Cloud never changes or takes over a webhook it didn't add. Turning App
+  events stay off; Burrow Bubble never changes or takes over a webhook it didn't add. Turning App
   events off, or removing the key, deletes that webhook and every app event the server made, and
   nothing else.
 - Whether Composio counts app events against your plan isn't in its docs. Check your Composio plan
@@ -763,7 +781,7 @@ They stay on the server when the Rivets go back to a computer.
 Off unless you set it up. A server without it runs exactly as before, and no Rivet has a computer.
 
 A Rivet's computer runs in one of three places, which the owner chooses in Preferences, under
-Computers: **This server**, in a rootless Podman beside Rivet Cloud; **Incus**, a container in a
+Computers: **This server**, in a rootless Podman beside Burrow Bubble; **Incus**, a container in a
 project of your own Incus, on this machine or another (early); or **Boat**, a virtual machine in
 your own Boat account. Boat is the one we recommend, because a computer there takes none of the
 server's memory or processors; This server is the default when its Podman is set up, then Incus
@@ -776,9 +794,9 @@ internet unless you turn that off. It holds none of your files, shares no folder
 and can't reach programs on the server's own address. It stops after 10 minutes with nothing to do
 and starts on the next use; a stopped computer takes only disk.
 
-**What runs them.** A rootless Podman on the machine Rivet Cloud runs on, reached over its
-socket. Never give Rivet Cloud a Docker socket, or the socket of a Podman that runs as root:
-whoever reaches either is root on the machine. Rivet Cloud asks the Podman on the socket whether
+**What runs them.** A rootless Podman on the machine Burrow Bubble runs on, reached over its
+socket. Never give Burrow Bubble a Docker socket, or the socket of a Podman that runs as root:
+whoever reaches either is root on the machine. Burrow Bubble asks the Podman on the socket whether
 it runs as root, and gives Rivets no computers if it does.
 
 1. On the machine, install Podman and make a user for computers and nothing else, with the id the
@@ -802,14 +820,14 @@ it runs as root, and gives Rivets no computers if it does.
 
    In Coolify, paste both files' services as one and set `RIVET_COMPUTERS_RUN` under Environment
    Variables. Without Docker, run the server as that user and set
-   `RIVET_CLOUD_COMPUTERS_SOCKET=/run/user/10001/podman/podman.sock`.
+   `BURROW_BUBBLE_COMPUTERS_SOCKET=/run/user/10001/podman/podman.sock`.
 3. The log says "Rivets can have computers on this server", or why they can't. Then, on a paired
    computer, open a Rivet's details and turn Computer on.
 
-**Limits.** `RIVET_CLOUD_COMPUTERS_RUNNING` is how many run at once (2 by default). When that many
+**Limits.** `BURROW_BUBBLE_COMPUTERS_RUNNING` is how many run at once (2 by default). When that many
 are in use, the one unused the longest is stopped to make room, and a call waits up to 90 seconds
-when all are busy. `RIVET_CLOUD_COMPUTER_MEMORY_MB` and `RIVET_CLOUD_COMPUTER_CPUS` are the most
-one computer gets (2048 and 2). Computers run beside Rivet Cloud, outside its own memory and
+when all are busy. `BURROW_BUBBLE_COMPUTER_MEMORY_MB` and `BURROW_BUBBLE_COMPUTER_CPUS` are the most
+one computer gets (2048 and 2). Computers run beside Burrow Bubble, outside its own memory and
 processor limits, so count them against the machine. A teammate's limits can include computer hours
 a month; the owner has none.
 
@@ -824,8 +842,8 @@ machine with about 1.6 GB free, set both where the server runs (in Coolify, unde
 Variables):
 
 ```sh
-RIVET_CLOUD_COMPUTERS_RUNNING=1
-RIVET_CLOUD_COMPUTER_MEMORY_MB=1024
+BURROW_BUBBLE_COMPUTERS_RUNNING=1
+BURROW_BUBBLE_COMPUTER_MEMORY_MB=1024
 ```
 
 A limit is a ceiling, not a reservation: a computer takes what its programs use, and a stopped one
@@ -839,7 +857,7 @@ and under Computer in the Rivet's details, which says "Couldn't start" until a s
 server was built with: Debian with Rivet Notes, Files, Edit, Calendar, Bookmarks and Terminal and
 rivetctl, which a Rivet uses from the command line, and no provider or sign-in. The server fetches it
 when it starts. If it can't, computers are made from a plain Debian image built on the machine,
-without the apps, and the log says why. `RIVET_CLOUD_COMPUTER_IMAGE` names another image; one that
+without the apps, and the log says why. `BURROW_BUBBLE_COMPUTER_IMAGE` names another image; one that
 doesn't start through an init program of its own (tini, catatonit or dumb-init as its entrypoint)
 is given Podman's, which then has to be installed on the machine (catatonit). Before a
 Rivet's first tool call after its computer starts, the server reads the computer's version
@@ -854,7 +872,7 @@ Python venv, `npm install -g` where there's Node, `cargo install`, or a program 
 `~/.local/bin`. System packages come with the image: `apt-get install` and `sudo` answer with a
 sentence saying so and what to do instead, and a Rivet that needs one tells you. To add system
 packages for every computer, build an image from `rivet-computer`'s with them in it and name it
-in `RIVET_CLOUD_COMPUTER_IMAGE`. Before version 6 of the image a Rivet was root in its computer
+in `BURROW_BUBBLE_COMPUTER_IMAGE`. Before version 6 of the image a Rivet was root in its computer
 and could run `apt-get install` itself; what it installed that way was already lost whenever the
 computer was made again.
 
@@ -962,7 +980,7 @@ The list is the one the computer gave the last time it was asked, kept on the se
 without starting the computer, and is empty until the Rivet first answers with its computer on.
 
 **What a Rivet's provider can reach.** Not Podman. The provider gets one tool server, which only
-passes its requests to Rivet Cloud with a token kept in that Rivet's own folder, and Rivet Cloud
+passes its requests to Burrow Bubble with a token kept in that Rivet's own folder, and Burrow Bubble
 decides whose computer that means. The Podman socket is walled off from providers with the rest of
 the server's data. On Linux 7.1 or later that includes connecting to it; on an older kernel the
 wall covers files but not sockets, and the log says so at start. That's why the socket's user
@@ -973,7 +991,7 @@ its computer, and at start and every hour the server removes any computer carryi
 Rivet is gone, and stops any left running by a server that stopped. If the data folder isn't
 there, it removes nothing.
 
-Check a setup end to end with `apps/rivet-cloud/tests/computers-live.sh`, which makes a scratch
+Check a setup end to end with `apps/burrow-bubble/tests/computers-live.sh`, which makes a scratch
 server, a Rivet and its computer, runs its tools, and confirms nothing is left behind.
 
 ### At Boat
@@ -983,14 +1001,14 @@ you for them directly, by the second while one runs. Each is a virtual machine w
 installed on first start, as `rivet-computer`'s `image/bootstrap.sh` says, with no provider or
 sign-in in it.
 
-1. Set `RIVET_CLOUD_SECRET_KEY` (Coolify makes one). The Boat key is encrypted with it on the
+1. Set `BURROW_BUBBLE_SECRET_KEY` (Coolify makes one). The Boat key is encrypted with it on the
    server and never shown again, so without it the form can't keep a key.
 2. Make a key with Boat's command. The `network.write` action lets the server close each computer
    to incoming connections as it makes it; without it, Boat leaves them open and the server
    removes each one again:
 
    ```sh
-   boat api-key create rivet-cloud --ttl never --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.delete-own,exec,network.write
+   boat api-key create burrow-bubble --ttl never --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.delete-own,exec,network.write
    ```
 3. On a paired computer, open Preferences, then Computers, choose Add Key and paste it. The server
    checks it with Boat before keeping it. Then choose Use Boat.
@@ -998,8 +1016,8 @@ sign-in in it.
 Only the owner sees the page, and only from a browser paired as a computer. The key never goes to
 a Rivet, its provider or a computer, and isn't in any log or answer.
 
-**Limits.** `RIVET_CLOUD_BOAT_RUNNING` is how many run at Boat at once (4), and
-`RIVET_CLOUD_BOAT_SIZE` their size, `small`, `default` or `large` as Boat names them (`small`). A
+**Limits.** `BURROW_BUBBLE_BOAT_RUNNING` is how many run at Boat at once (4), and
+`BURROW_BUBBLE_BOAT_SIZE` their size, `small`, `default` or `large` as Boat names them (`small`). A
 computer at Boat stops after an hour unused, and Boat's own timer stops it two hours after the
 server last heard from it, so one is never left running if the server goes away.
 
@@ -1040,7 +1058,7 @@ Watching never starts a stopped computer, which would count as a start at Boat: 
 Wake Computer. While someone watches, the computer isn't stopped for being unused, and Boat bills
 for that time as for any other.
 
-**Nothing kept at Boat.** Rivet Cloud makes each computer with Boat's monitoring off, so Boat keeps
+**Nothing kept at Boat.** Burrow Bubble makes each computer with Boat's monitoring off, so Boat keeps
 no command history, process list or CPU, memory and disk graphs for it, and its dashboard shows
 none: what a Rivet's commands print, and its screen while someone watches, pass through Boat
 without being kept. Running commands, the live view, stopping and waking don't need monitoring.
@@ -1062,7 +1080,7 @@ says so and makes it again from scratch.
 in your Boat account, where Boat removes them after 14 days unused; Remove Key and Computers removes
 them at Boat too.
 
-Check a key end to end with `apps/rivet-cloud/tests/boat-live.sh KEYFILE` (or `BOAT_API_KEY` set),
+Check a key end to end with `apps/burrow-bubble/tests/boat-live.sh KEYFILE` (or `BOAT_API_KEY` set),
 which makes a computer at Boat, runs commands and writes a file in it, follows a program live as
 the screen is watched, stops and starts it, confirms it's closed to incoming connections, and
 removes it. It spends a little of the account's time: a few minutes of a small computer, under a
@@ -1072,7 +1090,7 @@ cent, and two starts.
 
 Early: the Incus place is new, and what's rough is listed at the end of this section. If you run
 [Incus](https://linuxcontainers.org/incus/) on this machine or another, Rivets' computers can be
-containers there, each in a project of their own, so they take none of Rivet Cloud's memory or
+containers there, each in a project of their own, so they take none of Burrow Bubble's memory or
 processors and none of your Incus's other instances or settings. Rivetsoft hosts nothing here
 either: it's your machine.
 
@@ -1119,22 +1137,22 @@ network device has no ACL.
 
    ```sh
    incus config set core.https_address :8443
-   incus config trust add rivet-cloud --projects rivet-computers --restricted
+   incus config trust add burrow-bubble --projects rivet-computers --restricted
    ```
 
    The token holds the machine's addresses and its certificate's fingerprint, and works once.
-3. Start Rivet Cloud with `RIVET_CLOUD_INCUS_TOKEN` set to it (in Coolify, under Environment
+3. Start Burrow Bubble with `BURROW_BUBBLE_INCUS_TOKEN` set to it (in Coolify, under Environment
    Variables). The first time, the server joins Incus with it, which keeps a client certificate in
    `/data/incus`; the token isn't used again. The image has the `incus` command for this. The
    log says "Rivets can have computers in Incus", or why they can't.
 4. On a paired computer, open Preferences, then Computers, and choose Use Incus.
 
 To take the server's access away, remove its certificate on the Incus machine
-(`incus config trust list`, then `incus config trust remove`); unset `RIVET_CLOUD_INCUS_TOKEN` and
+(`incus config trust list`, then `incus config trust remove`); unset `BURROW_BUBBLE_INCUS_TOKEN` and
 the server stops using Incus. A server whose data folder is new needs a new token.
 
-**Limits.** `RIVET_CLOUD_INCUS_RUNNING` is how many run at once (2). Each gets the memory and
-processors `RIVET_CLOUD_COMPUTER_MEMORY_MB` and `RIVET_CLOUD_COMPUTER_CPUS` say (2048 and 2), 1024
+**Limits.** `BURROW_BUBBLE_INCUS_RUNNING` is how many run at once (2). Each gets the memory and
+processors `BURROW_BUBBLE_COMPUTER_MEMORY_MB` and `BURROW_BUBBLE_COMPUTER_CPUS` say (2048 and 2), 1024
 processes, and a disk and home folder of the Rivet's size where the storage pool can cap them
 (btrfs, ZFS, LVM, Ceph; on a `dir` pool the home folder's size is checked after each tool call
 instead). The project can also carry limits of its own (`limits.instances`, `limits.memory`,
@@ -1142,7 +1160,7 @@ instead). The project can also carry limits of its own (`limits.instances`, `lim
 off, so a computer may swap. A computer in Incus stops after 10 minutes with nothing to do, as one on
 this server does, and its home folder is a volume of its own that outlives the stop.
 
-**What's in one.** A computer is made from `images:debian/12` (`RIVET_CLOUD_INCUS_IMAGE` names
+**What's in one.** A computer is made from `images:debian/12` (`BURROW_BUBBLE_INCUS_IMAGE` names
 another, such as `images:ubuntu/24.04`), and the first time it wakes, `rivet-computer`'s
 `image/bootstrap.sh` installs the Rivet apps in it, at the version this server was built with. On
 a machine with a fast connection that took under a minute, and the computer reaches the internet
@@ -1151,7 +1169,7 @@ computer from another version gets the apps again (about 15 seconds), keeping it
 programs run as the plain user `rivet` inside it. Setting it up runs as the container's root,
 which Incus maps to an unprivileged user on the machine.
 
-**Virtual machines.** Set `RIVET_CLOUD_INCUS_VM=1` and new computers are virtual machines instead,
+**Virtual machines.** Set `BURROW_BUBBLE_INCUS_VM=1` and new computers are virtual machines instead,
 on a machine with KVM. Each starts in about 30 seconds, gets a disk of at least 10 GB, and has no
 process limit. Computers already made stay what they are.
 
@@ -1160,7 +1178,7 @@ hourly pass and deleting a Rivet remove them as they do here. Instances are name
 hash of the server and the Rivet.
 
 **Rough edges.** It's new: it has been checked against Incus 7.7 with a btrfs pool, containers and
-virtual machines, but not yet with a cluster, OVN networks, ZFS or LVM pools, or Rivet Cloud running
+virtual machines, but not yet with a cluster, OVN networks, ZFS or LVM pools, or Burrow Bubble running
 in Docker on another machine. Turning a running computer's internet back on restarts it. The live
 check is `crates/rivet-computer/tests/incus_live.rs`; its comment says how to run it.
 
@@ -1168,7 +1186,7 @@ check is `crates/rivet-computer/tests/incus_live.rs`; its comment says how to ru
 
 Everything is in one folder, `/data` in the container:
 
-- `rivet-cloud.db`: the server's own records, in SQLite. That's people, devices with their token
+- `burrow-bubble.db`: the server's own records, in SQLite. That's people, devices with their token
   digests, pairings that are waiting, and a log of who set up, paired and forgot what. Never a
   person's notes, chats or calendars.
 - `instances/<id>/`: one folder per person's instance, for their data in plain files, the way the
@@ -1177,7 +1195,7 @@ Everything is in one folder, `/data` in the container:
 - `tools/`: the providers the owner installed, one version each, and `tools/bin` linking to them.
 - `backups/`: a copy of the database from before each upgrade.
 
-To back up Rivet Cloud, stop it and copy that folder. A newer Rivet Cloud upgrades the database
+To back up Burrow Bubble, stop it and copy that folder. A newer Burrow Bubble upgrades the database
 when it starts, after saving a copy in `backups/`. An older one refuses to start on a newer
 database instead of guessing.
 

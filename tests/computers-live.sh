@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# A live check of computers for Rivets on a scratch Rivet Cloud server, against a real rootless
+# A live check of computers for Rivets on a scratch Burrow Bubble server, against a real rootless
 # Podman socket. It never touches a real server's data: everything is in a temporary folder.
 #
-#   cargo build -p rivet-cloud
-#   apps/rivet-cloud/tests/computers-live.sh /run/user/$(id -u)/podman/podman.sock [target/debug/rivet-cloud]
+#   cargo build -p burrow-bubble
+#   apps/burrow-bubble/tests/computers-live.sh /run/user/$(id -u)/podman/podman.sock [target/debug/burrow-bubble]
 #
 # Run it as a user who can open the socket. It makes a server with computers set up, an owner,
 # a Rivet with its computer on, and then, as that Rivet's tool server would: writes a file, runs
@@ -12,8 +12,8 @@
 set -euo pipefail
 
 socket=${1:?Give the rootless Podman socket, such as /run/user/1000/podman/podman.sock}
-bin=$(realpath "${2:-target/debug/rivet-cloud}")
-data=$(mktemp -d /tmp/rivet-cloud-computers-live.XXXXXX)
+bin=$(realpath "${2:-target/debug/burrow-bubble}")
+data=$(mktemp -d /tmp/burrow-bubble-computers-live.XXXXXX)
 port=$((47000 + RANDOM % 900))
 S=http://127.0.0.1:$port
 podman=(podman --remote --url "unix://$socket")
@@ -27,7 +27,7 @@ trap finish EXIT
 json() { python3 -c "import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))" "$1"; }
 
 start() {
-  RIVET_CLOUD_COMPUTERS_SOCKET=$socket RIVET_CLOUD_COMPUTERS_RUNNING=1 "$bin" serve --data "$data" --listen "127.0.0.1:$port" >>"$data/log" 2>&1 &
+  BURROW_BUBBLE_COMPUTERS_SOCKET=$socket BURROW_BUBBLE_COMPUTERS_RUNNING=1 "$bin" serve --data "$data" --listen "127.0.0.1:$port" >>"$data/log" 2>&1 &
   pid=$!
   for _ in $(seq 50); do curl -fs "$S/health" >/dev/null 2>&1 && return; sleep 0.2; done
   cat "$data/log"; fail "the server didn't start"
@@ -43,7 +43,7 @@ tool() {
 say "A server with computers set up"
 start
 grep -q "Rivets can have computers on this server" "$data/log" || { cat "$data/log"; fail "the log doesn't say computers are on"; }
-grep "Rivet Cloud:" "$data/log" | grep -i "computer\|socket" || true
+grep "Burrow Bubble:" "$data/log" | grep -i "computer\|socket" || true
 code=$(grep -oE '[0-9]{3}[ -]?[0-9]{3}' "$data/log" | head -1 | tr -d ' -')
 [ -n "$code" ] || { cat "$data/log"; fail "no setup code in the log"; }
 token=$(curl -fs -H 'Content-Type: application/json' -d "{\"code\":\"$code\",\"name\":\"Live Check\",\"device\":\"Laptop\"}" "$S/api/v1/setup" | json 'v["token"]')

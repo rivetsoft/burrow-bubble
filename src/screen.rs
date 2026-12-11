@@ -657,7 +657,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_person_watches_takes_over_and_hands_back_and_the_lease_and_a_closed_view_end_a_take_over() {
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-screen-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-screen-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let said = stand_in(&dir);
         let script = dir.join("view.sh");
@@ -773,7 +773,7 @@ pub(crate) mod tests {
         use rivet_computer::Provider;
         use rivet_computer::boat::Boat;
         use rivet_computer::fake_boat::FakeBoat;
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-screen-boat-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-screen-boat-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let said = stand_in(&dir);
         std::fs::create_dir_all(dir.join("bin")).unwrap();

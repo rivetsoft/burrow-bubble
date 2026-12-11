@@ -3,8 +3,8 @@
 Cloud server with a real rootless Podman socket. Nothing of a real server is touched: the server's
 data is in a temporary folder, and its computer is removed at the end.
 
-    cargo build -p rivet-cloud
-    apps/rivet-cloud/tests/terminal-live.py SOCKET IMAGE [target/debug/rivet-cloud]
+    cargo build -p burrow-bubble
+    apps/burrow-bubble/tests/terminal-live.py SOCKET IMAGE [target/debug/burrow-bubble]
 
 SOCKET is the rootless Podman socket (/run/user/1000/podman/podman.sock), IMAGE a computer image
 already on that Podman (localhost/rivet-computer:refresh-a).
@@ -22,9 +22,9 @@ Only the Python standard library is used.
 import http.client, json, os, re, shutil, socket, sqlite3, subprocess, sys, tempfile, time
 
 sock, image = sys.argv[1], sys.argv[2]
-binary = os.path.realpath(sys.argv[3] if len(sys.argv) > 3 else "target/debug/rivet-cloud")
+binary = os.path.realpath(sys.argv[3] if len(sys.argv) > 3 else "target/debug/burrow-bubble")
 IDLE = 40
-data = tempfile.mkdtemp(prefix="rivet-cloud-terminal-live.")
+data = tempfile.mkdtemp(prefix="burrow-bubble-terminal-live.")
 with socket.socket() as s:
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
@@ -81,7 +81,7 @@ def inside(command, user="1000:1000"):
 
 try:
     say("A scratch server with computers, made from " + image)
-    env = dict(os.environ, RIVET_CLOUD_COMPUTERS_SOCKET=sock, RIVET_CLOUD_COMPUTERS_RUNNING="1", RIVET_CLOUD_COMPUTER_IMAGE=image, RIVET_CLOUD_TEST_TERMINAL_IDLE_SECONDS=str(IDLE))
+    env = dict(os.environ, BURROW_BUBBLE_COMPUTERS_SOCKET=sock, BURROW_BUBBLE_COMPUTERS_RUNNING="1", BURROW_BUBBLE_COMPUTER_IMAGE=image, BURROW_BUBBLE_TEST_TERMINAL_IDLE_SECONDS=str(IDLE))
     log = open(os.path.join(data, "log"), "w")
     server = subprocess.Popen([binary, "serve", "--data", data, "--listen", "127.0.0.1:%d" % port], env=env, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(100):
@@ -105,7 +105,7 @@ try:
     print("server at 127.0.0.1:%d, Rivet %s, a computer, a phone and an agent's token" % (port, rivet))
 
     say("Riveting's client code against it (cargo test -p riveting, the ignored live test)")
-    env = dict(os.environ, RIVET_CLOUD_E2E_URL="http://127.0.0.1:%d" % port, RIVET_CLOUD_E2E_TOKEN=token, RIVET_TERMINAL_LIVE_RIVET=rivet, RIVET_TERMINAL_LIVE_PHONE=phone["token"], RIVET_TERMINAL_LIVE_AGENT=agent["token"], RIVET_TERMINAL_LIVE_IDLE=str(IDLE))
+    env = dict(os.environ, BURROW_BUBBLE_E2E_URL="http://127.0.0.1:%d" % port, BURROW_BUBBLE_E2E_TOKEN=token, RIVET_TERMINAL_LIVE_RIVET=rivet, RIVET_TERMINAL_LIVE_PHONE=phone["token"], RIVET_TERMINAL_LIVE_AGENT=agent["token"], RIVET_TERMINAL_LIVE_IDLE=str(IDLE))
     ran = subprocess.run(["cargo", "test", "-j", "2", "--locked", "-p", "riveting", "--", "--ignored", "--nocapture", "a_server_rivets_terminal_and_files_live"], env=env)
     if ran.returncode != 0:
         fail("Riveting's live test failed")
@@ -130,7 +130,7 @@ try:
     print("ports listening in it:        " + ports)
 
     say("The server's activity log")
-    db = sqlite3.connect(os.path.join(data, "rivet-cloud.db"))
+    db = sqlite3.connect(os.path.join(data, "burrow-bubble.db"))
     rows = db.execute("SELECT a.action, a.detail, d.name FROM audit a LEFT JOIN devices d ON d.id = a.device WHERE a.action LIKE '%terminal%' ORDER BY a.id").fetchall()
     for action, detail, device in rows:
         print("%s: %s, from %s" % (action, detail, device))

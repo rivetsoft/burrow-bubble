@@ -1,4 +1,4 @@
-# What the image build leaves out of the repository (used next to apps/rivet-cloud/Dockerfile).
+# What the image build leaves out of the repository (used next to apps/burrow-bubble/Dockerfile).
 target
 dist
 .git

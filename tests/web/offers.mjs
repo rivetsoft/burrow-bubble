@@ -4,9 +4,9 @@
 // Rivet the card showed is made, the card is gone and the chat says so. A guest of a shared room
 // sees no card and makes nothing by asking the server.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/offers.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/offers.mjs [target/debug/burrow-bubble]
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -19,9 +19,9 @@ import { freePort } from "./port.mjs";
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
 const fake = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../crates/rivet-engine/tests/fake.py");
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-offers-"));
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-offers-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 
@@ -89,7 +89,7 @@ async function main() {
   const browser = await playwright.chromium.launch();
   const open = async (vw, vh, who) => {
     const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, hasTouch: vw < 900, isMobile: vw < 900 });
-    await ctx.addCookies([{ name: "rivet_cloud", value: who, url: base }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: who, url: base }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push(vw + ": page error " + e.message));
     await page.goto(base + "/app/");

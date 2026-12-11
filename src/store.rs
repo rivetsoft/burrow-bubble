@@ -2,7 +2,7 @@
 //!
 //! A person's data (memory, notes, calendars) is kept as plain files under
 //! `instances/<id>/`, one folder per instance, the way the desktop apps keep it. The database,
-//! `rivet-cloud.db`, holds only the server's own records: people, devices, token digests,
+//! `burrow-bubble.db`, holds only the server's own records: people, devices, token digests,
 //! pairings and the audit log. A backup is the whole folder.
 
 use rusqlite::Connection;
@@ -48,7 +48,7 @@ pub const MIGRATIONS: &[&str] = &[
         action TEXT NOT NULL,
         detail TEXT NOT NULL DEFAULT ''
     );",
-    // 2: a pairing made from the server's shell (rivet-cloud reset-owner-pairing) has no device.
+    // 2: a pairing made from the server's shell (burrow-bubble reset-owner-pairing) has no device.
     "CREATE TABLE pairings_2 (
         id TEXT PRIMARY KEY,
         person TEXT NOT NULL REFERENCES people (id) ON DELETE CASCADE,
@@ -284,7 +284,28 @@ pub const MIGRATIONS: &[&str] = &[
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {
-    data.join("rivet-cloud.db")
+    data.join("burrow-bubble.db")
+}
+
+/// The database's name while the server was Rivet Cloud.
+const OLD_DB: &str = "rivet-cloud.db";
+
+/// Renames Rivet Cloud's database to Burrow Bubble's, with its write-ahead log and shared memory
+/// file, before anything opens it. Only when the new one isn't there; the database itself moves
+/// last, so a rename cut short is finished on the next start.
+fn carry_old_db(data: &Path) -> Result<(), String> {
+    let (old, new) = (data.join(OLD_DB), db_path(data));
+    if new.exists() || !old.exists() {
+        return Ok(());
+    }
+    for end in ["-wal", "-shm", ""] {
+        let (from, to) = (data.join(format!("{OLD_DB}{end}")), data.join(format!("burrow-bubble.db{end}")));
+        if from.exists() {
+            std::fs::rename(&from, &to).map_err(|e| format!("Couldn't rename {} to {}: {e}", from.display(), to.display()))?;
+        }
+    }
+    eprintln!("Renamed {OLD_DB} to burrow-bubble.db.");
+    Ok(())
 }
 
 /// Where an instance keeps its files.
@@ -297,6 +318,7 @@ pub fn open(data: &Path, now: i64) -> Result<Connection, String> {
     for dir in [data.to_path_buf(), data.join("instances"), data.join("backups")] {
         make_private_dir(&dir)?;
     }
+    carry_old_db(data)?;
     let path = db_path(data);
     let conn = Connection::open(&path).map_err(|e| format!("Couldn't open {}: {e}", path.display()))?;
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;").map_err(|e| format!("Couldn't set up {}: {e}", path.display()))?;
@@ -316,17 +338,17 @@ pub fn make_private_dir(dir: &Path) -> Result<(), String> {
 
 /// Applies the migrations the database hasn't had. A database that already has records is
 /// copied into `backups` first, so an upgrade that goes wrong can be undone. A database from a
-/// newer Rivet Cloud is refused rather than guessed at.
+/// newer Burrow Bubble is refused rather than guessed at.
 pub fn migrate(conn: &Connection, migrations: &[&str], backups: &Path, now: i64) -> Result<(), String> {
     let version: usize = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())? as usize;
     if version > migrations.len() {
-        return Err(format!("This data folder was written by a newer Rivet Cloud (database version {version}, this one knows {}). Run that version again, or restore a backup.", migrations.len()));
+        return Err(format!("This data folder was written by a newer Burrow Bubble (database version {version}, this one knows {}). Run that version again, or restore a backup.", migrations.len()));
     }
     if version == migrations.len() {
         return Ok(());
     }
     if version > 0 {
-        let to = backups.join(format!("rivet-cloud-v{version}-{now}.db"));
+        let to = backups.join(format!("burrow-bubble-v{version}-{now}.db"));
         conn.execute("VACUUM INTO ?1", [to.to_string_lossy()]).map_err(|e| format!("Couldn't back up the database before upgrading it: {e}"))?;
     }
     for (i, sql) in migrations.iter().enumerate().skip(version) {
@@ -353,10 +375,27 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-test-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn rivet_clouds_database_is_renamed_with_its_records() {
+        let data = scratch("old-name");
+        drop(open(&data, 100).unwrap());
+        std::fs::rename(db_path(&data), data.join(OLD_DB)).unwrap();
+        Connection::open(data.join(OLD_DB)).unwrap().execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE kept (x); INSERT INTO kept VALUES (7);").unwrap();
+        let conn = open(&data, 200).unwrap();
+        assert!(!data.join(OLD_DB).exists(), "the old database is gone");
+        assert_eq!(conn.query_row("SELECT x FROM kept", [], |r| r.get::<_, i64>(0)).unwrap(), 7, "its records came along");
+        assert_eq!(version(&conn), MIGRATIONS.len() as i64);
+        drop(conn);
+        std::fs::write(data.join(OLD_DB), b"stale").unwrap();
+        let conn = open(&data, 300).unwrap();
+        assert_eq!(conn.query_row("SELECT x FROM kept", [], |r| r.get::<_, i64>(0)).unwrap(), 7, "an old file never replaces the new one");
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]
@@ -387,7 +426,7 @@ mod tests {
         assert_eq!(version(&conn), 2);
         let text: String = conn.query_row("SELECT text FROM notes", [], |r| r.get(0)).unwrap();
         assert_eq!(text, "kept");
-        let backup = Connection::open(data.join("rivet-cloud-v1-2.db")).unwrap();
+        let backup = Connection::open(data.join("burrow-bubble-v1-2.db")).unwrap();
         assert_eq!(version(&backup), 1);
         let _ = std::fs::remove_dir_all(&data);
     }
@@ -410,7 +449,7 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA user_version = 99").unwrap();
         let err = migrate(&conn, MIGRATIONS, &data, 1).unwrap_err();
-        assert!(err.contains("newer Rivet Cloud"), "{err}");
+        assert!(err.contains("newer Burrow Bubble"), "{err}");
         assert_eq!(version(&conn), 99);
         let _ = std::fs::remove_dir_all(&data);
     }

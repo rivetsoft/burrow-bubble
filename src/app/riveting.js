@@ -4,8 +4,8 @@
 // saved at once. Phones keep the simpler chat in app.js. Adding, changing and archiving Rivets,
 // rooms and memories needs a computer's pairing, as it does on the server.
 
-const DETAILS = "rivet-cloud-details";
-const SIDEBAR = "rivet-cloud-sidebar";
+const DETAILS = "burrow-bubble-details";
+const SIDEBAR = "burrow-bubble-sidebar";
 // The providers and their models that are on, as the server lists them.
 const MODELS = () => ((S.ov && S.ov.engines) || []).map((e) => [e.id, e.name, (e.models || []).filter((m) => m.on !== false)]);
 const REPLIES = [["", "Like the other Rivets"], ["stream", "As they're written"], ["wait", "When finished"]];
@@ -818,7 +818,7 @@ function providerMenu(el, r) {
   rvMenu(b.right - 240, b.bottom + 4, items);
 }
 
-// Where a computer at Boat stands with Boat's 14 days: when Rivet Cloud last woke it so Boat
+// Where a computer at Boat stands with Boat's 14 days: when Burrow Bubble last woke it so Boat
 // keeps its files, which Boat bills for, or that Boat may remove it.
 function boatLine(c) {
   // One made before computers were made with Boat's monitoring off.

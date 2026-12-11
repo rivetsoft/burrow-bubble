@@ -8,11 +8,11 @@
 // command is typed or pressed in the page and must leave the Markdown and the cursor that Rivet
 // Notes' vectors say (apps/rivet-notes/tests/editor-vectors.json).
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/notes.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/notes.mjs [target/debug/burrow-bubble]
 //
-// RIVET_CLOUD_NOTES_SHOTS=FOLDER also saves pictures there, in both looks, light and dark.
+// BURROW_BUBBLE_NOTES_SHOTS=FOLDER also saves pictures there, in both looks, light and dark.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -25,11 +25,11 @@ import { freePort } from "./port.mjs";
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
-const shots = process.env.RIVET_CLOUD_NOTES_SHOTS || "";
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
+const shots = process.env.BURROW_BUBBLE_NOTES_SHOTS || "";
 const V = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../rivet-notes/tests/editor-vectors.json"), "utf8"));
 const M = "▮";
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-notes-"));
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-notes-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 
@@ -121,7 +121,7 @@ async function main() {
   const sizes = { wide: { viewport: { width: 1400, height: 900 } }, phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } };
   const open = async (size, tok, look, theme) => {
     const ctx = await browser.newContext(sizes[size]);
-    await ctx.addCookies([{ name: "rivet_cloud", value: tok, url: base }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: tok, url: base }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push(size + ": page error " + e.message));
     await page.goto(base + "/app/?look=" + look + "&theme=" + theme);
@@ -406,7 +406,7 @@ async function main() {
   // scrolls along itself. Either way the page never scrolls sideways.
   for (const width of [360, 390]) for (const touch of [false, true]) {
     const ctx = await browser.newContext(touch ? { viewport: { width, height: 800 }, hasTouch: true, isMobile: true } : { viewport: { width, height: 800 } });
-    await ctx.addCookies([{ name: "rivet_cloud", value: touch ? phone : token, url: base }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: touch ? phone : token, url: base }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push(width + ": page error " + e.message));
     await page.goto(base + "/app/?look=modern&theme=light");

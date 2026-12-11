@@ -569,7 +569,7 @@ async function edSave() {
       ED.state = "problem";
       toast(e.message || "The server couldn't save it.");
     } else {
-      // Kept here and sent when Rivet Cloud answers, as a computer does.
+      // Kept here and sent when Burrow Bubble answers, as a computer does.
       ED.state = "waiting";
       S.notesWaiting = S.notesWaiting.filter((w) => !(w.vault === vault && w.path === path)).concat([{ vault, path, base, text }]);
       remember(NOTES_WAITING, S.notesWaiting);
@@ -716,7 +716,7 @@ function edStatus() {
   const waiting = S.notesWaiting.filter((w) => w.vault === S.note.vault && w.path === S.note.path).length;
   const st = ro ? "read" : ED.saving || (ED.dirty && ED.state !== "waiting" && ED.state !== "problem") ? "syncing" : waiting || ED.state === "waiting" ? (S.online ? "waiting" : "offline") : ED.state === "problem" ? "problem" : "synced";
   el.dataset.state = st;
-  el.textContent = { read: "To read", syncing: "Syncing…", waiting: "1 change waiting to send", offline: "Can't reach Rivet Cloud", problem: "Couldn't sync", synced: "Synced" }[st];
+  el.textContent = { read: "To read", syncing: "Syncing…", waiting: "1 change waiting to send", offline: "Can't reach Burrow Bubble", problem: "Couldn't sync", synced: "Synced" }[st];
 }
 
 // --- Properties -------------------------------------------------------------------------------
@@ -1148,7 +1148,7 @@ async function edPictures(files) {
   if (!n || readOnly(n.vault)) return;
   const pics = [...files].filter((f) => PICTURE_TYPES[f.type] || /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i.test(f.name || ""));
   if (!pics.length) return;
-  if (!S.online) return toast("Pictures go to Rivet Cloud, which can't be reached. Add it again once it answers.");
+  if (!S.online) return toast("Pictures go to Burrow Bubble, which can't be reached. Add it again once it answers.");
   const folder = S.notes.attachments && S.notes.attachments[n.vault] != null ? S.notes.attachments[n.vault] : "Attachments";
   const s = edGetSel() || ED.sel || { l1: ED.lines.length - 1, o1: 0 };
   const links = [];
@@ -1164,7 +1164,7 @@ async function edPictures(files) {
       try {
         res = await fetch(fileUrl(n.vault, path, 0), { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, body: f });
       } catch (e) {
-        return toast("Pictures go to Rivet Cloud, which can't be reached. Add it again once it answers.");
+        return toast("Pictures go to Burrow Bubble, which can't be reached. Add it again once it answers.");
       }
       if (res.ok) saved = path;
       else if (res.status !== 409) return toast(((await res.json().catch(() => ({}))).error) || "The server couldn't save the picture (" + res.status + ").");

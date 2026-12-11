@@ -39,7 +39,8 @@ fn key_ok(key: &str) -> bool {
     !key.is_empty() && key.len() <= 100 && key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
-/// The web app's settings, kept as an app of its own.
+/// The web app's settings, kept as an app of its own. The name is from when the server was Rivet Cloud;
+/// people's settings are kept under it, so it stays.
 const WEB: &str = "rivet-cloud-web";
 
 /// The instance whose settings a device may sync: a computer's for any app, a phone's for the

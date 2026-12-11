@@ -11,11 +11,11 @@
 //      and no key;
 //   6. nothing is wider than the screen.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/composio.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/composio.mjs [target/debug/burrow-bubble]
 //
-// RIVET_CLOUD_COMPOSIO_SHOTS=FOLDER also saves pictures there, light and dark.
+// BURROW_BUBBLE_COMPOSIO_SHOTS=FOLDER also saves pictures there, light and dark.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -28,9 +28,9 @@ import { freePort } from "./port.mjs";
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
-const shots = process.env.RIVET_CLOUD_COMPOSIO_SHOTS || "";
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-composio-"));
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
+const shots = process.env.BURROW_BUBBLE_COMPOSIO_SHOTS || "";
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-composio-"));
 const [port, fakePort] = [await freePort(), await freePort()];
 const base = "http://127.0.0.1:" + port;
 // Keys that are no one's, made here so no file holds one.
@@ -120,7 +120,7 @@ APPS.forEach(([slug, name], i) => {
 });
 
 let log = "";
-const env = Object.assign({}, process.env, { RIVET_CLOUD_SECRET_KEY: "a server secret for checks only", RIVET_CLOUD_COMPOSIO_URL: "http://127.0.0.1:" + fakePort + "/api/v3.1" });
+const env = Object.assign({}, process.env, { BURROW_BUBBLE_SECRET_KEY: "a server secret for checks only", BURROW_BUBBLE_COMPOSIO_URL: "http://127.0.0.1:" + fakePort + "/api/v3.1" });
 const server = spawn(bin, ["serve", "--data", data, "--listen", "127.0.0.1:" + port], { stdio: ["ignore", "pipe", "pipe"], env });
 server.stdout.on("data", (b) => (log += b));
 server.stderr.on("data", (b) => (log += b));
@@ -165,7 +165,7 @@ async function main() {
   const browser = await playwright.chromium.launch();
   const open = async (as, vw, vh, scheme) => {
     const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, hasTouch: vw < 900, colorScheme: scheme || "dark" });
-    await ctx.addCookies([{ name: "rivet_cloud", value: as, url: base }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: as, url: base }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push(vw + ": page error " + e.message));
     // Composio's page, as the person finishing it: the account connects, and Composio sends the

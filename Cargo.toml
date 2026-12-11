@@ -1,5 +1,5 @@
 [package]
-name = "rivet-cloud"
+name = "burrow-bubble"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
@@ -9,7 +9,7 @@ repository = "https://github.com/rivetsoft/apps"
 publish = false
 
 [[bin]]
-name = "rivet-cloud"
+name = "burrow-bubble"
 path = "src/main.rs"
 
 [dependencies]
@@ -51,16 +51,16 @@ rivet-accounts = { path = "../../crates/rivet-accounts" }
 # What the rivet command knows about this app (docs/cli.md).
 [package.metadata.rivet]
 id = "cloud"
-name = "Rivet Cloud"
-program = "rivet-cloud"
-icon = "rivet-cloud"
-desktop = "rivet-cloud.desktop"
+name = "Burrow Bubble"
+program = "burrow-bubble"
+icon = "burrow-bubble"
+desktop = "burrow-bubble.desktop"
 launcher = false
 kind = "server"
-aliases = ["rivet-cloud"]
+aliases = ["burrow-bubble"]
 
 [package.metadata.rivet.release]
 channel = "alpha"
-tag = "rivet-cloud-v"
-dist = "rivet-cloud"
+tag = "burrow-bubble-v"
+dist = "burrow-bubble"
 held = true

@@ -86,10 +86,10 @@ fn noun(app: &str) -> &'static str {
 /// Where the person turns AI on for an item of this app, as a Rivet or an agent tells them.
 fn turned_on_in(app: &str) -> &'static str {
     match app {
-        "notes" => "in Rivet Notes, on the Vaults page of Preferences, or in Rivet Cloud's Preferences, on the AI access page",
-        "calendar" => "in Rivet Calendar, in the calendar's menu, or in Rivet Cloud's Preferences, on the AI access page",
-        "contacts" => "in Rivet Cloud's Preferences, on the AI access page",
-        _ => "in Rivet Bookmarks, in the group's menu, or in Rivet Cloud's Preferences, on the AI access page",
+        "notes" => "in Rivet Notes, on the Vaults page of Preferences, or in Burrow Bubble's Preferences, on the AI access page",
+        "calendar" => "in Rivet Calendar, in the calendar's menu, or in Burrow Bubble's Preferences, on the AI access page",
+        "contacts" => "in Burrow Bubble's Preferences, on the AI access page",
+        _ => "in Rivet Bookmarks, in the group's menu, or in Burrow Bubble's Preferences, on the AI access page",
     }
 }
 

@@ -164,7 +164,7 @@ impl Engines {
             match result {
                 Ok(version) => me.tell(json!({ "type": "engine", "engine": id(p), "installing": false, "installed": true, "version": version })),
                 Err(why) => {
-                    eprintln!("Rivet Cloud: installing {} failed: {why}", id(p));
+                    eprintln!("Burrow Bubble: installing {} failed: {why}", id(p));
                     me.tell(json!({ "type": "engine", "engine": id(p), "installing": false, "installed": me.program(p).is_some(), "error": why }));
                 }
             }
@@ -548,11 +548,11 @@ mod tests {
     }
 
     /// Downloads OpenCode's pinned build for this processor (about 130 MB), so it only runs when
-    /// asked for: cargo test -p rivet-cloud the_pinned_opencode -- --ignored
+    /// asked for: cargo test -p burrow-bubble the_pinned_opencode -- --ignored
     #[test]
     #[ignore]
     fn the_pinned_opencode_downloads_matches_its_sum_and_runs() {
-        let tools = std::env::temp_dir().join(format!("rivet-cloud-opencode-{}", std::process::id()));
+        let tools = std::env::temp_dir().join(format!("burrow-bubble-opencode-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tools);
         assert_eq!(fetch(&tools, Protocol::OpenCode).as_deref(), Ok(OPENCODE.0));
         let engines = Engines::new(tools.clone());

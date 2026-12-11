@@ -8,7 +8,7 @@ let secret = (location.pathname === "/pair" || location.pathname === "/join") &&
 
 function site(inner) {
   app.dataset.view = "";
-  app.innerHTML = '<div class="site"><div class="site-top"><img src="icon.svg" alt=""><span class="name">Rivet Cloud</span></div><main>' + inner + "</main></div>";
+  app.innerHTML = '<div class="site"><div class="site-top"><img src="icon.svg" alt=""><span class="name">Burrow Bubble</span></div><main>' + inner + "</main></div>";
 }
 
 // A name for this device that tells it apart in the device list: "Firefox on Linux", "iPhone".
@@ -46,7 +46,7 @@ function drawSetup() {
   site(
     '<form id="setup" class="card pad stack" novalidate autocomplete="off">' +
       '<div class="steps" aria-hidden="true"><i class="on"></i><i id="setup-dot"></i></div>' +
-      '<div id="setup-1" class="stack"><span class="chip accent">Step 1 of 2</span><h2>Set up Rivet Cloud</h2><p class="muted">Enter the setup code from this server\'s log. It works for 30 minutes.</p>' +
+      '<div id="setup-1" class="stack"><span class="chip accent">Step 1 of 2</span><h2>Set up Burrow Bubble</h2><p class="muted">Enter the setup code from this server\'s log. It works for 30 minutes.</p>' +
       '<label class="field"><span>Setup code</span><input class="input code" id="setup-code" inputmode="numeric" autocomplete="one-time-code" placeholder="000-000" maxlength="9"></label>' +
       '<button class="btn accent big wide">Continue</button></div>' +
       '<div id="setup-2" class="stack" hidden><span class="chip">Step 2 of 2</span><h2>Make yourself the owner</h2><p class="muted">You become this server\'s owner, and this browser becomes your first device.</p>' +
@@ -93,7 +93,7 @@ function drawPair(note) {
   const phone = /iPhone|iPad|Android/.test(navigator.userAgent);
   site(
     '<form id="pair" class="card pad stack" autocomplete="off">' +
-      "<div><h2>Pair this device</h2><p class=\"muted\">" + (secret ? "This link pairs this device. Give it a name." : "On a paired computer, open Rivet Cloud in Preferences and choose Pair a Device. Enter the code it shows here.") + "</p></div>" +
+      "<div><h2>Pair this device</h2><p class=\"muted\">" + (secret ? "This link pairs this device. Give it a name." : "On a paired computer, open Burrow Bubble in Preferences and choose Pair a Device. Enter the code it shows here.") + "</p></div>" +
       (secret ? "" : '<label class="field"><span>Pairing code</span><input class="input code" id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="000 000" maxlength="9" required></label>') +
       '<label class="field"><span>This device\'s name</span><input class="input" id="device" maxlength="60" required></label>' +
       '<button class="btn accent big wide" id="pair-go">' + I(phone ? "phone" : "computer") + "Pair</button>" +
@@ -128,7 +128,7 @@ function drawPair(note) {
 
 // Joining with an invite: the link carries its secret, or the person types the code.
 async function drawJoin() {
-  let title = "Join this Rivet Cloud";
+  let title = "Join this Burrow Bubble";
   let hint = secret ? "" : "Enter the invite code you were given.";
   let what = "You get your own Rivets, notes, calendars and bookmarks here, kept apart from everyone else's.";
   if (secret) {
@@ -139,9 +139,9 @@ async function drawJoin() {
         const noun = { room: "room", calendar: "calendar", contacts: "address book", bookmarks: "bookmark group" }[v.share.kind] || "vault";
         title = v.by + " shared the " + noun + " " + (v.share.name || v.share.thing) + " with you";
         hint = "You'll be able to " + (v.share.access === "edit" ? (room ? "read it and write in it" : "read and change it") : "read it") + ". Give your name and this device's.";
-        what = "You join as a guest: you see only what's shared with you, with no Rivet Cloud of your own.";
+        what = "You join as a guest: you see only what's shared with you, with no Burrow Bubble of your own.";
       } else {
-        title = v.by + " invited you to their Rivet Cloud";
+        title = v.by + " invited you to their Burrow Bubble";
         hint = "You'll join as a teammate. Give your name and this device's.";
       }
     } catch (e) {
@@ -187,7 +187,7 @@ async function drawApprove() {
   } catch (e) {
     return page("This sign-in can't be used", e.message);
   }
-  page(ask.name + " wants to use Rivet Cloud", "Tick what it may do. It goes back to " + ask.returns_to + " after you choose, and you can forget it in Preferences, on the AI agents page, any time.", '<div id="ap-rights"></div>' + (ask.readable ? "" : '<p class="hint">AI can\'t read any of your vaults yet. Choose which it can in Preferences, on the AI access page.</p>') + '<div class="err" id="ap-err" role="alert"></div><div class="ends"><button type="button" class="btn ghost" id="ap-no">Decline</button><button class="btn accent" id="ap-yes">Approve</button></div>');
+  page(ask.name + " wants to use Burrow Bubble", "Tick what it may do. It goes back to " + ask.returns_to + " after you choose, and you can forget it in Preferences, on the AI agents page, any time.", '<div id="ap-rights"></div>' + (ask.readable ? "" : '<p class="hint">AI can\'t read any of your vaults yet. Choose which it can in Preferences, on the AI access page.</p>') + '<div class="err" id="ap-err" role="alert"></div><div class="ends"><button type="button" class="btn ghost" id="ap-no">Decline</button><button class="btn accent" id="ap-yes">Approve</button></div>');
   const rights = rightsBoxes(["notes:read", "notes:change"]);
   $("#ap-rights").replaceWith(rights);
   const answer = async (yes) => {
@@ -291,31 +291,31 @@ function drawWelcome() {
   if (W.step === 0) {
     const tiles = APPS.map((a) => '<div class="w-app"><span class="tile">' + I(a.icon) + '</span><span class="ttl">' + a.label + '</span><span class="sub">' + esc(a.about) + "</span></div>").join("");
     main =
-      '<span class="chip accent">' + (S.me.person.role === "owner" ? "Your server is ready" : "You're in") + '</span><h2 id="w-title">Welcome to Rivet Cloud, ' + esc(name) + '</h2><p class="lead">Pair your computers and your phone with it, and your Rivets, notes, calendars and bookmarks are the same on each. It takes a few minutes.</p><div class="w-apps">' + tiles + "</div>" +
+      '<span class="chip accent">' + (S.me.person.role === "owner" ? "Your server is ready" : "You're in") + '</span><h2 id="w-title">Welcome to Burrow Bubble, ' + esc(name) + '</h2><p class="lead">Pair your computers and your phone with it, and your Rivets, notes, calendars and bookmarks are the same on each. It takes a few minutes.</p><div class="w-apps">' + tiles + "</div>" +
       '<div class="w-foot"><button class="btn ghost" data-w="skip">Not Now</button><span class="grow"></span><button class="btn accent big" data-w="next">Get Started' + I("next") + '</button></div><p class="hint">This guide stays in Preferences, on the About page.</p>';
   } else if (W.step === 1) {
     main =
       '<span class="chip">Step 2 of 4</span><h2 id="w-title">Pair a computer</h2><p class="lead">Rivet\'s apps on a computer reach this server once the computer is paired.</p>' +
-      '<div class="w-cols"><ol class="w-steps"><li>On the computer, open Riveting, Rivet Notes, Rivet Calendar or Rivet Bookmarks, and find Rivet Cloud in its Preferences.</li>' +
+      '<div class="w-cols"><ol class="w-steps"><li>On the computer, open Riveting, Rivet Notes, Rivet Calendar or Rivet Bookmarks, and find Burrow Bubble in its Preferences.</li>' +
       "<li>Enter this server's address, <b>" + esc(location.host) + "</b>, and the code from here, then choose Pair.</li>" +
       "<li>Turn on what you want in each app:</li></ol>" + pairCard("computer") + "</div>" +
       '<div class="boxed w-switches">' +
-      [["chat", "Riveting", "Move My Rivets, so they answer from the server"], ["note", "Rivet Notes", "Sync with Rivet Cloud, for each vault"], ["cal", "Rivet Calendar", "Add Account, then Rivet Cloud"], ["mark", "Rivet Bookmarks", "Sync bookmarks"]].map(([icon, app_, what]) => '<div class="setrow"><span class="tile">' + I(icon) + '</span><div class="grow"><div class="ttl">' + app_ + '</div><div class="sub">' + what + "</div></div></div>").join("") +
+      [["chat", "Riveting", "Move My Rivets, so they answer from the server"], ["note", "Rivet Notes", "Sync with Burrow Bubble, for each vault"], ["cal", "Rivet Calendar", "Add Account, then Burrow Bubble"], ["mark", "Rivet Bookmarks", "Sync bookmarks"]].map(([icon, app_, what]) => '<div class="setrow"><span class="tile">' + I(icon) + '</span><div class="grow"><div class="ttl">' + app_ + '</div><div class="sub">' + what + "</div></div></div>").join("") +
       "</div>" + foot(true, true, computers().length > 1 ? "Next" : "Skip This Step");
   } else if (W.step === 2) {
     main =
-      '<span class="chip">Step 3 of 4</span><h2 id="w-title">Pair your phone</h2><p class="lead">Rivet Cloud is an app on your phone too: your Rivets, the board, notes, calendar and bookmarks.</p>' +
+      '<span class="chip">Step 3 of 4</span><h2 id="w-title">Pair your phone</h2><p class="lead">Burrow Bubble is an app on your phone too: your Rivets, the board, notes, calendar and bookmarks.</p>' +
       '<div class="w-cols"><ol class="w-steps"><li>Make a code, then scan it with your phone\'s camera. Or open <b>' + esc(location.host) + "/app/</b> on the phone and enter the code.</li>" +
       "<li>Give the phone a name and choose Pair.</li>" +
       "<li>Add it to your home screen: in Safari, choose Share, then Add to Home Screen; in Chrome, open the menu, then Add to Home screen.</li>" +
       "<li>Open it from your home screen, then turn on notifications in Preferences, on the Devices page.</li></ol>" + pairCard("phone") + "</div>" + foot(true, true, phones().length ? "Next" : "Skip This Step");
   } else {
     main =
-      '<span class="chip ok">All set</span><h2 id="w-title">You\'re set</h2><p class="lead">' + (W.devices.length > 1 ? "These devices reach your Rivet Cloud now." : "Pair more devices any time in Preferences, on the Devices page.") + '</p><div class="w-done" id="w-devices">' + devicesHtml() + "</div>" +
-      '<p class="muted">Choose which apps show in Preferences, on the Apps page.</p>' + '<div class="w-foot"><button class="btn ghost" data-w="back">' + I("back") + 'Back</button><span class="grow"></span><button class="btn accent big" data-w="done">Open Rivet Cloud</button></div>';
+      '<span class="chip ok">All set</span><h2 id="w-title">You\'re set</h2><p class="lead">' + (W.devices.length > 1 ? "These devices reach your Burrow now." : "Pair more devices any time in Preferences, on the Devices page.") + '</p><div class="w-done" id="w-devices">' + devicesHtml() + "</div>" +
+      '<p class="muted">Choose which apps show in Preferences, on the Apps page.</p>' + '<div class="w-foot"><button class="btn ghost" data-w="back">' + I("back") + 'Back</button><span class="grow"></span><button class="btn accent big" data-w="done">Open Burrow Bubble</button></div>';
   }
   wrap.innerHTML =
-    '<div class="w-frame"><aside class="w-side"><div class="w-brand"><img src="icon.svg" alt=""><span>Rivet Cloud</span></div><ol class="w-rail" id="w-rail">' + railHtml() + '</ol>' +
+    '<div class="w-frame"><aside class="w-side"><div class="w-brand"><img src="icon.svg" alt=""><span>Burrow Bubble</span></div><ol class="w-rail" id="w-rail">' + railHtml() + '</ol>' +
     (W.step === 3 ? "" : '<div class="w-paired"><div class="hd"><span class="t">Paired so far</span></div><div id="w-devices">' + devicesHtml() + "</div></div>") +
     '</aside><section class="w-main">' + main + '</section><button class="btn ghost icon w-close" data-w="skip" aria-label="Close" title="Close">' + I("close") + "</button></div>";
   if (W.box && document.getElementById("w-pair")) document.getElementById("w-pair").append(W.box);

@@ -14,11 +14,11 @@
 //      pixels actually drawn behind it, at WCAG AA (4.5 to 1, or 3 to 1 for large text);
 //   8. removes the picture and checks Home is drawn exactly as it was before one was chosen.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/picture.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/picture.mjs [target/debug/burrow-bubble]
 //
-// RIVET_CLOUD_PICTURE_SHOTS=FOLDER also saves pictures of Home and of Look there.
+// BURROW_BUBBLE_PICTURE_SHOTS=FOLDER also saves pictures of Home and of Look there.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -30,9 +30,9 @@ import { freePort } from "./port.mjs";
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
-const shots = process.env.RIVET_CLOUD_PICTURE_SHOTS || "";
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-picture-"));
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
+const shots = process.env.BURROW_BUBBLE_PICTURE_SHOTS || "";
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-picture-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 
@@ -245,7 +245,7 @@ async function main() {
   if (shots) fs.mkdirSync(shots, { recursive: true });
   const open = async (who, vw, vh, init, more) => {
     const ctx = await browser.newContext(Object.assign({ viewport: { width: vw, height: vh }, colorScheme: "dark", hasTouch: vw < 900 }, more || {}));
-    await ctx.addCookies([{ name: "rivet_cloud", value: who, url: base }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: who, url: base }]);
     if (init) await ctx.addInitScript(init.fn, init.arg);
     const page = await ctx.newPage();
     await page.clock.setFixedTime(NOW);
@@ -332,7 +332,7 @@ async function main() {
   const small = await open(phone, 390, 844);
   ok(await until(async () => (await stampOf(small)) === first), "the picture didn't reach the person's phone: " + (await VAR(small, "--home-picture")));
   expect("the phone can fetch it", await small.evaluate(async (s) => (await fetch("/api/v1/look/picture/" + s)).status, first), 200);
-  const own = await open(token, 1200, 800, { fn: () => localStorage.setItem("rivet-cloud-look-own", "true") });
+  const own = await open(token, 1200, 800, { fn: () => localStorage.setItem("burrow-bubble-look-own", "true") });
   expect("a device keeping its own look has no picture", await data(own, "pattern"), "");
   await toLook(wide);
   await choose(wide, wide.getByRole("button", { name: "Change…" }), files.dark);
@@ -397,7 +397,7 @@ async function main() {
     await page.context().setOffline(false);
     // Someone else signs in here: the kept copy goes, and the server gives them nothing.
     await page.context().clearCookies();
-    await page.context().addCookies([{ name: "rivet_cloud", value: guest, url: base }]);
+    await page.context().addCookies([{ name: "burrow_bubble", value: guest, url: base }]);
     await page.reload();
     await page.waitForSelector("#home");
     ok(await until(async () => (await cached()).length === 0), "the kept picture stayed for the next person on this browser: " + (await cached()));
@@ -435,10 +435,10 @@ async function main() {
     const tag = size + " " + look + " " + theme + ", " + kind + " picture";
     const page = await open(token, vw, vh, {
       fn: ([look, theme, picture]) => {
-        localStorage.setItem("rivet-cloud-look-own", "true");
-        localStorage.setItem("rivet-cloud-look", look);
-        localStorage.setItem("rivet-cloud-theme", theme);
-        localStorage.setItem("rivet-cloud-options", JSON.stringify({ pattern: "picture", picture, dim: "0" }));
+        localStorage.setItem("burrow-bubble-look-own", "true");
+        localStorage.setItem("burrow-bubble-look", look);
+        localStorage.setItem("burrow-bubble-theme", theme);
+        localStorage.setItem("burrow-bubble-options", JSON.stringify({ pattern: "picture", picture, dim: "0" }));
       },
       arg: [look, theme, stamps[kind]],
     });
@@ -471,7 +471,7 @@ async function main() {
     if (shots && look === "modern") {
       // The pictures are of the usual dim.
       await page.evaluate(() => {
-        localStorage.setItem("rivet-cloud-options", JSON.stringify(Object.assign(JSON.parse(localStorage.getItem("rivet-cloud-options")), { dim: "30" })));
+        localStorage.setItem("burrow-bubble-options", JSON.stringify(Object.assign(JSON.parse(localStorage.getItem("burrow-bubble-options")), { dim: "30" })));
         RivetLook.apply();
         document.querySelector("#home").scrollTop = 0;
       });
@@ -491,7 +491,7 @@ async function main() {
   await wide.getByRole("button", { name: "Remove", exact: true }).click();
   ok(await until(async () => (await data(wide, "pattern")) === ""), "Remove left the picture behind Home");
   expect("Plain is the choice again", await group(wide).getByRole("button", { name: "Plain" }).getAttribute("aria-pressed"), "true");
-  expect("nothing is kept of it on the device", await wide.evaluate(() => localStorage.getItem("rivet-cloud-options")), null);
+  expect("nothing is kept of it on the device", await wide.evaluate(() => localStorage.getItem("burrow-bubble-options")), null);
   expect("nor on the server", await status("/api/v1/look/picture/" + second, token), 404);
   ok(await until(async () => (await data(small, "pattern")) === ""), "the phone still has the picture after it was removed");
   await toHome(wide);

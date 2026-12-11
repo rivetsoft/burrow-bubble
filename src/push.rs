@@ -108,7 +108,7 @@ impl Push {
     fn deliver(&self, cloud: &Shared, tmp: &std::path::Path, note: &Note) {
         let subs = match lock_cloud(cloud).subscriptions(&note.person) {
             Ok(subs) => subs,
-            Err(e) => return eprintln!("Rivet Cloud: reading where to send notifications failed: {e:?}"),
+            Err(e) => return eprintln!("Burrow Bubble: reading where to send notifications failed: {e:?}"),
         };
         let mut payload = json!({ "title": note.title, "body": note.body, "conv": note.conv, "tag": note.tag });
         if let Some(card) = &note.board {
@@ -126,8 +126,8 @@ impl Push {
                     let _ = lock_cloud(cloud).drop_subscription(&device, &sub.endpoint);
                 }
                 Ok(200..=299) => {}
-                Ok(status) => eprintln!("Rivet Cloud: a push service answered {status} to a notification."),
-                Err(e) => eprintln!("Rivet Cloud: sending a notification failed: {e}"),
+                Ok(status) => eprintln!("Burrow Bubble: a push service answered {status} to a notification."),
+                Err(e) => eprintln!("Burrow Bubble: sending a notification failed: {e}"),
             }
         }
     }

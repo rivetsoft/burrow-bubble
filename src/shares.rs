@@ -92,7 +92,7 @@ impl Cloud {
         }
         access_ok(access)?;
         let instance: Option<Option<String>> = self.db().query_row("SELECT instance FROM people WHERE id = ?1 AND left_at IS NULL", [person], |r| r.get(0)).optional()?;
-        let instance = instance.flatten().ok_or_else(|| Error::Forbidden("Only someone with their own Rivet Cloud on this server can share things.".into()))?;
+        let instance = instance.flatten().ok_or_else(|| Error::Forbidden("Only someone with their own Burrow Bubble on this server can share things.".into()))?;
         match kind {
             "room" => room_name(&self.data, &instance, thing).map(drop).ok_or(Error::NotFound)?,
             "calendar" | "contacts" => crate::dav::collection_name(&self.data, &instance, kind, thing).map(drop).ok_or(Error::NotFound)?,

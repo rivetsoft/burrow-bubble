@@ -228,7 +228,7 @@ pub struct Cloud {
     pair_misses: Lockout,
     /// Wrong invite codes, which lock invites the way wrong pairing codes lock pairing.
     pub(crate) invite_misses: Lockout,
-    /// How many proxies stand in front of the server (RIVET_CLOUD_TRUSTED_PROXIES), so the
+    /// How many proxies stand in front of the server (BURROW_BUBBLE_TRUSTED_PROXIES), so the
     /// client's address is read from X-Forwarded-For. With none, the header is ignored.
     pub proxies: usize,
     /// Wrong app passwords, per user name, so one client with an old password can't lock
@@ -287,7 +287,7 @@ impl Cloud {
     /// Prints the setup code to the log, which is where the owner finds it.
     pub fn announce_setup(&self) {
         if let Some(code) = self.setup_code() {
-            eprintln!("Rivet Cloud is ready to set up. Open this server's address and enter {code} to become its owner. The code works for 30 minutes.");
+            eprintln!("Burrow Bubble is ready to set up. Open this server's address and enter {code} to become its owner. The code works for 30 minutes.");
         }
     }
 
@@ -726,7 +726,7 @@ mod tests {
     }
 
     fn cloud(name: &str) -> (Cloud, Scratch) {
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-auth-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-auth-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         (Cloud::open(dir.clone(), 1000).unwrap(), Scratch(dir))
     }

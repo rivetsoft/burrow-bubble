@@ -43,7 +43,7 @@ async fn no_stream() -> Response {
 
 fn unauthorized(headers: &HeaderMap) -> Response {
     let meta = format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource\"", origin(headers));
-    let mut res = (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Sign in to this Rivet Cloud server to use its tools." }))).into_response();
+    let mut res = (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Sign in to this Burrow Bubble server to use its tools." }))).into_response();
     res.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_str(&meta).unwrap_or(HeaderValue::from_static("Bearer")));
     with_cors(res)
 }
@@ -91,8 +91,8 @@ fn one(app: &App, agent: &Agent, m: &Value) -> Option<Value> {
             json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": "rivet-cloud", "title": "Rivet Cloud", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "The person's own data on their Rivet Cloud server. Notes are Markdown files in vaults, the same files Rivet Notes shows on their computers; a change you make reaches those computers within seconds.",
+                "serverInfo": { "name": "burrow-bubble", "title": "Burrow Bubble", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": "The person's own data on their Burrow Bubble server. Notes are Markdown files in vaults, the same files Rivet Notes shows on their computers; a change you make reaches those computers within seconds.",
             })
         }
         "ping" => json!({}),

@@ -1,38 +1,41 @@
-name: Rivet Cloud image
+name: Burrow Bubble image
 
-# Builds Rivet Cloud's image on GitHub's runners, for amd64 and arm64, so a server never has to
-# compile it. From main (a push or a manual run), and only while the repository variable RIVET_CLOUD_PUBLISH is 1, it is
-# pushed to ghcr.io/rivetsoft/rivet-cloud as :edge and :sha-<short commit>; never :latest. Without
+# Builds Burrow Bubble's image on GitHub's runners, for amd64 and arm64, so a server never has to
+# compile it. From main (a push or a manual run), and only while the repository variable BURROW_BUBBLE_PUBLISH (or RIVET_CLOUD_PUBLISH, its old name) is 1, it
+# is pushed to ghcr.io/rivetsoft/burrow-bubble as :edge and :sha-<short commit>; never :latest. For one
+# release the same image is also tagged under its old name, ghcr.io/rivetsoft/rivet-cloud, so a deploy
+# that still pulls that name keeps getting updates. Remove OLD_IMAGE after that release. Without
 # the variable, and on pull requests, the image is built and started once to check it, then dropped.
 
 on:
   push:
     branches: [main]
     paths:
-      - apps/rivet-cloud/**
+      - apps/burrow-bubble/**
       - crates/**
       - Cargo.toml
       - Cargo.lock
-      - .github/workflows/rivet-cloud-image.yml
+      - .github/workflows/burrow-bubble-image.yml
   pull_request:
     paths:
-      - apps/rivet-cloud/**
+      - apps/burrow-bubble/**
       - crates/**
       - Cargo.toml
       - Cargo.lock
-      - .github/workflows/rivet-cloud-image.yml
+      - .github/workflows/burrow-bubble-image.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: rivet-cloud-image-${{ github.ref }}
+  group: burrow-bubble-image-${{ github.ref }}
   cancel-in-progress: true
 
 env:
-  IMAGE: ghcr.io/rivetsoft/rivet-cloud
-  PUBLISH: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.RIVET_CLOUD_PUBLISH == '1' }}
+  IMAGE: ghcr.io/rivetsoft/burrow-bubble
+  OLD_IMAGE: ghcr.io/rivetsoft/rivet-cloud
+  PUBLISH: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && (vars.BURROW_BUBBLE_PUBLISH == '1' || vars.RIVET_CLOUD_PUBLISH == '1') }}
 
 jobs:
   build:
@@ -69,11 +72,11 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: apps/rivet-cloud/Dockerfile
+          file: apps/burrow-bubble/Dockerfile
           platforms: linux/${{ matrix.arch }}
           labels: org.opencontainers.image.source=https://github.com/rivetsoft/apps
-          cache-from: type=gha,scope=rivet-cloud-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=rivet-cloud-${{ matrix.arch }}
+          cache-from: type=gha,scope=burrow-bubble-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=burrow-bubble-${{ matrix.arch }}
           # Client IDs are compiled in. Pull requests from forks get none: a fork's run cannot
           # read this repository's secrets. The values are secret mounts, so they are not in a
           # layer or the build log.
@@ -81,17 +84,17 @@ jobs:
             "RIVET_GOOGLE_CLIENT_ID=${{ github.repository == 'rivetsoft/apps' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.RIVET_GOOGLE_CLIENT_ID || '' }}"
             "RIVET_GOOGLE_CLIENT_SECRET=${{ github.repository == 'rivetsoft/apps' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.RIVET_GOOGLE_CLIENT_SECRET || '' }}"
             "RIVET_MICROSOFT_CLIENT_ID=${{ github.repository == 'rivetsoft/apps' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.RIVET_MICROSOFT_CLIENT_ID || '' }}"
-          outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) || 'type=docker,name=rivet-cloud:check' }}
+          outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) || 'type=docker,name=burrow-bubble:check' }}
 
       - name: The image starts and answers its health check
         if: env.PUBLISH != 'true'
         run: |
-          docker run -d --name rivet-cloud -p 127.0.0.1:8080:8080 rivet-cloud:check
+          docker run -d --name burrow-bubble -p 127.0.0.1:8080:8080 burrow-bubble:check
           for i in $(seq 30); do
             curl -fsS http://127.0.0.1:8080/health && exit 0
             sleep 1
           done
-          docker logs rivet-cloud
+          docker logs burrow-bubble
           exit 1
 
       # The IDs are inside the program, not printed. Skipped for a fork, which was built without them.
@@ -102,8 +105,8 @@ jobs:
           RIVET_MICROSOFT_CLIENT_ID: ${{ secrets.RIVET_MICROSOFT_CLIENT_ID }}
         run: |
           set +x
-          [ -z "$RIVET_GOOGLE_CLIENT_ID" ] || docker run --rm --entrypoint grep rivet-cloud:check -qaF "$RIVET_GOOGLE_CLIENT_ID" /usr/local/bin/rivet-cloud || { echo "::error::the image has no Google client ID"; exit 1; }
-          [ -z "$RIVET_MICROSOFT_CLIENT_ID" ] || docker run --rm --entrypoint grep rivet-cloud:check -qaF "$RIVET_MICROSOFT_CLIENT_ID" /usr/local/bin/rivet-cloud || { echo "::error::the image has no Microsoft client ID"; exit 1; }
+          [ -z "$RIVET_GOOGLE_CLIENT_ID" ] || docker run --rm --entrypoint grep burrow-bubble:check -qaF "$RIVET_GOOGLE_CLIENT_ID" /usr/local/bin/burrow-bubble || { echo "::error::the image has no Google client ID"; exit 1; }
+          [ -z "$RIVET_MICROSOFT_CLIENT_ID" ] || docker run --rm --entrypoint grep burrow-bubble:check -qaF "$RIVET_MICROSOFT_CLIENT_ID" /usr/local/bin/burrow-bubble || { echo "::error::the image has no Microsoft client ID"; exit 1; }
 
       - name: Keep the digest
         if: env.PUBLISH == 'true'
@@ -122,7 +125,7 @@ jobs:
   publish:
     name: Publish :edge
     needs: build
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.RIVET_CLOUD_PUBLISH == '1'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && (vars.BURROW_BUBBLE_PUBLISH == '1' || vars.RIVET_CLOUD_PUBLISH == '1')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -143,8 +146,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Tag both architectures as :edge and :sha-<short commit>
+      - name: Tag both architectures as :edge and :sha-<short commit>, under both names
         working-directory: /tmp/digests
         run: |
           docker buildx imagetools create -t "$IMAGE:edge" -t "$IMAGE:sha-${GITHUB_SHA::7}" $(printf "$IMAGE@sha256:%s " *)
           docker buildx imagetools inspect "$IMAGE:edge"
+          docker buildx imagetools create -t "$OLD_IMAGE:edge" -t "$OLD_IMAGE:sha-${GITHUB_SHA::7}" "$IMAGE:edge"
+          docker buildx imagetools inspect "$OLD_IMAGE:edge"

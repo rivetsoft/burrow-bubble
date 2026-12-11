@@ -6,13 +6,13 @@
 // reload. A computer's pairing still has Advanced, a phone's doesn't, and a guest changes
 // nothing, from the page or by asking the server directly.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/edits.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/edits.mjs [target/debug/burrow-bubble]
 //
-// With RIVET_CLOUD_COMPUTERS_SOCKET set to a rootless Podman socket, the server has computers
+// With BURROW_BUBBLE_COMPUTERS_SOCKET set to a rootless Podman socket, the server has computers
 // for Rivets and the Computer row is changed from the page too; without it, the server is asked
-// directly and must refuse only because it has no computers. RIVET_CLOUD_EDITS_SHOTS=FOLDER also
+// directly and must refuse only because it has no computers. BURROW_BUBBLE_EDITS_SHOTS=FOLDER also
 // saves pictures there, light and dark.
 
 import { spawn } from "node:child_process";
@@ -25,9 +25,9 @@ import { freePort } from "./port.mjs";
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
-const shots = process.env.RIVET_CLOUD_EDITS_SHOTS || "";
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-edits-"));
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
+const shots = process.env.BURROW_BUBBLE_EDITS_SHOTS || "";
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-edits-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 
@@ -87,7 +87,7 @@ async function main() {
   const browser = await playwright.chromium.launch();
   const open = async (vw, vh, who, q) => {
     const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, hasTouch: vw < 900, isMobile: vw < 900 });
-    await ctx.addCookies([{ name: "rivet_cloud", value: who, url: base }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: who, url: base }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push(vw + ": page error " + e.message));
     await page.goto(base + "/app/" + (q || ""));

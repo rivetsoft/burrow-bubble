@@ -1,50 +1,51 @@
-# Rivet Cloud with Docker Compose. Works pasted into Coolify (a Docker Compose service) and with
+# Burrow Bubble with Docker Compose. Works pasted into Coolify (a Docker Compose service) and with
 # plain `docker compose up -d`. Coolify gives it a domain with HTTPS through its proxy, from
-# SERVICE_URL_RIVET_CLOUD_8080. Without Coolify, add compose.local.yaml to reach it on this
-# machine, and put HTTPS in front of it. The steps are in apps/rivet-cloud/README.md.
+# SERVICE_URL_BURROW_BUBBLE_8080. Without Coolify, add compose.local.yaml to reach it on this
+# machine, and put HTTPS in front of it. The steps are in apps/burrow-bubble/README.md.
 #
 # It pulls the image GitHub builds from main and never compiles anything on this machine. To build
 # from source instead, see compose.build.yaml, and never do that on a server that hosts anything else.
 services:
-  rivet-cloud:
-    image: ghcr.io/rivetsoft/rivet-cloud:edge
+  burrow-bubble:
+    image: ghcr.io/rivetsoft/burrow-bubble:edge
     restart: unless-stopped
     environment:
-      - SERVICE_URL_RIVET_CLOUD_8080
+      - SERVICE_URL_BURROW_BUBBLE_8080
       # The biggest file a message to a Rivet may carry, in MB.
-      - RIVET_CLOUD_ATTACHMENT_MB=${RIVET_CLOUD_ATTACHMENT_MB:-25}
+      - BURROW_BUBBLE_ATTACHMENT_MB=${BURROW_BUBBLE_ATTACHMENT_MB:-${RIVET_CLOUD_ATTACHMENT_MB:-25}}
       # Coolify's proxy stands in front, so a client's address is read from X-Forwarded-For.
       # Wrong pairing codes lock out that address, not everyone.
-      - RIVET_CLOUD_TRUSTED_PROXIES=${RIVET_CLOUD_TRUSTED_PROXIES:-1}
+      - BURROW_BUBBLE_TRUSTED_PROXIES=${BURROW_BUBBLE_TRUSTED_PROXIES:-${RIVET_CLOUD_TRUSTED_PROXIES:-1}}
       # The key integration keys are encrypted with, kept out of the volume. Coolify makes one
-      # and keeps it; without Coolify, set RIVET_CLOUD_SECRET_KEY to a long random string and
+      # and keeps it; without Coolify, set BURROW_BUBBLE_SECRET_KEY to a long random string and
       # never change it.
-      - RIVET_CLOUD_SECRET_KEY=${RIVET_CLOUD_SECRET_KEY:-${SERVICE_PASSWORD_64_SECRETKEY:-}}
+      - BURROW_BUBBLE_SECRET_KEY=${BURROW_BUBBLE_SECRET_KEY:-${RIVET_CLOUD_SECRET_KEY:-${SERVICE_PASSWORD_64_SECRETKEY:-}}}
       # Rivets' computers at Boat, once the owner adds a Boat key in Preferences, under Computers:
       # how many run at once, and their size (small, default or large).
-      - RIVET_CLOUD_BOAT_RUNNING=${RIVET_CLOUD_BOAT_RUNNING:-4}
-      - RIVET_CLOUD_BOAT_SIZE=${RIVET_CLOUD_BOAT_SIZE:-small}
+      - BURROW_BUBBLE_BOAT_RUNNING=${BURROW_BUBBLE_BOAT_RUNNING:-${RIVET_CLOUD_BOAT_RUNNING:-4}}
+      - BURROW_BUBBLE_BOAT_SIZE=${BURROW_BUBBLE_BOAT_SIZE:-${RIVET_CLOUD_BOAT_SIZE:-small}}
       # Rivets' computers in your own Incus: a trust token for one restricted project (the README's
       # "In Incus" says how to make it), used once, and how many run at once there.
-      - RIVET_CLOUD_INCUS_TOKEN=${RIVET_CLOUD_INCUS_TOKEN:-}
-      - RIVET_CLOUD_INCUS_RUNNING=${RIVET_CLOUD_INCUS_RUNNING:-2}
+      - BURROW_BUBBLE_INCUS_TOKEN=${BURROW_BUBBLE_INCUS_TOKEN:-${RIVET_CLOUD_INCUS_TOKEN:-}}
+      - BURROW_BUBBLE_INCUS_RUNNING=${BURROW_BUBBLE_INCUS_RUNNING:-${RIVET_CLOUD_INCUS_RUNNING:-2}}
     volumes:
       - rivet-cloud-data:/data
     # A ceiling, so the server can never take a host's memory or processors from what else runs
     # there. The Rivets' engines run inside it, each claude, codex or grok taking a few hundred
-    # MB while it's open, so 2G fits a few Rivets at once. Set RIVET_CLOUD_MEMORY and
-    # RIVET_CLOUD_CPUS (in Coolify, under Environment Variables) to change it.
+    # MB while it's open, so 2G fits a few Rivets at once. Set BURROW_BUBBLE_MEMORY and
+    # BURROW_BUBBLE_CPUS (in Coolify, under Environment Variables) to change it.
     deploy:
       resources:
         limits:
-          memory: ${RIVET_CLOUD_MEMORY:-2G}
-          cpus: "${RIVET_CLOUD_CPUS:-2}"
+          memory: ${BURROW_BUBBLE_MEMORY:-${RIVET_CLOUD_MEMORY:-2G}}
+          cpus: "${BURROW_BUBBLE_CPUS:-${RIVET_CLOUD_CPUS:-2}}"
     healthcheck:
-      test: ["CMD", "rivet-cloud", "health"]
+      test: ["CMD", "burrow-bubble", "health"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
 
 volumes:
+  # Named from when the server was Rivet Cloud. Keep the name: it is where an existing install's data is.
   rivet-cloud-data:

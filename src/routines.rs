@@ -494,17 +494,17 @@ impl Place {
     /// Saves the routines and webhooks, and tells the clients to read them again.
     pub(crate) fn routines_changed(&mut self) {
         if let Err(e) = self.book.write(&self.data) {
-            eprintln!("Rivet Cloud: saving the routines failed: {e}");
+            eprintln!("Burrow Bubble: saving the routines failed: {e}");
         }
         if (!self.hooks.list.is_empty() || self.data.join(HOOKS).exists())
             && let Err(e) = self.hooks.write(&self.data)
         {
-            eprintln!("Rivet Cloud: saving the webhooks failed: {e}");
+            eprintln!("Burrow Bubble: saving the webhooks failed: {e}");
         }
         if (!self.app_events.list.is_empty() || self.data.join(crate::composio::events::FILE).exists())
             && let Err(e) = self.app_events.write(&self.data)
         {
-            eprintln!("Rivet Cloud: saving the routines that start with an app event failed: {e}");
+            eprintln!("Burrow Bubble: saving the routines that start with an app event failed: {e}");
         }
         self.events.send(json!({ "type": "routines" }));
     }
@@ -872,7 +872,7 @@ mod tests {
 
     #[test]
     fn the_file_keeps_hooks_and_their_runs_but_only_digests_of_path_secrets() {
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-hooks-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-hooks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (mut h, id, secret) = hook(Auth::Path);

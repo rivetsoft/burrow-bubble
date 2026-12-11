@@ -8,7 +8,7 @@
 // by file, so Rivet Notes on a computer gets the same change when it syncs. A vault's folders are
 // only where its files are, so a new folder stays on this device until a note is put in it.
 
-const TREE = "rivet-cloud-tree";
+const TREE = "burrow-bubble-tree";
 const FT = { places: null, drag: null, shown: "" };
 
 // This vault's place: { folder, open: [folders], made: [new folders with nothing in them yet] }.

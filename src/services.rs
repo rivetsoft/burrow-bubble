@@ -1,5 +1,5 @@
 //! The model services OpenCode reaches, as the server keeps them for a person: their key for
-//! each, sealed under `RIVET_CLOUD_SECRET_KEY` in the instance's `service-keys` folder, which no
+//! each, sealed under `BURROW_BUBBLE_SECRET_KEY` in the instance's `service-keys` folder, which no
 //! Rivet's provider can read; and the service's list of models, asked for with no key and kept
 //! for an hour for everyone on the server.
 //!
@@ -55,7 +55,7 @@ impl Keys {
 
     /// Why no key can be kept, when the server has no secret to seal one with.
     pub fn off_reason(&self) -> Option<&'static str> {
-        self.sealer.is_none().then_some("This server can't keep keys yet. Its owner sets RIVET_CLOUD_SECRET_KEY to turn that on.")
+        self.sealer.is_none().then_some("This server can't keep keys yet. Its owner sets BURROW_BUBBLE_SECRET_KEY to turn that on.")
     }
 
     pub fn get(&self, service: &Service) -> Option<String> {
@@ -94,9 +94,9 @@ pub fn list(service: &'static Service, fresh: bool) -> Result<Arc<Vec<Listed>>, 
     {
         return Ok(list.clone());
     }
-    // RIVET_CLOUD_SERVICE_MODELS names a saved copy of the service's list, read in place of asking
+    // BURROW_BUBBLE_SERVICE_MODELS names a saved copy of the service's list, read in place of asking
     // it: for checks and pictures of the page, which then need no network.
-    let body = match std::env::var_os("RIVET_CLOUD_SERVICE_MODELS") {
+    let body = match std::env::var_os("BURROW_BUBBLE_SERVICE_MODELS") {
         Some(file) => std::fs::read_to_string(file).map_err(|e| format!("The saved list of models couldn't be read: {e}")),
         None => rivet_team::services::fetch(service),
     };
@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn a_key_is_kept_sealed_and_only_with_the_servers_secret() {
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-service-keys-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-service-keys-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let service = &SERVICES[0];
         let secret = "sk-or-v1-0123456789abcdef";

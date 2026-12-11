@@ -6,11 +6,11 @@
 // pinning with the bar full, pins kept for the person's other devices, an app turned off, and
 // what a guest sees.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/home.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/home.mjs [target/debug/burrow-bubble]
 //
-// RIVET_CLOUD_HOME_SHOTS=FOLDER also saves pictures there, in both looks, light and dark.
+// BURROW_BUBBLE_HOME_SHOTS=FOLDER also saves pictures there, in both looks, light and dark.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -22,9 +22,9 @@ import { freePort } from "./port.mjs";
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
-const shots = process.env.RIVET_CLOUD_HOME_SHOTS || "";
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-home-"));
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
+const shots = process.env.BURROW_BUBBLE_HOME_SHOTS || "";
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-home-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 
@@ -113,7 +113,7 @@ async function main() {
   const browser = await playwright.chromium.launch();
   const open = async (vw, vh, who, q) => {
     const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, hasTouch: vw < 900 });
-    await ctx.addCookies([{ name: "rivet_cloud", value: who, url: base }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: who, url: base }]);
     const page = await ctx.newPage();
     await page.clock.setFixedTime(NOW);
     page.on("pageerror", (e) => failures.push(vw + ": page error " + e.message));
@@ -287,7 +287,7 @@ async function main() {
       HM.data.notes = Array.from({ length: k }, (_, i) => Object.assign({}, T.note, { path: "N" + i + ".md", title: "Note " + (i + 1) }));
       S.marks.groups[0].links = Array.from({ length: k * 9 }, (_, i) => Object.assign({}, T.link, { id: "k" + i, title: "Site " + (i + 1), url: "https://s" + i + ".example.com" }));
       S.ov.offers = Array.from({ length: k }, (_, i) => ({ id: "o" + i, from: rivets.Davis, conv: "chat:" + rivets.Davis, name: "Scout " + (i + 1), title: "Researcher", model: "claude", why: "" }));
-      localStorage.removeItem("rivet-cloud-last-note");
+      localStorage.removeItem("burrow-bubble-last-note");
       draw();
     };
     const measure = () => {
@@ -348,7 +348,7 @@ async function main() {
         await page.waitForTimeout(600);
         const other = await open(390, 844, token);
         ok((await other.evaluate(() => document.documentElement.dataset.homeRows)) === "8", "the count chosen on Home didn't reach the person's other device");
-        await other.evaluate(() => localStorage.setItem("rivet-cloud-look-own", "true"));
+        await other.evaluate(() => localStorage.setItem("burrow-bubble-look-own", "true"));
         await choose(page, 3);
         await page.waitForTimeout(600);
         await other.reload();
