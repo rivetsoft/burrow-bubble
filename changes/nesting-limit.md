@@ -1,0 +1,1 @@
+- **A deeply nested request can't stop the server.** XML in a WebDAV request, and calendars and contacts nested deeper than any real one, are now cut short instead of running the server out of stack.

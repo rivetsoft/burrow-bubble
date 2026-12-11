@@ -4,10 +4,12 @@
 //! - The records are the desktop's file, in the instance's Riveting folder
 //!   (`instances/<id>/riveting/integrations`). No key is ever in it.
 //! - Each key is sealed with AES-256-GCM under a key made from `BURROW_BUBBLE_SECRET_KEY`, which is
-//!   in the server's environment and never on the volume, and kept in
-//!   `instances/<id>/integration-keys`, beside Riveting's folder rather than in it, so Bring Them
-//!   Back never carries it. Without that variable the server keeps no keys, and says so.
-//! - A Rivet's provider starts `burrow-bubble integration-mcp`, which runs with no environment and
+//!   read from the server's environment once at start and then taken out of it (`secrets`), and
+//!   is never on the volume. They're kept in `instances/<id>/integration-keys`, beside Riveting's
+//!   folder rather than in it, so Bring Them Back never carries them. Without that variable the
+//!   server keeps no keys, and says so.
+//! - A Rivet's provider starts `burrow-bubble integration-mcp`, which gets only the provider's
+//!   narrowed environment (`rivet-engine` passes on no secret of the server's) and holds no key: it
 //!   asks the instance over its socket (`instances/<id>/asks.sock`) for a key when a call needs
 //!   one, and before a change. The ask becomes an `integration_ask` event every device hears until
 //!   it's answered at `/api/v1/integrations/asks/{id}`.
@@ -78,16 +80,16 @@ pub struct Sealer([u8; 32]);
 impl Sealer {
     /// From `BURROW_BUBBLE_SECRET_KEY`, when it's set to something long enough to be a secret.
     pub fn from_env() -> Option<Sealer> {
-        std::env::var(KEY_ENV).ok().map(|k| k.trim().to_string()).filter(|k| k.len() >= 16).map(|k| Sealer::new(&k))
+        crate::secrets::secret_key().map(str::trim).filter(|k| k.len() >= 16).map(Sealer::new)
     }
 
     /// Why integration keys are off, for the log at start; None when they're on. The server
     /// never makes a key of its own, which would change from one start to the next.
     pub fn off_reason() -> Option<&'static str> {
-        match std::env::var(KEY_ENV).map(|k| k.trim().len()) {
-            Ok(n) if n >= 16 => None,
-            Ok(0) | Err(_) => Some("BURROW_BUBBLE_SECRET_KEY isn't set, so integration keys are off: integrations that need a key can't be added until it is. Set it to a long random string, and keep it the same."),
-            Ok(_) => Some("BURROW_BUBBLE_SECRET_KEY is shorter than 16 characters, so integration keys are off until it's longer."),
+        match crate::secrets::secret_key().map_or(0, |k| k.trim().len()) {
+            n if n >= 16 => None,
+            0 => Some("BURROW_BUBBLE_SECRET_KEY isn't set, so integration keys are off: integrations that need a key can't be added until it is. Set it to a long random string, and keep it the same."),
+            _ => Some("BURROW_BUBBLE_SECRET_KEY is shorter than 16 characters, so integration keys are off until it's longer."),
         }
     }
 
