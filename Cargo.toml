@@ -50,14 +50,14 @@ rivet-accounts = { path = "../../crates/rivet-accounts" }
 
 # What the rivet command knows about this app (docs/cli.md).
 [package.metadata.rivet]
-id = "cloud"
+id = "burrow-bubble"
 name = "Burrow Bubble"
 program = "burrow-bubble"
 icon = "burrow-bubble"
 desktop = "burrow-bubble.desktop"
 launcher = false
 kind = "server"
-aliases = ["burrow-bubble"]
+aliases = ["cloud", "rivet-cloud"]
 
 [package.metadata.rivet.release]
 channel = "alpha"
