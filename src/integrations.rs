@@ -1,18 +1,18 @@
-//! Integrations on Rivet Cloud: what a person's Rivets reach outside the server, as on the
+//! Integrations on Burrow Bubble: what a person's Rivets reach outside the server, as on the
 //! desktop, from the same catalog and the same tool server (`rivet-integrations`).
 //!
 //! - The records are the desktop's file, in the instance's Riveting folder
 //!   (`instances/<id>/riveting/integrations`). No key is ever in it.
-//! - Each key is sealed with AES-256-GCM under a key made from `RIVET_CLOUD_SECRET_KEY`, which is
+//! - Each key is sealed with AES-256-GCM under a key made from `BURROW_BUBBLE_SECRET_KEY`, which is
 //!   in the server's environment and never on the volume, and kept in
 //!   `instances/<id>/integration-keys`, beside Riveting's folder rather than in it, so Bring Them
 //!   Back never carries it. Without that variable the server keeps no keys, and says so.
-//! - A Rivet's provider starts `rivet-cloud integration-mcp`, which runs with no environment and
+//! - A Rivet's provider starts `burrow-bubble integration-mcp`, which runs with no environment and
 //!   asks the instance over its socket (`instances/<id>/asks.sock`) for a key when a call needs
 //!   one, and before a change. The ask becomes an `integration_ask` event every device hears until
 //!   it's answered at `/api/v1/integrations/asks/{id}`.
 //! - Activepieces, when the server's compose file runs it beside the server
-//!   (`RIVET_CLOUD_ACTIVEPIECES_URL`), is signed in to from the web app: the server registers
+//!   (`BURROW_BUBBLE_ACTIVEPIECES_URL`), is signed in to from the web app: the server registers
 //!   itself with Activepieces' sign-in, the browser comes back to `/api/v1/integrations/signed-in`,
 //!   and the sign-in is sealed like a key. The server renews it when a tool server asks for it,
 //!   so the refresh token never leaves the server's own process.
@@ -35,19 +35,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
 /// Where the server's sealing key comes from.
-pub const KEY_ENV: &str = "RIVET_CLOUD_SECRET_KEY";
+pub const KEY_ENV: &str = "BURROW_BUBBLE_SECRET_KEY";
 /// What's said when it isn't set.
-const NO_KEY: &str = "This server has no RIVET_CLOUD_SECRET_KEY of 16 characters or more, so it can't keep keys. Its owner can set one, then add the key again.";
+const NO_KEY: &str = "This server has no BURROW_BUBBLE_SECRET_KEY of 16 characters or more, so it can't keep keys. Its owner can set one, then add the key again.";
 /// The line in the keys file that says which sealing key they were saved with: a known value
 /// sealed under it. Not a safe id, so no integration can have it.
 const CHECK: &str = "-check";
 /// Keys are kept, and the server has no sealing key to open them.
-const KEYS_LOCKED: &str = "Integration keys are saved on this server, but RIVET_CLOUD_SECRET_KEY isn't set, so they can't be opened. Set it to the key they were saved with.";
+const KEYS_LOCKED: &str = "Integration keys are saved on this server, but BURROW_BUBBLE_SECRET_KEY isn't set, so they can't be opened. Set it to the key they were saved with.";
 /// Keys are kept under a sealing key that isn't the server's now.
-const KEY_CHANGED: &str = "This server's RIVET_CLOUD_SECRET_KEY has changed since its integration keys were saved, so they can't be opened. Set it back to the key they were saved with, or forget them and add each key again.";
+const KEY_CHANGED: &str = "This server's BURROW_BUBBLE_SECRET_KEY has changed since its integration keys were saved, so they can't be opened. Set it back to the key they were saved with, or forget them and add each key again.";
 
 /// Where Activepieces is, when the compose file runs it beside the server.
-pub const ACTIVEPIECES_ENV: &str = "RIVET_CLOUD_ACTIVEPIECES_URL";
+pub const ACTIVEPIECES_ENV: &str = "BURROW_BUBBLE_ACTIVEPIECES_URL";
 
 /// Activepieces' address, when this server has one.
 pub fn activepieces_url() -> Option<String> {
@@ -76,7 +76,7 @@ fn activepieces_state() -> Value {
 pub struct Sealer([u8; 32]);
 
 impl Sealer {
-    /// From `RIVET_CLOUD_SECRET_KEY`, when it's set to something long enough to be a secret.
+    /// From `BURROW_BUBBLE_SECRET_KEY`, when it's set to something long enough to be a secret.
     pub fn from_env() -> Option<Sealer> {
         std::env::var(KEY_ENV).ok().map(|k| k.trim().to_string()).filter(|k| k.len() >= 16).map(|k| Sealer::new(&k))
     }
@@ -86,12 +86,13 @@ impl Sealer {
     pub fn off_reason() -> Option<&'static str> {
         match std::env::var(KEY_ENV).map(|k| k.trim().len()) {
             Ok(n) if n >= 16 => None,
-            Ok(0) | Err(_) => Some("RIVET_CLOUD_SECRET_KEY isn't set, so integration keys are off: integrations that need a key can't be added until it is. Set it to a long random string, and keep it the same."),
-            Ok(_) => Some("RIVET_CLOUD_SECRET_KEY is shorter than 16 characters, so integration keys are off until it's longer."),
+            Ok(0) | Err(_) => Some("BURROW_BUBBLE_SECRET_KEY isn't set, so integration keys are off: integrations that need a key can't be added until it is. Set it to a long random string, and keep it the same."),
+            Ok(_) => Some("BURROW_BUBBLE_SECRET_KEY is shorter than 16 characters, so integration keys are off until it's longer."),
         }
     }
 
     pub fn new(secret: &str) -> Sealer {
+        // The old name stays in the derivation: it is what keeps already-sealed keys readable.
         let d = ring::digest::digest(&ring::digest::SHA256, format!("rivet-cloud integration keys\0{secret}").as_bytes());
         let mut k = [0u8; 32];
         k.copy_from_slice(d.as_ref());
@@ -161,15 +162,15 @@ fn fresh_key(keys: &Path, sealer: &Sealer, id: &str, fetch: &signin::Fetch<'_>) 
                 Ok(s) => {
                     all.insert(id.to_string(), s);
                     if let Err(e) = write_sealed(keys, &all) {
-                        eprintln!("Rivet Cloud: keeping the renewed {id} sign-in: {e}");
+                        eprintln!("Burrow Bubble: keeping the renewed {id} sign-in: {e}");
                     }
                 }
-                Err(e) => eprintln!("Rivet Cloud: keeping the renewed {id} sign-in: {e}"),
+                Err(e) => eprintln!("Burrow Bubble: keeping the renewed {id} sign-in: {e}"),
             }
             Some(n.access)
         }
         Err(e) => {
-            eprintln!("Rivet Cloud: renewing the {id} sign-in: {e}");
+            eprintln!("Burrow Bubble: renewing the {id} sign-in: {e}");
             Some(g.access)
         }
     }
@@ -244,9 +245,9 @@ impl Held {
         };
         let apps = composio.map(|c| c.answers(dir, &records));
         if let Some(why) = key_problem(&keys, sealer.as_ref()) {
-            eprintln!("Rivet Cloud: {}: {why}", dir.display());
+            eprintln!("Burrow Bubble: {}: {why}", dir.display());
         }
-        let mut listener = Listener::bind_serving(&socket, wake, Some(answers), apps).map_err(|e| eprintln!("Rivet Cloud: integrations can't ask before a change: {e}")).ok();
+        let mut listener = Listener::bind_serving(&socket, wake, Some(answers), apps).map_err(|e| eprintln!("Burrow Bubble: integrations can't ask before a change: {e}")).ok();
         let asks = listener.as_mut().map(|l| std::mem::replace(&mut l.asks, std::sync::mpsc::channel().1));
         Held { dir: dir.to_path_buf(), records, keys, socket, sealer, _listener: listener, asks, pending: HashMap::new() }
     }
@@ -338,7 +339,7 @@ impl Paths {
 }
 
 /// The tool server for a Rivet's provider, when it has an integration that runs here:
-/// `rivet-cloud integration-mcp RIVET SOCKET RECORDS STAMP`, and what the Rivet is told about it.
+/// `burrow-bubble integration-mcp RIVET SOCKET RECORDS STAMP`, and what the Rivet is told about it.
 pub fn for_rivet(paths: &Paths, rivet: &str) -> (Option<rivet_engine::Tools>, String) {
     let (records, socket) = (&paths.records, &paths.socket);
     let list: Vec<Integration> = record::load(records).into_iter().filter(runs_here).collect();
@@ -356,7 +357,7 @@ pub fn for_rivet(paths: &Paths, rivet: &str) -> (Option<rivet_engine::Tools>, St
     (tools, line)
 }
 
-/// `rivet-cloud integration-mcp RIVET SOCKET RECORDS [STAMP]`: the tool server a Rivet's
+/// `burrow-bubble integration-mcp RIVET SOCKET RECORDS [STAMP]`: the tool server a Rivet's
 /// provider starts. Keys and asks go over the instance's socket, and so do the apps connected
 /// under the server's Composio key, whose session and key stay in the server; STAMP only makes
 /// the provider start again when the integrations change.
@@ -717,7 +718,7 @@ mod tests {
 
     #[test]
     fn keys_reach_the_tool_server_over_the_socket_and_nowhere_else() {
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-integrations-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-integrations-{}", std::process::id()));
         let data = dir.join("riveting");
         std::fs::create_dir_all(&data).unwrap();
         let h = Held::open(&dir, &data, Some(Sealer::new("a server secret that is long enough")), None, || {});
@@ -744,7 +745,7 @@ mod tests {
 
     #[test]
     fn a_changed_or_missing_server_key_says_so() {
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-integrations-changed-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-integrations-changed-{}", std::process::id()));
         let data = dir.join("riveting");
         std::fs::create_dir_all(&data).unwrap();
         let h = Held::open(&dir, &data, Some(Sealer::new("the first server secret")), None, || {});
@@ -756,7 +757,7 @@ mod tests {
         let h = Held::open(&dir, &data, Some(Sealer::new("a second server secret")), None, || {});
         assert_eq!(h.problem(), Some(KEY_CHANGED));
         assert_eq!(listing(&h, Value::Null)["key_problem"], KEY_CHANGED);
-        assert!(for_rivet(&h.paths(), "nova").1.contains("RIVET_CLOUD_SECRET_KEY has changed"), "the Rivet can tell the person why a tool failed");
+        assert!(for_rivet(&h.paths(), "nova").1.contains("BURROW_BUBBLE_SECRET_KEY has changed"), "the Rivet can tell the person why a tool failed");
         assert!(matches!(h.set_key("github", "x"), Err(Error::Conflict(m)) if m == KEY_CHANGED), "a new key isn't mixed in with ones that can't be opened");
         drop(h);
 
@@ -775,21 +776,22 @@ mod tests {
 
     #[test]
     fn without_the_servers_key_no_key_is_kept() {
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-integrations-nokey-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-integrations-nokey-{}", std::process::id()));
         let h = Held::open(&dir, &dir.join("riveting"), None, None, || {});
         std::fs::create_dir_all(dir.join("riveting")).unwrap();
-        assert!(matches!(h.set_key("github", "x"), Err(Error::Conflict(m)) if m.contains("RIVET_CLOUD_SECRET_KEY")));
+        assert!(matches!(h.set_key("github", "x"), Err(Error::Conflict(m)) if m.contains("BURROW_BUBBLE_SECRET_KEY")));
         drop(h);
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn a_sign_in_is_renewed_here_and_only_its_access_token_goes_out() {
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-integrations-renew-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-integrations-renew-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let keys = dir.join("integration-keys");
         let sealer = Sealer::new("a server secret that is long enough");
-        let g = Grant { access: "old-access".into(), refresh: "sample-refresh".into(), expires: (crate::http::now() + 10) as u64, client: "rivet-cloud-1".into(), token_url: "https://automations.example.org/token".into(), resource: "https://automations.example.org/mcp".into(), ..Default::default() };
+        let g =
+            Grant { access: "old-access".into(), refresh: "sample-refresh".into(), expires: (crate::http::now() + 10) as u64, client: "burrow-bubble-1".into(), token_url: "https://automations.example.org/token".into(), resource: "https://automations.example.org/mcp".into(), ..Default::default() };
         write_sealed(&keys, &BTreeMap::from([("activepieces".to_string(), sealer.seal("activepieces", &g.write()).unwrap())])).unwrap();
         let asked = std::cell::Cell::new(0);
         let token = |_: &str, url: &str, _: &[(&str, &str)], body: Option<&str>| {
@@ -813,12 +815,12 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy");
         let server = |file: &str| {
             let text = std::fs::read_to_string(dir.join(file)).unwrap();
-            text.split_once("  rivet-cloud:\n").unwrap().1.split("\n\n").next().unwrap().to_string()
+            text.split_once("  burrow-bubble:\n").unwrap().1.split("\n\n").next().unwrap().to_string()
         };
-        let added = "      # Where Activepieces is, so the Rivets can use it.\n      - RIVET_CLOUD_ACTIVEPIECES_URL=${ACTIVEPIECES_URL:-${SERVICE_URL_ACTIVEPIECES:-}}\n";
+        let added = "      # Where Activepieces is, so the Rivets can use it.\n      - BURROW_BUBBLE_ACTIVEPIECES_URL=${ACTIVEPIECES_URL:-${SERVICE_URL_ACTIVEPIECES:-}}\n";
         let with = server("compose.activepieces.yaml");
         assert!(with.contains(added));
-        assert_eq!(with.replace(added, ""), server("compose.yaml"), "change compose.yaml's rivet-cloud service in both files");
+        assert_eq!(with.replace(added, ""), server("compose.yaml"), "change compose.yaml's burrow-bubble service in both files");
         let all = std::fs::read_to_string(dir.join("compose.activepieces.yaml")).unwrap();
         assert!(all.contains("      - AP_CLOUD_AUTH_ENABLED=false\n"), "Activepieces' own OAuth apps stay off: they'd send every token refresh through its cloud");
     }
@@ -827,7 +829,7 @@ mod tests {
     fn only_what_runs_here_is_added_or_moved_here() {
         let add = |id: &str| addable(&catalog::get(id).unwrap(), false);
         assert!(add("github") && add("1password") && add("mcp"));
-        assert!(!add("linear") && !add("google-calendar") && !add("rivet-cloud"));
+        assert!(!add("linear") && !add("google-calendar") && !add("burrow-bubble"));
         assert!(!add("activepieces") && addable(&catalog::get("activepieces").unwrap(), true), "Activepieces only on a server that runs it");
         let ap = Integration { id: "activepieces".into(), name: "Activepieces".into(), entry: "activepieces".into(), source: activepieces::SOURCE.into(), address: "https://automations.example.org/mcp".into(), ..Default::default() };
         assert!(runs_here(&ap), "it signs in, but from the web app");

@@ -1,28 +1,28 @@
-# Computers for Rivets, on the machine Rivet Cloud runs on. Add this file to compose.yaml:
+# Computers for Rivets, on the machine Burrow Bubble runs on. Add this file to compose.yaml:
 #
 #   docker compose -f compose.yaml -f compose.computers.yaml up -d
 #
-# Without it, no Rivet has a computer and the server is as it was. With it, Rivet Cloud makes
+# Without it, no Rivet has a computer and the server is as it was. With it, Burrow Bubble makes
 # each Rivet whose computer you turn on a container of its own, through a rootless Podman on this
-# machine. The steps that make that Podman and its socket are in apps/rivet-cloud/README.md,
+# machine. The steps that make that Podman and its socket are in apps/burrow-bubble/README.md,
 # under "Computers for Rivets". Do them first, as a user made for this and nothing else.
 #
 # Never put a Docker socket here, nor the socket of a Podman that runs as root: whoever reaches
-# either is root on this machine. Rivet Cloud checks, and gives Rivets no computers if it is.
+# either is root on this machine. Burrow Bubble checks, and gives Rivets no computers if it is.
 services:
-  rivet-cloud:
+  burrow-bubble:
     environment:
-      - RIVET_CLOUD_COMPUTERS_SOCKET=/run/rivet-computers/podman.sock
+      - BURROW_BUBBLE_COMPUTERS_SOCKET=/run/rivet-computers/podman.sock
       # How many computers run at once, and the most memory, in MB, one gets. Both empty: 2 with
       # 2048 MB each, or what fits the memory this machine has free. Set either and it stands
       # as you set it, so these two never get a default here.
-      - RIVET_CLOUD_COMPUTERS_RUNNING=${RIVET_CLOUD_COMPUTERS_RUNNING:-}
-      - RIVET_CLOUD_COMPUTER_MEMORY_MB=${RIVET_CLOUD_COMPUTER_MEMORY_MB:-}
-      # The most processors one computer gets. Computers run beside Rivet Cloud, outside its own
+      - BURROW_BUBBLE_COMPUTERS_RUNNING=${BURROW_BUBBLE_COMPUTERS_RUNNING:-${RIVET_CLOUD_COMPUTERS_RUNNING:-}}
+      - BURROW_BUBBLE_COMPUTER_MEMORY_MB=${BURROW_BUBBLE_COMPUTER_MEMORY_MB:-${RIVET_CLOUD_COMPUTER_MEMORY_MB:-}}
+      # The most processors one computer gets. Computers run beside Burrow Bubble, outside its own
       # memory and processor limits, so count them against the machine.
-      - RIVET_CLOUD_COMPUTER_CPUS=${RIVET_CLOUD_COMPUTER_CPUS:-2}
+      - BURROW_BUBBLE_COMPUTER_CPUS=${BURROW_BUBBLE_COMPUTER_CPUS:-${RIVET_CLOUD_COMPUTER_CPUS:-2}}
       # The image computers are made from. Empty: the Rivet apps' image at this server's version.
-      - RIVET_CLOUD_COMPUTER_IMAGE=${RIVET_CLOUD_COMPUTER_IMAGE:-}
+      - BURROW_BUBBLE_COMPUTER_IMAGE=${BURROW_BUBBLE_COMPUTER_IMAGE:-${RIVET_CLOUD_COMPUTER_IMAGE:-}}
     volumes:
       # The folder that holds the rootless Podman socket of the user made for computers
       # (RIVET_COMPUTERS_RUN, for example /run/user/1500/podman).

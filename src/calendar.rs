@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn an_event_is_saved_moved_and_deleted_through_the_store() {
-        let root = std::env::temp_dir().join(format!("rivet-cloud-cal-edit-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("burrow-bubble-cal-edit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let mut store = Store::open(&root);
         let dir = store.create_calendar("Personal", face::COLORS[0]).unwrap();

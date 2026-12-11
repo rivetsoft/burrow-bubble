@@ -1,7 +1,7 @@
 // Routines that start with an app event, against a stand-in for Composio's API, so nothing here
 // asks the network or needs a key that works. Starts a scratch server from the built binary, its
 // owner on a computer and a phone, and a teammate, then checks, wide and on a phone:
-//   1. the owner's App events switch in each state: unavailable with no RIVET_CLOUD_SECRET_KEY,
+//   1. the owner's App events switch in each state: unavailable with no BURROW_BUBBLE_SECRET_KEY,
 //      unavailable at an address Composio can't reach, unavailable when the Composio project
 //      already has a webhook (which is left exactly as it is), off, and on; turning it on from the
 //      page makes one webhook, and the signing secret is never in the page;
@@ -13,11 +13,11 @@
 //      connected apps is told so;
 //   6. nothing is wider than the screen.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/events.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/events.mjs [target/debug/burrow-bubble]
 //
-// RIVET_CLOUD_EVENTS_SHOTS=FOLDER also saves pictures there, phone and wide, light and dark.
+// BURROW_BUBBLE_EVENTS_SHOTS=FOLDER also saves pictures there, phone and wide, light and dark.
 
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -31,11 +31,11 @@ import { freePort } from "./port.mjs";
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
-const shots = process.env.RIVET_CLOUD_EVENTS_SHOTS || "";
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
+const shots = process.env.BURROW_BUBBLE_EVENTS_SHOTS || "";
 if (shots) fs.mkdirSync(shots, { recursive: true });
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-events-"));
-const bare = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-events-bare-"));
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-events-"));
+const bare = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-events-bare-"));
 const [port, barePort, fakePort] = [await freePort(), await freePort(), await freePort()];
 const base = "http://127.0.0.1:" + port;
 // A key that is no one's, made here so no file holds one.
@@ -139,9 +139,9 @@ fs.writeFileSync(path.join(data, "tools", "bin", "claude"), "#!/bin/bash\nexport
 let log = "";
 const servers = [];
 const serve = (dir, at, secret) => {
-  const env = Object.assign({}, process.env, { RIVET_CLOUD_COMPOSIO_URL: "http://127.0.0.1:" + fakePort + "/api/v3.1" });
-  delete env.RIVET_CLOUD_SECRET_KEY;
-  if (secret) env.RIVET_CLOUD_SECRET_KEY = "a server secret for checks only";
+  const env = Object.assign({}, process.env, { BURROW_BUBBLE_COMPOSIO_URL: "http://127.0.0.1:" + fakePort + "/api/v3.1" });
+  delete env.BURROW_BUBBLE_SECRET_KEY;
+  if (secret) env.BURROW_BUBBLE_SECRET_KEY = "a server secret for checks only";
   const s = spawn(bin, ["serve", "--data", dir, "--listen", "127.0.0.1:" + at], { stdio: ["ignore", "pipe", "pipe"], env });
   s.stdout.on("data", (b) => (log += b));
   s.stderr.on("data", (b) => (log += b));
@@ -218,7 +218,7 @@ async function main() {
     const o = opts || {};
     const at = o.at || base;
     const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, hasTouch: vw < 900, colorScheme: scheme || "dark", extraHTTPHeaders: o.public ? PUBLIC : {} });
-    await ctx.addCookies([{ name: "rivet_cloud", value: as, url: at }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: as, url: at }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push(vw + ": page error " + e.message));
     await page.goto(at + "/app/");
@@ -275,10 +275,10 @@ async function main() {
     }
   };
 
-  // 1. The switch in each state. No RIVET_CLOUD_SECRET_KEY:
+  // 1. The switch in each state. No BURROW_BUBBLE_SECRET_KEY:
   await every(bareToken, { at: "http://127.0.0.1:" + barePort }, async (pg, name, w) => {
     await evRow(pg).waitFor();
-    ok((await evRow(pg).textContent()).includes("Set RIVET_CLOUD_SECRET_KEY on this server to turn on app events."), "no secret: says so");
+    ok((await evRow(pg).textContent()).includes("Set BURROW_BUBBLE_SECRET_KEY on this server to turn on app events."), "no secret: says so");
     ok(await evRow(pg).locator(".switch").isDisabled(), "no secret: the switch is off and can't be turned on");
     ok((await fits(pg)) <= 0, "no secret: fits " + w);
     await shot(pg, "switch-no-secret-" + name);

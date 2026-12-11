@@ -8,7 +8,7 @@
 // 1) on every surface it sits on, in both looks, for every built-in palette, every accent on
 // every surface of the scale, and accents of any color.
 //
-// Needs nothing but Node:  node apps/rivet-cloud/tests/web/look-math.mjs
+// Needs nothing but Node:  node apps/burrow-bubble/tests/web/look-math.mjs
 
 import fs from "node:fs";
 import path from "node:path";

@@ -189,7 +189,7 @@ async fn shared_sync(State(app): State<App>, headers: HeaderMap, Path(share): Pa
                 return Err(Error::Forbidden("Only the links in the group shared with you can be changed here.".into()));
             }
         }
-        cloud.has_room(&g.instance).map_err(|_| Error::Forbidden(format!("{}'s Rivet Cloud is full, so nothing more fits in what they share. Ask them to make room.", g.by)))?;
+        cloud.has_room(&g.instance).map_err(|_| Error::Forbidden(format!("{}'s Burrow Bubble is full, so nothing more fits in what they share. Ask them to make room.", g.by)))?;
         taken = take(&cloud, &g.instance, &changes)?;
     }
     let db = cloud.db();
@@ -613,14 +613,14 @@ mod tests {
         k.sync(&addr, &kim, NOW + 1000);
         assert_eq!(k.book.groups[0].links.len(), 3);
 
-        // Once Kim's Rivet Cloud is full, nothing more goes in, whoever adds it.
+        // Once Kim's Burrow Bubble is full, nothing more goes in, whoever adds it.
         for i in std::fs::read_dir(data.join("instances")).unwrap().flatten() {
             std::fs::write(i.path().join("filler"), vec![b'x'; 30000]).unwrap();
             crate::people::remeasure(&i.file_name().to_string_lossy());
         }
         let (s, back) = send(&addr, &aaron, &id, link("l:aaron-2", &[("group", &daily), ("url", "https://more.example.org")]));
         assert_eq!(s, 403);
-        assert!(back["error"].as_str().unwrap().contains("Kim's Rivet Cloud is full"), "{back}");
+        assert!(back["error"].as_str().unwrap().contains("Kim's Burrow Bubble is full"), "{back}");
 
         // Aaron leaves it: gone at once, Kim's group as it was.
         assert_eq!(call(&addr, "DELETE", &format!("/api/v1/shares/{id}"), &[("Authorization", &aaron)], None).0, 204);

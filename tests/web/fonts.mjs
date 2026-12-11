@@ -4,14 +4,14 @@
 // dark, on a phone and a wide screen, and fails if any visible text isn't in the look's --font or
 // --mono.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/fonts.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/fonts.mjs [target/debug/burrow-bubble]
 //
-// RIVET_CLOUD_FONT_SHOTS=FOLDER also saves a picture of each view there,
-// RIVET_CLOUD_FONT_OPTIONS='{"font":"system","note_font":"serif"}' checks with those of Look's
+// BURROW_BUBBLE_FONT_SHOTS=FOLDER also saves a picture of each view there,
+// BURROW_BUBBLE_FONT_OPTIONS='{"font":"system","note_font":"serif"}' checks with those of Look's
 // options chosen (the fonts a person can choose are the app's too), and
-// RIVET_CLOUD_FONT_BROWSER=firefox (or webkit) checks in that browser instead of Chromium.
+// BURROW_BUBBLE_FONT_BROWSER=firefox (or webkit) checks in that browser instead of Chromium.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -23,11 +23,11 @@ import { freePort } from "./port.mjs";
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
-const shots = process.env.RIVET_CLOUD_FONT_SHOTS || "";
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
+const shots = process.env.BURROW_BUBBLE_FONT_SHOTS || "";
 // Look's options to check with, as Look keeps them: '{"font":"system","note_font":"serif"}'.
-const options = process.env.RIVET_CLOUD_FONT_OPTIONS || "";
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-fonts-"));
+const options = process.env.BURROW_BUBBLE_FONT_OPTIONS || "";
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-fonts-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 
@@ -66,7 +66,7 @@ async function seed() {
   };
   await call("POST", "/api/v1/notes", token, { name: "Work" });
   const put = (p, text) => call("PUT", "/api/v1/notes/Work/file?path=" + encodeURIComponent(p) + "&base=0", token, text, "text/plain");
-  await put("Plans/Launch.md", "# Launch\n\nThe site goes live with `rivet-cloud serve`.\n\n- [ ] Book the venue #task due:" + day(0) + " priority:high\n- [ ] Send invites #task #people due:" + day(4) + "\n- [x] Pick a date #task\n");
+  await put("Plans/Launch.md", "# Launch\n\nThe site goes live with `burrow-bubble serve`.\n\n- [ ] Book the venue #task due:" + day(0) + " priority:high\n- [ ] Send invites #task #people due:" + day(4) + "\n- [x] Pick a date #task\n");
   await put("Ideas.md", "# Ideas\n\nA calendar view for todos.\n");
   let todos = null;
   for (let i = 0; i < 50 && !(todos && JSON.stringify(todos).includes("Book the venue")); i++) {
@@ -119,7 +119,7 @@ async function check(page, label) {
 
 async function main() {
   const { token, nova } = await seed();
-  const browser = await playwright[process.env.RIVET_CLOUD_FONT_BROWSER || "chromium"].launch();
+  const browser = await playwright[process.env.BURROW_BUBBLE_FONT_BROWSER || "chromium"].launch();
   if (shots) fs.mkdirSync(shots, { recursive: true });
   for (const [vw, vh, size] of [[390, 844, "phone"], [1400, 900, "wide"]]) {
     for (const look of ["modern", "retro"]) {
@@ -135,8 +135,8 @@ async function main() {
         await out.close();
 
         const ctx = await browser.newContext({ viewport: { width: vw, height: vh } });
-        await ctx.addCookies([{ name: "rivet_cloud", value: token, url: base }]);
-        if (options) await ctx.addInitScript((o) => (localStorage.setItem("rivet-cloud-look-own", "true"), localStorage.setItem("rivet-cloud-options", o)), options);
+        await ctx.addCookies([{ name: "burrow_bubble", value: token, url: base }]);
+        if (options) await ctx.addInitScript((o) => (localStorage.setItem("burrow-bubble-look-own", "true"), localStorage.setItem("burrow-bubble-options", o)), options);
         const page = await ctx.newPage();
         page.on("pageerror", (e) => failures.push(tag + ": page error " + e.message));
         // Waits up to "wait" ms for the element, as lists load after the view draws.

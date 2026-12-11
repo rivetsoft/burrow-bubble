@@ -9,8 +9,8 @@
 # The live view at Boat was written from Boat's documentation and checked against a stand-in for
 # its API. This is the check that proves its transport at Boat itself.
 #
-#   apps/rivet-cloud/tests/boat-live.sh ~/boat-key.txt      # the key in a file of its own
-#   BOAT_API_KEY=... apps/rivet-cloud/tests/boat-live.sh    # or in the environment
+#   apps/burrow-bubble/tests/boat-live.sh ~/boat-key.txt      # the key in a file of its own
+#   BOAT_API_KEY=... apps/burrow-bubble/tests/boat-live.sh    # or in the environment
 #
 # The key is never printed and never put on a command line: it reaches the check in its
 # environment, and Boat through curl's standard input. RIVET_BOAT_LIVE_APPS=1 also installs the

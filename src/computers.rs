@@ -2,15 +2,15 @@
 //! off unless the owner sets it up. A computer runs in one of three places, which the owner
 //! chooses in the web app (Preferences, Computers):
 //!
-//! - This server: rootless Podman on the machine Rivet Cloud runs on, reached over the socket the
-//!   owner gives it (`RIVET_CLOUD_COMPUTERS_SOCKET`). The default when the socket is there.
+//! - This server: rootless Podman on the machine Burrow Bubble runs on, reached over the socket the
+//!   owner gives it (`BURROW_BUBBLE_COMPUTERS_SOCKET`). The default when the socket is there.
 //! - Boat (boat.dev), recommended: a machine each, in the owner's own Boat account, with a key
-//!   the owner pastes in, which is sealed at rest under `RIVET_CLOUD_SECRET_KEY` as integration
+//!   the owner pastes in, which is sealed at rest under `BURROW_BUBBLE_SECRET_KEY` as integration
 //!   keys are, never sent back by any route, never logged and never put where a Rivet's
 //!   provider can read it. Rivetsoft hosts nothing: the owner pays Boat directly.
 //! - Incus: a container each (or a virtual machine), in one restricted project of the owner's own
 //!   Incus, on this machine or another. The server joins it once with a trust token the owner
-//!   makes for that project (`RIVET_CLOUD_INCUS_TOKEN`), which leaves a client certificate in the
+//!   makes for that project (`BURROW_BUBBLE_INCUS_TOKEN`), which leaves a client certificate in the
 //!   data folder; one that reaches more than that project is refused.
 //!
 //! With none of them, no Rivet has a computer and nothing here runs, as before. Computers made in one
@@ -21,7 +21,7 @@
 //! (Boat bills for it), and never one whose Rivet is gone, archived or has its computer off.
 //!
 //! A Rivet's provider (claude, codex or grok) never reaches Podman. It gets one tool server,
-//! `rivet-cloud computer-mcp SOCKET TOKEN`, which only passes its messages to this module over
+//! `burrow-bubble computer-mcp SOCKET TOKEN`, which only passes its messages to this module over
 //! the server's own socket, with a token kept in that Rivet's own folder. Everything else is
 //! decided here: whose computer a token means, how many run at once, each person's hours for the
 //! month, when an idle one stops, and which are removed because their Rivet is gone. The Podman
@@ -52,36 +52,36 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
 
 /// The rootless Podman socket of the machine the server runs on. Unset, Rivets have no computers.
-pub const SOCKET_ENV: &str = "RIVET_CLOUD_COMPUTERS_SOCKET";
+pub const SOCKET_ENV: &str = "BURROW_BUBBLE_COMPUTERS_SOCKET";
 /// How many computers run at once (by default 2).
-pub const RUNNING_ENV: &str = "RIVET_CLOUD_COMPUTERS_RUNNING";
+pub const RUNNING_ENV: &str = "BURROW_BUBBLE_COMPUTERS_RUNNING";
 /// The most memory one computer gets, in MB (by default 2048).
-pub const MEMORY_ENV: &str = "RIVET_CLOUD_COMPUTER_MEMORY_MB";
+pub const MEMORY_ENV: &str = "BURROW_BUBBLE_COMPUTER_MEMORY_MB";
 /// The most processors one computer gets (by default 2).
-pub const CPUS_ENV: &str = "RIVET_CLOUD_COMPUTER_CPUS";
+pub const CPUS_ENV: &str = "BURROW_BUBBLE_COMPUTER_CPUS";
 /// The image computers are made from (by default the published image with the Rivet apps, at
 /// the version this server was built with).
-pub const IMAGE_ENV: &str = "RIVET_CLOUD_COMPUTER_IMAGE";
+pub const IMAGE_ENV: &str = "BURROW_BUBBLE_COMPUTER_IMAGE";
 /// How many computers run at once at Boat (by default 4).
-pub const BOAT_RUNNING_ENV: &str = "RIVET_CLOUD_BOAT_RUNNING";
+pub const BOAT_RUNNING_ENV: &str = "BURROW_BUBBLE_BOAT_RUNNING";
 /// The size of computers at Boat: small (by default), default or large.
-pub const BOAT_SIZE_ENV: &str = "RIVET_CLOUD_BOAT_SIZE";
+pub const BOAT_SIZE_ENV: &str = "BURROW_BUBBLE_BOAT_SIZE";
 /// Another address for Boat's API, for a fake Boat in tests and screenshots.
-pub const BOAT_URL_ENV: &str = "RIVET_CLOUD_BOAT_URL";
+pub const BOAT_URL_ENV: &str = "BURROW_BUBBLE_BOAT_URL";
 /// A trust token from the owner's Incus, made for one restricted project, which the server uses
 /// once to join it. Unset, Rivets have no computers in Incus.
-pub const INCUS_TOKEN_ENV: &str = "RIVET_CLOUD_INCUS_TOKEN";
+pub const INCUS_TOKEN_ENV: &str = "BURROW_BUBBLE_INCUS_TOKEN";
 /// The Incus project computers are made in (by default rivet-computers).
-pub const INCUS_PROJECT_ENV: &str = "RIVET_CLOUD_INCUS_PROJECT";
+pub const INCUS_PROJECT_ENV: &str = "BURROW_BUBBLE_INCUS_PROJECT";
 /// How many computers run at once in Incus (by default 2).
-pub const INCUS_RUNNING_ENV: &str = "RIVET_CLOUD_INCUS_RUNNING";
+pub const INCUS_RUNNING_ENV: &str = "BURROW_BUBBLE_INCUS_RUNNING";
 /// The image computers in Incus are made from (by default images:debian/12).
-pub const INCUS_IMAGE_ENV: &str = "RIVET_CLOUD_INCUS_IMAGE";
+pub const INCUS_IMAGE_ENV: &str = "BURROW_BUBBLE_INCUS_IMAGE";
 /// 1 for virtual machines in Incus instead of containers.
-pub const INCUS_VM_ENV: &str = "RIVET_CLOUD_INCUS_VM";
+pub const INCUS_VM_ENV: &str = "BURROW_BUBBLE_INCUS_VM";
 /// The incus command's folder, in the data folder: the remote and the server's client certificate.
 const INCUS_DIR: &str = "incus";
-/// The remote's name in that folder.
+/// The remote's name in that folder. From when the server was Rivet Cloud; an Incus already joined keeps it.
 const INCUS_REMOTE: &str = "rivet-cloud";
 
 const USAGE_FILE: &str = "computers-usage";
@@ -282,7 +282,7 @@ type Hours = Box<dyn Fn(&str) -> Option<u64> + Send + Sync>;
 type Sends = (u64, Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>);
 
 /// What a Rivet is told when its person's space on the server is used up.
-pub const FULL: &str = "This person's Rivet Cloud is full, so nothing more can be sent into the conversation. Tell them: they can delete something or ask the server's owner for more space.";
+pub const FULL: &str = "This person's Burrow Bubble is full, so nothing more can be sent into the conversation. Tell them: they can delete something or ask the server's owner for more space.";
 
 /// Where Rivets' computers run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -370,23 +370,23 @@ impl Computers {
         let socket = std::env::var(SOCKET_ENV).ok().filter(|s| !s.trim().is_empty()).map(|s| PathBuf::from(s.trim()));
         let local = socket.as_ref().and_then(|socket| match Runtime::at_socket(socket) {
             Err(why) => {
-                eprintln!("Rivet Cloud: {SOCKET_ENV} is set, but Rivets get no computers on this server: {why}");
+                eprintln!("Burrow Bubble: {SOCKET_ENV} is set, but Rivets get no computers on this server: {why}");
                 None
             }
             Ok(runtime) if runtime.rootless() != Some(true) => {
-                eprintln!("Rivet Cloud: the Podman on {} runs as root, so Rivets get no computers on this server: a computer there could take over the machine. Give the server a rootless Podman socket instead.", socket.display());
+                eprintln!("Burrow Bubble: the Podman on {} runs as root, so Rivets get no computers on this server: a computer there could take over the machine. Give the server a rootless Podman socket instead.", socket.display());
                 None
             }
             Ok(runtime) => match sized(num(RUNNING_ENV).map(|n| n as usize), num(MEMORY_ENV), available_mb()) {
                 Ok((running, memory_mb, note)) => {
                     (caps.running, caps.memory_mb) = (running, memory_mb);
                     if let Some(note) = note {
-                        eprintln!("Rivet Cloud: {note}");
+                        eprintln!("Burrow Bubble: {note}");
                     }
                     Some(Local::new(runtime))
                 }
                 Err(why) => {
-                    eprintln!("Rivet Cloud: Rivets get no computers on this server: {why}");
+                    eprintln!("Burrow Bubble: Rivets get no computers on this server: {why}");
                     None
                 }
             },
@@ -400,45 +400,45 @@ impl Computers {
         let hidden = local.as_ref().and(socket.clone());
         let all = Computers::assemble(local.clone().map(|l| Arc::new(l) as Arc<dyn Provider>), data, caps.clone(), hidden, sealer, incus);
         if let (Some(local), Some(socket)) = (local, socket) {
-            eprintln!("Rivet Cloud: Rivets can have computers on this server, through the Podman on {}: {} at once, each with up to {} MB and {} processors.", socket.display(), caps.running, caps.memory_mb, caps.cpus);
+            eprintln!("Burrow Bubble: Rivets can have computers on this server, through the Podman on {}: {} at once, each with up to {} MB and {} processors.", socket.display(), caps.running, caps.memory_mb, caps.cpus);
             // Fetched now rather than on a Rivet's first tool call. A pull that fails is said in the
             // log, and computers are made from the plain image until one works.
             let image = caps.image.clone();
             std::thread::spawn(move || {
                 if let Err(e) = local.image(&image) {
-                    eprintln!("Rivet Cloud: no image for Rivets' computers yet: {e}");
+                    eprintln!("Burrow Bubble: no image for Rivets' computers yet: {e}");
                 }
             });
             if !rivet_engine::hides_sockets() {
                 eprintln!(
-                    "Rivet Cloud: WARNING: this kernel can't keep a provider from connecting to a socket, so a provider that got around its own limits could reach the Podman socket and through it every Rivet's computer. Rivets' providers run with their own tools off. Linux 7.1 or later closes this; until then, give the socket's user nothing else on the machine."
+                    "Burrow Bubble: WARNING: this kernel can't keep a provider from connecting to a socket, so a provider that got around its own limits could reach the Podman socket and through it every Rivet's computer. Rivets' providers run with their own tools off. Linux 7.1 or later closes this; until then, give the socket's user nothing else on the machine."
                 );
             }
         }
         if all.incus.is_some() {
-            eprintln!("Rivet Cloud: Rivets can have computers in Incus: {} at once, each with up to {} MB and {} processors.", caps.incus_running, caps.memory_mb, caps.cpus);
+            eprintln!("Burrow Bubble: Rivets can have computers in Incus: {} at once, each with up to {} MB and {} processors.", caps.incus_running, caps.memory_mb, caps.cpus);
         }
         if all.local.is_none() && all.boat_here().is_some() {
-            eprintln!("Rivet Cloud: Rivets can have computers at Boat, with the owner's key: {} at once, each of size {}.", all.caps.boat_running, all.caps.boat_size);
+            eprintln!("Burrow Bubble: Rivets can have computers at Boat, with the owner's key: {} at once, each of size {}.", all.caps.boat_running, all.caps.boat_size);
         }
         Some(all)
     }
 
-    /// The owner's Incus, when `RIVET_CLOUD_INCUS_TOKEN` is set: joined with the token the first
+    /// The owner's Incus, when `BURROW_BUBBLE_INCUS_TOKEN` is set: joined with the token the first
     /// time, and checked each start to reach one restricted, closed project and nothing more.
     /// What's wrong is said in the log, and leaves Incus out.
     fn incus_from_env(data: &Path) -> Option<Arc<Incus>> {
         let token = std::env::var(INCUS_TOKEN_ENV).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())?;
         let conf = data.join(INCUS_DIR);
         if let Err(e) = crate::store::make_private_dir(&conf) {
-            eprintln!("Rivet Cloud: {INCUS_TOKEN_ENV} is set, but Rivets get no computers in Incus: its folder couldn't be made: {e}");
+            eprintln!("Burrow Bubble: {INCUS_TOKEN_ENV} is set, but Rivets get no computers in Incus: its folder couldn't be made: {e}");
             return None;
         }
         let program = "incus";
         if !Incus::joined(program, &conf, INCUS_REMOTE)
             && let Err(e) = Incus::join(program, &conf, INCUS_REMOTE, &token)
         {
-            eprintln!("Rivet Cloud: {INCUS_TOKEN_ENV} is set, but this server couldn't join Incus with it: {e}. A token works once; make a new one with incus config trust add, as the README says.");
+            eprintln!("Burrow Bubble: {INCUS_TOKEN_ENV} is set, but this server couldn't join Incus with it: {e}. A token works once; make a new one with incus config trust add, as the README says.");
             return None;
         }
         let project = std::env::var(INCUS_PROJECT_ENV).ok().map(|p| p.trim().to_string()).filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or_else(|| incus::PROJECT.into());
@@ -448,7 +448,7 @@ impl Computers {
         match incus.check() {
             Ok(_) => Some(Arc::new(incus)),
             Err(why) => {
-                eprintln!("Rivet Cloud: {INCUS_TOKEN_ENV} is set, but Rivets get no computers in Incus: {why}");
+                eprintln!("Burrow Bubble: {INCUS_TOKEN_ENV} is set, but Rivets get no computers in Incus: {why}");
                 None
             }
         }
@@ -586,7 +586,7 @@ impl Computers {
                     }
                 });
             }
-            Err(e) => eprintln!("Rivet Cloud: Rivets' computers can't be reached: {e}"),
+            Err(e) => eprintln!("Burrow Bubble: Rivets' computers can't be reached: {e}"),
         }
         let all = self.clone();
         std::thread::spawn(move || {
@@ -595,19 +595,19 @@ impl Computers {
             loop {
                 if fetched.is_none_or(|t| t.elapsed() > Duration::from_secs(24 * 60 * 60)) {
                     if all.local.as_ref().is_some_and(|local| local.refresh(&all.caps.image)) {
-                        eprintln!("Rivet Cloud: fetched a newer build of the image Rivets' computers are made from. Each computer is made again from it the next time it wakes, keeping its home folder.");
+                        eprintln!("Burrow Bubble: fetched a newer build of the image Rivets' computers are made from. Each computer is made again from it the next time it wakes, keeping its home folder.");
                     }
                     fetched = Some(Instant::now());
                 }
                 if tidied.is_none_or(|t| t.elapsed() > Duration::from_secs(60 * 60)) {
                     match all.tidy() {
-                        Ok(gone) if !gone.is_empty() => eprintln!("Rivet Cloud: removed {} computers whose Rivets are gone.", gone.len()),
+                        Ok(gone) if !gone.is_empty() => eprintln!("Burrow Bubble: removed {} computers whose Rivets are gone.", gone.len()),
                         Ok(_) => {}
-                        Err(e) => eprintln!("Rivet Cloud: couldn't look for computers to remove: {e}"),
+                        Err(e) => eprintln!("Burrow Bubble: couldn't look for computers to remove: {e}"),
                     }
                     let kept = all.keep_alive();
                     if !kept.is_empty() {
-                        eprintln!("Rivet Cloud: woke {} computers at Boat for a minute, so Boat keeps their files.", kept.len());
+                        eprintln!("Burrow Bubble: woke {} computers at Boat for a minute, so Boat keeps their files.", kept.len());
                     }
                     all.look_history();
                     tidied = Some(Instant::now());
@@ -791,8 +791,8 @@ impl Computers {
                 return Err(match place {
                     Place::Server if self.sealer.is_some() => format!("This server runs {} computers at a time, and all of them are in use. Try again in a few minutes. The owner can run computers at Boat instead, in Preferences under Computers.", self.caps.running),
                     Place::Server => format!("This server runs {} computers at a time, and all of them are in use. Try again in a few minutes.", self.caps.running),
-                    Place::Boat => format!("Rivet Cloud runs {} computers at a time at Boat, and all of them are in use. Try again in a few minutes.", self.caps.boat_running),
-                    Place::Incus => format!("Rivet Cloud runs {} computers at a time in Incus, and all of them are in use. Try again in a few minutes.", self.caps.incus_running),
+                    Place::Boat => format!("Burrow Bubble runs {} computers at a time at Boat, and all of them are in use. Try again in a few minutes.", self.caps.boat_running),
+                    Place::Incus => format!("Burrow Bubble runs {} computers at a time in Incus, and all of them are in use. Try again in a few minutes.", self.caps.incus_running),
                 });
             }
             inner = self.freed.wait_timeout(inner, left).unwrap_or_else(|e| e.into_inner()).0;
@@ -838,7 +838,7 @@ impl Computers {
         match computer.last_start() {
             Some(Err(said)) => {
                 if inner.failed.insert(tag.to_string(), said.clone()).as_ref() != Some(&said) {
-                    eprintln!("Rivet Cloud: a Rivet's computer couldn't start. {said}");
+                    eprintln!("Burrow Bubble: a Rivet's computer couldn't start. {said}");
                 }
                 if inner.awake.get(tag).is_some_and(|a| a.calls == 0) {
                     self.count(&mut inner);
@@ -997,7 +997,7 @@ impl Computers {
         let list = match boat.list_tagged(&self.server) {
             Ok(list) => list,
             Err(e) => {
-                eprintln!("Rivet Cloud: couldn't look for Boat computers to keep alive: {e}");
+                eprintln!("Burrow Bubble: couldn't look for Boat computers to keep alive: {e}");
                 return Vec::new();
             }
         };
@@ -1014,7 +1014,7 @@ impl Computers {
                     lock(&self.kept).insert(c.rivet.clone(), now);
                     done.push(c.rivet);
                 }
-                Err(e) => eprintln!("Rivet Cloud: couldn't keep a computer alive at Boat: {e}"),
+                Err(e) => eprintln!("Burrow Bubble: couldn't keep a computer alive at Boat: {e}"),
             }
         }
         if !done.is_empty() {
@@ -1033,7 +1033,7 @@ impl Computers {
         match boat.keeping_history(&self.server) {
             Ok(list) => Some(self.note_history(list.into_iter().map(|c| c.rivet).collect(), true)),
             Err(e) => {
-                eprintln!("Rivet Cloud: couldn't ask Boat which computers it keeps a history for: {e}");
+                eprintln!("Burrow Bubble: couldn't ask Boat which computers it keeps a history for: {e}");
                 None
             }
         }
@@ -1113,7 +1113,7 @@ impl Computers {
             self.freed.notify_all();
             match made {
                 Ok(_) => {
-                    eprintln!("Rivet Cloud: made a computer at Boat again, so Boat keeps no history for it.");
+                    eprintln!("Burrow Bubble: made a computer at Boat again, so Boat keeps no history for it.");
                     lock(&self.history).problem = None;
                     self.look_history();
                     return Some(c.rivet.clone());
@@ -1123,7 +1123,7 @@ impl Computers {
                 // it from scratch, with monitoring off.
                 Err(e) if e == boat::EXPIRED => {}
                 Err(e) => {
-                    eprintln!("Rivet Cloud: couldn't make a computer at Boat again: {e}");
+                    eprintln!("Burrow Bubble: couldn't make a computer at Boat again: {e}");
                     later(Some(e));
                     return None;
                 }
@@ -1175,8 +1175,8 @@ impl Computers {
         let saved = self.data.join(BOAT_KEY_FILE).is_file();
         let opens = self.boat_here().is_some();
         let problem = match (saved, opens, self.sealer.is_some()) {
-            (true, false, false) => Some("A Boat key is saved, but this server's RIVET_CLOUD_SECRET_KEY isn't set, so it can't be opened. Set it to the secret the key was saved with."),
-            (true, false, true) => Some("The saved Boat key can't be opened: RIVET_CLOUD_SECRET_KEY has changed since it was saved. Set it back, or remove the key and add it again."),
+            (true, false, false) => Some("A Boat key is saved, but this server's BURROW_BUBBLE_SECRET_KEY isn't set, so it can't be opened. Set it to the secret the key was saved with."),
+            (true, false, true) => Some("The saved Boat key can't be opened: BURROW_BUBBLE_SECRET_KEY has changed since it was saved. Set it back, or remove the key and add it again."),
             _ => None,
         };
         let (boat_mb, boat_cpus) = self.size(Place::Boat, None);
@@ -1214,7 +1214,7 @@ impl Computers {
         match place {
             Place::Server if self.local.is_none() => return Err("This server can't run computers itself yet: it needs a rootless Podman socket, as the README says under Computers for Rivets.".into()),
             Place::Boat if self.boat_here().is_none() => return Err("Add a Boat key first.".into()),
-            Place::Incus if self.incus.is_none() => return Err("This server isn't joined to an Incus yet: it needs RIVET_CLOUD_INCUS_TOKEN, as the README says under Computers for Rivets.".into()),
+            Place::Incus if self.incus.is_none() => return Err("This server isn't joined to an Incus yet: it needs BURROW_BUBBLE_INCUS_TOKEN, as the README says under Computers for Rivets.".into()),
             _ => {}
         }
         if self.place().map(|(p, _)| p) != Some(place) {
@@ -1287,7 +1287,7 @@ impl Computers {
 }
 
 /// Why the server can't keep a Boat key, for the owner.
-pub const NO_SECRET: &str = "This server can't keep a key yet: it seals keys with RIVET_CLOUD_SECRET_KEY, which isn't set. Set it to a long random string where the server runs, then add the key.";
+pub const NO_SECRET: &str = "This server can't keep a key yet: it seals keys with BURROW_BUBBLE_SECRET_KEY, which isn't set. Set it to a long random string where the server runs, then add the key.";
 
 /// The owner's routes: where computers run, the keep-alive, and the Boat key, which goes in once
 /// and is never sent back.
@@ -1411,7 +1411,7 @@ fn write_usage(path: &Path, month: &str, seconds: &HashMap<String, u64>) {
     let _ = write_private(path, text.as_bytes());
 }
 
-/// `rivet-cloud computer-mcp SOCKET TOKEN [STAMP]`: the tool server a Rivet's provider starts for
+/// `burrow-bubble computer-mcp SOCKET TOKEN [STAMP]`: the tool server a Rivet's provider starts for
 /// its computer. It holds nothing and decides nothing: it sends the token in the file TOKEN, then
 /// passes every message to the server and every answer back. STAMP only makes the provider start
 /// again when the computer's settings change.
@@ -1451,7 +1451,7 @@ pub(crate) mod tests {
     use rivet_computer::fake_boat::FakeBoat;
 
     fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-computers-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-computers-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("instances")).unwrap();
         dir
@@ -1613,7 +1613,8 @@ pub(crate) mod tests {
                 for name in [RUNNING_ENV, MEMORY_ENV] {
                     let Some((_, value)) = line.split_once(&format!("{name}=")) else { continue };
                     seen += 1;
-                    assert_eq!(value, format!("${{{name}:-}}"), "{file} passes {name} through with nothing when it isn't set");
+                    let old = name.replacen("BURROW_BUBBLE_", "RIVET_CLOUD_", 1);
+                    assert_eq!(value, format!("${{{name}:-${{{old}:-}}}}"), "{file} passes {name} (or its old name) through with nothing when it isn't set");
                 }
             }
         }
@@ -1628,20 +1629,20 @@ pub(crate) mod tests {
         assert_eq!(sized(None, None, Some(4096)), Ok((2, 2048, None)));
         let (most, each, note) = sized(None, None, Some(3000)).unwrap();
         assert_eq!((most, each), (1, 2048), "one at the usual size when two don't fit");
-        assert_eq!(note.as_deref(), Some("this machine has about 3000 MB of memory free, so 1 computer runs at a time with up to 2048 MB, instead of 2 with up to 2048 MB each. Set RIVET_CLOUD_COMPUTERS_RUNNING and RIVET_CLOUD_COMPUTER_MEMORY_MB to choose yourself."));
+        assert_eq!(note.as_deref(), Some("this machine has about 3000 MB of memory free, so 1 computer runs at a time with up to 2048 MB, instead of 2 with up to 2048 MB each. Set BURROW_BUBBLE_COMPUTERS_RUNNING and BURROW_BUBBLE_COMPUTER_MEMORY_MB to choose yourself."));
         let (most, each, note) = sized(None, None, Some(1600)).unwrap();
         assert_eq!((most, each), (1, 1280), "what's free less 256 MB, in steps of 256 MB");
         assert!(note.unwrap().starts_with("this machine has about 1600 MB of memory free, so 1 computer runs at a time with up to 1280 MB,"));
         assert_eq!(sized(None, None, Some(1280)).unwrap().1, 1024, "down to the floor");
         assert_eq!(
             sized(None, None, Some(1279)),
-            Err("this machine has about 1279 MB of memory free, and a Rivet's computer needs 1024 MB with 256 MB left for the rest. Free some memory and start the server again, or set RIVET_CLOUD_COMPUTERS_RUNNING and RIVET_CLOUD_COMPUTER_MEMORY_MB yourself.".to_string())
+            Err("this machine has about 1279 MB of memory free, and a Rivet's computer needs 1024 MB with 256 MB left for the rest. Free some memory and start the server again, or set BURROW_BUBBLE_COMPUTERS_RUNNING and BURROW_BUBBLE_COMPUTER_MEMORY_MB yourself.".to_string())
         );
         // What the owner set always stands, with a warning that names both settings when it doesn't fit.
         assert_eq!(sized(Some(1), Some(512), Some(600)), Ok((1, 512, None)));
         let (most, each, note) = sized(Some(2), None, Some(1600)).unwrap();
         assert_eq!((most, each), (2, 2048));
-        assert_eq!(note.as_deref(), Some("WARNING: this machine has about 1600 MB of memory free, and 2 computers with up to 2048 MB each can use 4096 MB. Lower RIVET_CLOUD_COMPUTERS_RUNNING or RIVET_CLOUD_COMPUTER_MEMORY_MB so they fit."));
+        assert_eq!(note.as_deref(), Some("WARNING: this machine has about 1600 MB of memory free, and 2 computers with up to 2048 MB each can use 4096 MB. Lower BURROW_BUBBLE_COMPUTERS_RUNNING or BURROW_BUBBLE_COMPUTER_MEMORY_MB so they fit."));
         let (most, each, note) = sized(None, Some(512), Some(700)).unwrap();
         assert_eq!((most, each), (2, 512), "one setting is enough for the server to leave both alone");
         assert!(note.unwrap().starts_with("WARNING: "));
@@ -2041,7 +2042,7 @@ pub(crate) mod tests {
         let mut other = Computers::assemble(None, &data, Caps::default(), None, Some(Sealer::new("another secret, also long enough")), None);
         Arc::get_mut(&mut other).unwrap().boat_url = fake.url.clone();
         assert!(!other.active());
-        assert!(other.owner_json()["boat"]["problem"].as_str().unwrap().contains("RIVET_CLOUD_SECRET_KEY has changed"));
+        assert!(other.owner_json()["boat"]["problem"].as_str().unwrap().contains("BURROW_BUBBLE_SECRET_KEY has changed"));
         let none = Computers::assemble(None, &data, Caps::default(), None, None, None);
         assert_eq!(none.save_boat_key(BOAT_KEY).unwrap_err(), NO_SECRET);
         assert_eq!(all.remove_boat_key(false).unwrap(), 0);

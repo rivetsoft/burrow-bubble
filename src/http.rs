@@ -30,7 +30,9 @@ impl FromRef<App> for Shared {
     }
 }
 
-const COOKIE: &str = "rivet_cloud";
+const COOKIE: &str = "burrow_bubble";
+/// The cookie's name while the server was Rivet Cloud, still taken so no browser is signed out.
+const OLD_COOKIE: &str = "rivet_cloud";
 
 pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Router {
     let app = App { cloud, rivetings };
@@ -124,7 +126,7 @@ impl IntoResponse for Error {
             Error::Conflict(m) => (StatusCode::CONFLICT, m),
             Error::TooMany(m) => (StatusCode::TOO_MANY_REQUESTS, m),
             Error::Internal(detail) => {
-                eprintln!("Rivet Cloud: {detail}");
+                eprintln!("Burrow Bubble: {detail}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong on the server. Its log has the details.".to_string())
             }
         };
@@ -144,7 +146,15 @@ pub(crate) fn token_of(headers: &HeaderMap) -> Option<String> {
     if let Some(bearer) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")) {
         return Some(bearer.trim().to_string());
     }
-    headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|c| c.trim().strip_prefix(&format!("{COOKIE}=")).map(str::to_string))
+    let jar = || headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';'));
+    [COOKIE, OLD_COOKIE].into_iter().find_map(|name| jar().find_map(|c| c.trim().strip_prefix(&format!("{name}=")).filter(|t| !t.is_empty()).map(str::to_string)))
+}
+
+/// Signs this browser out: the cookie emptied, under its old name too.
+pub(crate) fn clear_cookies(headers: &HeaderMap, res: &mut Response) {
+    res.headers_mut().insert(header::SET_COOKIE, cookie(headers, "", 0));
+    let old = cookie(headers, "", 0).to_str().expect("a plain cookie").replacen(COOKIE, OLD_COOKIE, 1);
+    res.headers_mut().append(header::SET_COOKIE, HeaderValue::from_str(&old).expect("a plain cookie"));
 }
 
 pub(crate) fn session(cloud: &Shared, headers: &HeaderMap) -> Result<Session, Error> {
@@ -208,7 +218,7 @@ async fn forget(State(cloud): State<Shared>, headers: HeaderMap, Path(id): Path<
     lock_cloud(&cloud).forget(&by, &id, now())?;
     let mut res = StatusCode::NO_CONTENT.into_response();
     if id == by.device {
-        res.headers_mut().insert(header::SET_COOKIE, cookie(&headers, "", 0));
+        clear_cookies(&headers, &mut res);
     }
     Ok(res)
 }
@@ -257,6 +267,19 @@ pub(crate) mod tests {
     use super::*;
     use std::io::{Read, Write};
 
+    #[test]
+    fn a_browser_signed_in_as_rivet_cloud_stays_signed_in_and_signs_out_of_both() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, HeaderValue::from_static("theme=dark; rivet_cloud=old-token"));
+        assert_eq!(token_of(&headers).as_deref(), Some("old-token"));
+        headers.insert(header::COOKIE, HeaderValue::from_static("rivet_cloud=old-token; burrow_bubble=new-token"));
+        assert_eq!(token_of(&headers).as_deref(), Some("new-token"), "the new name wins");
+        let mut res = StatusCode::NO_CONTENT.into_response();
+        clear_cookies(&headers, &mut res);
+        let set: Vec<_> = res.headers().get_all(header::SET_COOKIE).iter().map(|v| v.to_str().unwrap().to_string()).collect();
+        assert!(set.iter().any(|c| c.starts_with("burrow_bubble=;") && c.contains("Max-Age=0")) && set.iter().any(|c| c.starts_with("rivet_cloud=;") && c.contains("Max-Age=0")), "{set:?}");
+    }
+
     /// A real server on a free port, in its own runtime, for the life of the test. Returns its
     /// address and the setup code it would print.
     fn start(name: &str) -> (String, String) {
@@ -293,7 +316,7 @@ pub(crate) mod tests {
 
     /// The same, giving the server's state too, for checks that run its background work.
     pub(crate) fn start_app(name: &str, shape: impl FnOnce(crate::riveting::Rivetings, &std::path::Path) -> crate::riveting::Rivetings) -> (String, String, std::path::PathBuf, App) {
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-http-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-http-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let cloud = Cloud::open(dir.clone(), now()).unwrap();
         let code = cloud.setup_code().unwrap().to_string();

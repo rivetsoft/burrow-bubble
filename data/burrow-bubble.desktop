@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=Rivet Cloud
+Name=Burrow Bubble
 GenericName=Server
 Comment=The Rivet server you host yourself
-Exec=rivet-cloud serve
-Icon=rivet-cloud
+Exec=burrow-bubble serve
+Icon=burrow-bubble
 Terminal=true
 NoDisplay=true
 Categories=Network;Server;ConsoleOnly;
-Keywords=rivet;cloud;server;self-hosted;sync;
+Keywords=burrow;bubble;rivet;cloud;server;self-hosted;sync;

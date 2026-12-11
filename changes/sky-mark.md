@@ -1,1 +1,0 @@
-- Rivet Cloud's icon is now a sky-blue cloud, in the web app's sidebar, on the pairing page, in About, in the browser tab and on a phone's home screen.

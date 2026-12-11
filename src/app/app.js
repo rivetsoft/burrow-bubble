@@ -1,5 +1,5 @@
 "use strict";
-// Rivet Cloud's web app, for phones and browsers. It pairs with a code, then shows the person's
+// Burrow Bubble's web app, for phones and browsers. It pairs with a code, then shows the person's
 // Rivets, rooms, board, notes, todos, calendar, contacts and bookmarks through the same API and event stream as
 // Riveting's window. It opens on Home, which gathers what matters today from every app (home.js).
 // A wide window has a ribbon of apps down its left edge and Preferences behind a cog at its foot;
@@ -91,30 +91,31 @@ const $ = (sel) => document.querySelector(sel);
 const app = document.getElementById("app");
 
 // The Bookmarks tab's copy on this phone, so it works without a connection.
-const MARKS = "rivet-cloud-bookmarks";
-const WAITING = "rivet-cloud-bookmarks-waiting";
-const CLOCK = "rivet-cloud-bookmarks-clock";
+const MARKS = "burrow-bubble-bookmarks";
+const WAITING = "burrow-bubble-bookmarks-waiting";
+const CLOCK = "burrow-bubble-bookmarks-clock";
 // The Notes tab's copy: { vaults, lists: { vault: notes }, texts: { "vault/path": { version, text } } },
 // and its saves waiting for the server.
-const NOTES = "rivet-cloud-notes";
-const NOTES_WAITING = "rivet-cloud-notes-waiting";
+const NOTES = "burrow-bubble-notes";
+const NOTES_WAITING = "burrow-bubble-notes-waiting";
 // The web app's own settings, as the server last gave them: which apps show, and whether the
 // first-run guide was seen. Kept here so the right tabs show without a connection.
+// Its name, from when the server was Rivet Cloud, is the server's key for them too, so it stays.
 const WEB = "rivet-cloud-web";
 // The look the person's computers sync (light or dark, the accent and the style), which Look's
 // From Your Computer follows; look.js reads it before the page draws.
-const SYNCED_LOOK = "rivet-cloud-synced-look";
+const SYNCED_LOOK = "burrow-bubble-synced-look";
 // The desktop colors the person's computers sent (look.js reads it), and whether this device
 // keeps a look of its own.
-const DESKTOPS = "rivet-cloud-desktops";
-const LOOK_OWN = "rivet-cloud-look-own";
+const DESKTOPS = "burrow-bubble-desktops";
+const LOOK_OWN = "burrow-bubble-look-own";
 // Whose picture for Home this browser keeps for opening without a connection.
-const PICTURE_OF = "rivet-cloud-picture-of";
+const PICTURE_OF = "burrow-bubble-picture-of";
 const dropPicture = () => ("caches" in window ? caches.delete("home-picture").catch(() => false) : Promise.resolve(false));
 // The vault last open in Notes, to open again.
-const VAULT = "rivet-cloud-vault";
+const VAULT = "burrow-bubble-vault";
 // The note last open on this device, which Home offers to continue: { vault, path }.
-const LAST_NOTE = "rivet-cloud-last-note";
+const LAST_NOTE = "burrow-bubble-last-note";
 
 // The apps, in the ribbon's and the tabs' order.
 const APPS = [
@@ -210,7 +211,7 @@ async function api(method, path, body) {
     res = await fetch(path, { method, credentials: "same-origin", headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
   } catch (e) {
     setOnline(false);
-    throw new Failed(0, "Rivet Cloud isn't reachable. Check your connection, then try again.");
+    throw new Failed(0, "Burrow Bubble isn't reachable. Check your connection, then try again.");
   }
   setOnline(true);
   const date = Date.parse(res.headers.get("Date"));
@@ -455,7 +456,7 @@ function onEvent(ev) {
       for (const k of Object.keys(S.asks)) if (S.asks[k].id === ev.id) delete S.asks[k];
       break;
     case "refused":
-      toast(ev.name + " asked to run something on the server, and Rivet Cloud refused.");
+      toast(ev.name + " asked to run something on the server, and Burrow Bubble refused.");
       break;
     case "offers":
       for (const o of ev.offers || []) if (!(ov.offers || []).some((x) => x.id === o.id)) toast(nameOf(o.from) + " suggested a new Rivet.");
@@ -643,7 +644,7 @@ async function loadBoard() {
 }
 
 // The web app's settings, from the settings the server keeps for this person. A guest has no
-// Rivet Cloud of their own to keep them in, and sees only the apps for what's shared with them.
+// Burrow Bubble of their own to keep them in, and sees only the apps for what's shared with them.
 async function loadWeb() {
   if (S.me.person.role === "guest") {
     S.lent = await api("GET", "/api/v1/shares").then((got) => got.with_me.map((s) => s.kind), () => []);
@@ -693,7 +694,7 @@ const lookOptions = () => {
   return out;
 };
 const lookText = () => {
-  const c = recall("rivet-cloud-colors") || {};
+  const c = recall("burrow-bubble-colors") || {};
   const text = (k) => {
     try {
       return localStorage.getItem(k) || "";
@@ -702,7 +703,7 @@ const lookText = () => {
     }
   };
   // A palette goes by its name: every device has the colors.
-  return JSON.stringify({ source: c.source || "", palette: (c.palette && c.palette.name) || "", accent: c.accent || "", secondary: c.secondary || "", tertiary: c.tertiary || "", surface_dark: c.surface_dark || "", surface_light: c.surface_light || "", tint: Boolean(c.tint), desktop: c.desktop || "", theme: text("rivet-cloud-theme"), style: text("rivet-cloud-look"), options: lookOptions() });
+  return JSON.stringify({ source: c.source || "", palette: (c.palette && c.palette.name) || "", accent: c.accent || "", secondary: c.secondary || "", tertiary: c.tertiary || "", surface_dark: c.surface_dark || "", surface_light: c.surface_light || "", tint: Boolean(c.tint), desktop: c.desktop || "", theme: text("burrow-bubble-theme"), style: text("burrow-bubble-look"), options: lookOptions() });
 };
 // Sends this device's look to the person's others, after a change in Look.
 function sendLook() {
@@ -714,7 +715,7 @@ function sendLook() {
 function takeLook() {
   if (!S.me || guest() || lookOwn()) return;
   if (!S.web.look) {
-    if (recall("rivet-cloud-colors") || recall("rivet-cloud-synced-look") || recall("rivet-cloud-options")) sendLook();
+    if (recall("burrow-bubble-colors") || recall("burrow-bubble-synced-look") || recall("burrow-bubble-options")) sendLook();
     return;
   }
   if (S.web.look === lookText()) return;
@@ -725,10 +726,10 @@ function takeLook() {
     return;
   }
   const scheme = RIVET_SCHEMES.find((p) => p.name === l.palette);
-  remember("rivet-cloud-colors", { source: l.source, palette: scheme ? { name: scheme.name, dark: scheme.dark, colors: scheme.colors } : null, accent: l.accent, secondary: l.secondary, tertiary: l.tertiary, surface_dark: l.surface_dark, surface_light: l.surface_light, tint: Boolean(l.tint), desktop: l.desktop });
-  remember("rivet-cloud-options", l.options && Object.keys(l.options).length ? l.options : null);
+  remember("burrow-bubble-colors", { source: l.source, palette: scheme ? { name: scheme.name, dark: scheme.dark, colors: scheme.colors } : null, accent: l.accent, secondary: l.secondary, tertiary: l.tertiary, surface_dark: l.surface_dark, surface_light: l.surface_light, tint: Boolean(l.tint), desktop: l.desktop });
+  remember("burrow-bubble-options", l.options && Object.keys(l.options).length ? l.options : null);
   try {
-    for (const [k, v] of [["rivet-cloud-theme", l.theme], ["rivet-cloud-look", l.style]]) v ? localStorage.setItem(k, v) : localStorage.removeItem(k);
+    for (const [k, v] of [["burrow-bubble-theme", l.theme], ["burrow-bubble-look", l.style]]) v ? localStorage.setItem(k, v) : localStorage.removeItem(k);
   } catch (e) {}
   RivetLook.apply();
   draw();
@@ -938,7 +939,7 @@ function toast(text, action) {
 
 function drawUnreachable() {
   app.innerHTML =
-    '<div class="app"><div class="banner">' + I("off") + '<div class="grow">Rivet Cloud isn\'t reachable. Your Rivets are still on the server.</div></div>' +
+    '<div class="app"><div class="banner">' + I("off") + '<div class="grow">Burrow Bubble isn\'t reachable. Your Rivets are still on the server.</div></div>' +
     '<div class="scroll"><div class="empty"><div class="big-ic">' + I("server") + '</div><div class="ttl">Waiting for the server</div><p class="muted">This opens your Rivets as soon as your server answers.</p>' +
     '<button class="btn accent" data-act="retry">' + I("refresh") + "Try Again</button></div></div></div>";
 }
@@ -1023,7 +1024,7 @@ function layout() {
 }
 
 function offlineBanner() {
-  return S.online ? "" : '<div class="banner" role="status">' + I("off") + "<div class=\"grow\">Rivet Cloud isn't reachable. This shows the last you saw, and sending is off until it answers.</div></div>";
+  return S.online ? "" : '<div class="banner" role="status">' + I("off") + "<div class=\"grow\">Burrow Bubble isn't reachable. This shows the last you saw, and sending is off until it answers.</div></div>";
 }
 
 const asking = () => rivets().filter((r) => askFor(r)).length + offersIn().length + changesIn().length;
@@ -1065,7 +1066,7 @@ function menuHtml(said) {
     return '<div class="dr-row"><button class="item dr-go" data-menu="go" data-id="' + a.id + '" aria-current="' + (here === a.id ? "page" : "false") + '"><span class="ic">' + I(a.icon) + '</span><span class="grow ttl">' + a.label + "</span>" + (a.id === "rivets" && asking() ? '<span class="dr-n">' + asking() + "</span>" : "") + "</button>" + pin + "</div>";
   };
   const note = said || (full ? "The bar is full. Take one off to pin another." : on.length + " of " + BAR_PINS + " pinned to the bar.");
-  return '<div class="dr-scrim" data-menu="close"></div><aside class="drawer" role="dialog" aria-modal="true" aria-label="Menu"><header class="dr-top"><img class="logo" src="icon.svg" alt=""><span class="grow dr-name">Rivet Cloud</span><button class="btn ghost icon" data-menu="close" title="Close" aria-label="Close Menu">' + I("close") + '</button></header><nav class="dr-list" aria-label="Views">' + menuItems().map(row).join("") + '</nav><p class="dr-note' + (said ? " said" : "") + '" id="dr-note" role="status">' + esc(note) + "</p></aside>";
+  return '<div class="dr-scrim" data-menu="close"></div><aside class="drawer" role="dialog" aria-modal="true" aria-label="Menu"><header class="dr-top"><img class="logo" src="icon.svg" alt=""><span class="grow dr-name">Burrow Bubble</span><button class="btn ghost icon" data-menu="close" title="Close" aria-label="Close Menu">' + I("close") + '</button></header><nav class="dr-list" aria-label="Views">' + menuItems().map(row).join("") + '</nav><p class="dr-note' + (said ? " said" : "") + '" id="dr-note" role="status">' + esc(note) + "</p></aside>";
 }
 
 function openDrawer() {
@@ -1127,7 +1128,7 @@ const emptyPane = (icon, title, text) => '<div class="scroll"><div class="empty"
 
 function appScreen() {
   if (S.tab === "home") return homeScreen();
-  if (!appsShown().length) return bar("Rivet Cloud") + '<div class="scroll"><div class="empty"><div class="big-ic">' + I("grid") + '</div><div class="ttl">Every app is off</div><p class="muted">Turn one on in Preferences, on the Apps page.</p><button class="btn accent" data-act="page" data-page="apps">' + I("cog") + "Open Apps</button></div></div>";
+  if (!appsShown().length) return bar("Burrow Bubble") + '<div class="scroll"><div class="empty"><div class="big-ic">' + I("grid") + '</div><div class="ttl">Every app is off</div><p class="muted">Turn one on in Preferences, on the Apps page.</p><button class="btn accent" data-act="page" data-page="apps">' + I("cog") + "Open Apps</button></div></div>";
   if (inRivets(S.tab) && S.wide) (RV.view = S.tab), (S.tab = "rivets");
   if (S.tab === "routines") return rtView(true);
   if (S.tab === "memory") return rvMemScreen();
@@ -1360,7 +1361,7 @@ async function noteFetch(method, path, body) {
     res = await fetch(path, { method, credentials: "same-origin", headers: body != null ? { "Content-Type": "text/markdown; charset=utf-8" } : {}, body: body != null ? body : undefined });
   } catch (e) {
     setOnline(false);
-    throw new Failed(0, "Rivet Cloud isn't reachable. Check your connection, then try again.");
+    throw new Failed(0, "Burrow Bubble isn't reachable. Check your connection, then try again.");
   }
   setOnline(true);
   return res;
@@ -1472,7 +1473,7 @@ async function saveNote(vault, path, base, text) {
     if (e.status !== 0) return toast(e.message);
     S.notesWaiting.push({ vault, path, base, text });
     remember(NOTES_WAITING, S.notesWaiting);
-    toast("Saved on this phone. It syncs when Rivet Cloud answers.");
+    toast("Saved on this phone. It syncs when Burrow Bubble answers.");
   }
   loadNotes().then(draw, () => draw());
 }
@@ -1626,7 +1627,7 @@ function noVaults() {
   const vaults = S.notes.vaults;
   let h = bar("Notes") + offlineBanner() + '<div class="scroll" id="notes">';
   if (!vaults) return h + '<div class="empty"><div class="spin"></div></div></div>';
-  return h + '<div class="empty"><div class="big-ic">' + I("note") + '</div><div class="ttl">No vaults yet</div><p class="muted">' + (guest() ? "Vaults people share with you show here." : "Turn on Sync with Rivet Cloud for a vault in Rivet Notes\' Preferences on a computer" + (makesVaults() ? ", or make one here." : ".")) + "</p>" + (makesVaults() ? '<button class="btn accent" data-act="vault-new">' + I("plus") + "New Vault</button>" : "") + "</div></div>";
+  return h + '<div class="empty"><div class="big-ic">' + I("note") + '</div><div class="ttl">No vaults yet</div><p class="muted">' + (guest() ? "Vaults people share with you show here." : "Turn on Sync with Burrow Bubble for a vault in Rivet Notes\' Preferences on a computer" + (makesVaults() ? ", or make one here." : ".")) + "</p>" + (makesVaults() ? '<button class="btn accent" data-act="vault-new">' + I("plus") + "New Vault</button>" : "") + "</div></div>";
 }
 
 // The vault picker in the notes column's header: the open vault's name, which opens a menu of the
@@ -1649,9 +1650,9 @@ function vaultPicker() {
 }
 
 // Makes a vault on the server. Rivet Notes on a computer syncs with it once a vault of the same
-// name there has Sync with Rivet Cloud on.
+// name there has Sync with Burrow Bubble on.
 async function newVault() {
-  const name = await askText("New vault", "Name", "", "Make Vault", "To have it on a computer too, turn on Sync with Rivet Cloud for a vault of the same name in Rivet Notes.");
+  const name = await askText("New vault", "Name", "", "Make Vault", "To have it on a computer too, turn on Sync with Burrow Bubble for a vault of the same name in Rivet Notes.");
   if (name == null) return;
   try {
     const made = await api("POST", "/api/v1/notes", { name: name.trim() });
@@ -1684,7 +1685,7 @@ function noteRows(notes) {
 function noteList() {
   const add = readOnly(S.vault) ? '<span class="chip">To read</span>' : (ftMayChange() ? '<button class="btn ghost icon tall" data-act="ft-new-folder" aria-label="New Folder" title="New Folder">' + I("folder-new") + "</button>" : "") + '<button class="btn ghost icon tall" data-act="note-new" aria-label="New Note" title="New Note">' + I("plus") + "</button>";
   const list = S.notes.lists[S.vault];
-  const waiting = S.notesWaiting.length ? '<div class="banner info" role="status">' + I("info") + '<div class="grow">' + (S.notesWaiting.length === 1 ? "1 note waits" : S.notesWaiting.length + " notes wait") + " for Rivet Cloud, and syncs when it answers.</div></div>" : "";
+  const waiting = S.notesWaiting.length ? '<div class="banner info" role="status">' + I("info") + '<div class="grow">' + (S.notesWaiting.length === 1 ? "1 note waits" : S.notesWaiting.length + " notes wait") + " for Burrow Bubble, and syncs when it answers.</div></div>" : "";
   const query = S.noteQuery.trim();
   const rows = query ? (S.found ? noteRows(S.found) : '<div class="empty"><div class="spin"></div></div>') : notesTree();
   const top = !query && (S.wide || !FT.shown);
@@ -1705,7 +1706,7 @@ function noteTitle(n) {
 function bookmarks() {
   const n = markGroups().reduce((t, x) => t + x.g.links.length, 0);
   const add = !canAddMark() ? "" : '<button class="btn ghost icon tall" data-act="mark-new" aria-label="Add a Bookmark">' + I("plus") + "</button>";
-  const waiting = S.waiting.length ? '<div class="banner info" role="status">' + I("info") + '<div class="grow">' + (S.waiting.length === 1 ? "1 change waits" : S.waiting.length + " changes wait") + " for Rivet Cloud, and syncs when it answers.</div></div>" : "";
+  const waiting = S.waiting.length ? '<div class="banner info" role="status">' + I("info") + '<div class="grow">' + (S.waiting.length === 1 ? "1 change waits" : S.waiting.length + " changes wait") + " for Burrow Bubble, and syncs when it answers.</div></div>" : "";
   return (
     bar("Bookmarks", S.marks ? n + (n === 1 ? " link" : " links") : "", add) +
     offlineBanner() +
@@ -1999,7 +2000,7 @@ function addFiles(list) {
   for (const file of list) {
     const name = file.name || "Pasted picture.png";
     if (max && file.size > max) {
-      toast(name + " is over the " + Math.round(max / 1e6) + " MB Rivet Cloud takes. Send a smaller file.");
+      toast(name + " is over the " + Math.round(max / 1e6) + " MB Burrow Bubble takes. Send a smaller file.");
       continue;
     }
     q.push({ file, name, url: PICTURE.test(name) || /^image\//.test(file.type) ? URL.createObjectURL(file) : "" });
@@ -2030,7 +2031,7 @@ function composer(key, side, working, r) {
   const shared = sharedRoom(key);
   if (shared && shared.access !== "edit") return '<div class="composer ro"><p class="ro-note">' + I("lock", "sm") + esc(shared.by) + ' shared this room with you to read.</p><textarea class="input" rows="1" placeholder="Message the room" aria-label="Message" disabled></textarea><button class="btn tall icon accent" aria-label="Send" disabled>' + I("send") + "</button></div>";
   if (r && r.archived) return '<div class="composer"><div class="off">' + I("lock", "sm") + "This Rivet is archived. Restore it to write to it.</div></div>";
-  if (!S.online) return '<div class="composer"><div class="off">' + I("off", "sm") + "Sending is off while Rivet Cloud isn't reachable.</div>" + (working ? "" : "") + "</div>";
+  if (!S.online) return '<div class="composer"><div class="off">' + I("off", "sm") + "Sending is off while Burrow Bubble isn't reachable.</div>" + (working ? "" : "") + "</div>";
   const draft = S.drafts[key] || "";
   const ready = draft.trim() || (S.attach[key] || []).length;
   const button = working && !ready && !shared
@@ -2115,7 +2116,7 @@ function pushRow() {
   const p = S.push;
   const row = (sub, button) => '<div class="setrow"><div class="grow"><div class="ttl">Notifications</div><div class="sub">' + sub + "</div></div>" + (button || "") + "</div>";
   if (!p) return row('<span class="spin"></span>');
-  if (p.state === "unsupported") return row(S.me.device.scope === "phone" ? "Add this app to your home screen to turn on notifications." : "This browser can't show notifications from Rivet Cloud.");
+  if (p.state === "unsupported") return row(S.me.device.scope === "phone" ? "Add this app to your home screen to turn on notifications." : "This browser can't show notifications from Burrow Bubble.");
   if (p.state === "blocked") return row("Notifications are blocked here. Allow them in your browser's or phone's settings.");
   const attrs = (p.busy || !S.online ? " disabled" : "") + (p.busy ? ' aria-busy="true"' : "");
   // A server from before late cards were told about has no switch for them, so none is drawn.
@@ -2177,7 +2178,7 @@ async function send() {
       try {
         res = await fetch(convPath(key) + "/files?name=" + encodeURIComponent(a.name), { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, body: a.file });
       } catch (e) {
-        throw new Failed(0, "Rivet Cloud isn't reachable, so " + a.name + " wasn't sent. Try again.");
+        throw new Failed(0, "Burrow Bubble isn't reachable, so " + a.name + " wasn't sent. Try again.");
       }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Failed(res.status, data.error || a.name + " wasn't sent (" + res.status + ").");

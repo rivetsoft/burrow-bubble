@@ -300,7 +300,7 @@ async function pairingBox(kind, added) {
 const PAGES = {};
 
 PAGES.apps = async (box) => {
-  put(box, intro("", "Choose the apps that show here. It's the same on every device you use with Rivet Cloud."));
+  put(box, intro("", "Choose the apps that show here. It's the same on every device you use with Burrow Bubble."));
   put(box, list(APPS.map((a) => row(a.icon, a.label, null, a.about, switchBtn(S.web[a.id] !== "off", a.label, (on) => act(async () => {
     await setWeb(a.id, on ? "on" : "off");
     drawNav();
@@ -312,7 +312,7 @@ PAGES.todos = async (box) => {
   if (!S.notes.vaults) await loadVaults();
   const vaults = todoVaults().filter((v) => !v.read_only);
   put(box, intro("", "Todos live in your notes, so Rivet Notes shows them too. A todo you add on its own gets a note of its own in this folder."));
-  if (!vaults.length) return put(box, h("p", { class: "pnote pad-x", text: "No vaults yet. Turn on Sync with Rivet Cloud for a vault in Rivet Notes on a computer." }));
+  if (!vaults.length) return put(box, h("p", { class: "pnote pad-x", text: "No vaults yet. Turn on Sync with Burrow Bubble for a vault in Rivet Notes on a computer." }));
   const vault = h("select", { class: "input", "aria-label": "Vault for new todos" }, vaults.map((v) => new Option(v.name, keyOf(v), false, keyOf(v) === defaultVault())));
   vault.onchange = () => act(() => setWeb("todo_vault", vault.value));
   const folder = input({ value: todoFolder(), placeholder: "Top of the vault", "aria-label": "Folder for new todos", maxlength: "200" });
@@ -398,8 +398,8 @@ function renameForm(d) {
   return f;
 }
 
-// People: everyone with a Rivet Cloud on this server, the invites still open, and each one's
-// limits. The owner and admins see everyone's size and limits, never what's in a Rivet Cloud;
+// People: everyone with a Burrow Bubble on this server, the invites still open, and each one's
+// limits. The owner and admins see everyone's size and limits, never what's in a Burrow Bubble;
 // anyone else sees only themselves.
 const PROVIDER_NAMES = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
 const GB = 1e9;
@@ -456,7 +456,7 @@ PAGES.people = async (box) => {
     ? "Everyone on this server. You see how much each one keeps, never what's in it."
     : me.person.role === "guest"
       ? "You're a guest on " + got.owner + "'s server, and see only what people share with you."
-      : "Your own Rivet Cloud, on " + got.owner + "'s server. " + got.owner + " sets its limits.";
+      : "Your own Burrow Bubble, on " + got.owner + "'s server. " + got.owner + " sets its limits.";
   put(box, intro("", text, manages() ? btn("", "", () => ((P.form = "inv"), (P.made = null), showPage()), { html: I("plus") + "Invite a Teammate" }) : null));
   if (P.form === "inv") {
     const name = input({ placeholder: "Sam" });
@@ -499,7 +499,7 @@ function personRow(p) {
     });
   } else if (manages() && !p.this_person && p.role !== "owner") {
     const editing = P.edit === "limits:" + p.id;
-    // A guest has no Rivet Cloud here, so no limits or role to change.
+    // A guest has no Burrow Bubble here, so no limits or role to change.
     if (!sure && !editing && p.role !== "guest") {
       acts.push(btn("Limits…", "ghost", () => ((P.edit = "limits:" + p.id), (P.sure = ""), showPage())));
       acts.push(btn(p.role === "admin" ? "Make Teammate" : "Make Admin", "ghost", () => act(() => api("PATCH", "/api/v1/people/" + p.id, { role: p.role === "admin" ? "teammate" : "admin" }))));
@@ -594,7 +594,7 @@ PAGES.shares = async (box) => {
   const invite = (who) => {
     const name = input({ placeholder: "Sam" });
     const days = input({ type: "number", min: "1", max: "7", value: "1" });
-    const fresh = h("div", { class: "stack" }, [h("div", { class: "two" }, [field("Who it's for", name), field("Days the invite works, 1 to 7", days)]), h("p", { class: "hint", text: "They join as a guest, with no Rivet Cloud of their own." })]);
+    const fresh = h("div", { class: "stack" }, [h("div", { class: "two" }, [field("Who it's for", name), field("Days the invite works, 1 to 7", days)]), h("p", { class: "hint", text: "They join as a guest, with no Burrow Bubble of their own." })]);
     fresh.hidden = who.value !== "";
     who.addEventListener("change", () => (fresh.hidden = who.value !== ""));
     const send = async (what) => {
@@ -636,7 +636,7 @@ PAGES.shares = async (box) => {
     const access = h("select", { class: "input" }, [new Option("Read it", "read"), new Option("Read and change it", "edit")]);
     const with_ = who();
     const { fresh, send } = invite(with_);
-    put(box, form("Share a vault", "They see this vault and nothing else of yours: not your Rivets, chats or provider sign-ins. It stays in your Rivet Cloud and counts toward your storage.", [h("div", { class: "two" }, [field("Vault", vault), field("They can", access)]), field("With", with_), fresh], "Share", () => send({ kind: "vault", thing: vault.value, access: access.value })));
+    put(box, form("Share a vault", "They see this vault and nothing else of yours: not your Rivets, chats or provider sign-ins. It stays in your Burrow and counts toward your storage.", [h("div", { class: "two" }, [field("Vault", vault), field("They can", access)]), field("With", with_), fresh], "Share", () => send({ kind: "vault", thing: vault.value, access: access.value })));
   }
   // A calendar, an address book or a bookmark group: it shows in their apps, with who shared it.
   const collection = (kind, items, noun, about) => {
@@ -647,9 +647,9 @@ PAGES.shares = async (box) => {
     const label = noun[0].toUpperCase() + noun.slice(1);
     put(box, form("Share " + (/^[aeiou]/.test(noun) ? "an " : "a ") + noun, about, [h("div", { class: "two" }, [field(label, thing), field("They can", access)]), field("With", with_), fresh], "Share", () => send({ kind, thing: thing.value, access: access.value })));
   };
-  if (P.form === "shc") collection("calendar", calendars, "calendar", "They see this calendar in their calendar apps and nothing else of yours. It stays in your Rivet Cloud and counts toward your storage.");
-  if (P.form === "sha") collection("contacts", books, "address book", "They see this address book in their contacts apps and nothing else of yours. It stays in your Rivet Cloud and counts toward your storage.");
-  if (P.form === "shb") collection("bookmarks", groups, "bookmark group", "They see this group in Bookmarks and on their start page, and nothing else of yours. It stays in your Rivet Cloud and counts toward your storage.");
+  if (P.form === "shc") collection("calendar", calendars, "calendar", "They see this calendar in their calendar apps and nothing else of yours. It stays in your Burrow and counts toward your storage.");
+  if (P.form === "sha") collection("contacts", books, "address book", "They see this address book in their contacts apps and nothing else of yours. It stays in your Burrow and counts toward your storage.");
+  if (P.form === "shb") collection("bookmarks", groups, "bookmark group", "They see this group in Bookmarks and on their start page, and nothing else of yours. It stays in your Burrow and counts toward your storage.");
   if (P.made && P.made.kind === "sh") put(box, inviteMade(P.made.v, "Share", "Invite to " + shareName(P.made.v.share) + (P.made.v.name ? " for " + P.made.v.name : "")));
   if (rows.length) put(box, list(rows));
 };
@@ -855,7 +855,7 @@ function revocable(items, o) {
 // paired computer needs none.
 PAGES.dav = async (box) => {
   const { app_passwords } = await api("GET", "/api/v1/app-passwords");
-  put(box, intro("", "Calendar and contacts apps, DAVx5 and Thunderbird sign in at " + location.origin + "/dav with your name and an app password. Rivet Calendar on a paired computer needs none: add a Rivet Cloud account in it.", full() ? btn("", "", () => ((P.form = "pw"), (P.made = null), showPage()), { html: I("plus") + "Make an App Password" }) : null));
+  put(box, intro("", "Calendar and contacts apps, DAVx5 and Thunderbird sign in at " + location.origin + "/dav with your name and an app password. Rivet Calendar on a paired computer needs none: add a Burrow Bubble account in it.", full() ? btn("", "", () => ((P.form = "pw"), (P.made = null), showPage()), { html: I("plus") + "Make an App Password" }) : null));
   if (P.form === "pw") {
     const name = input({ placeholder: "iPhone Calendar", required: true });
     put(box, form("Make an app password", "One for each app, so you can revoke one without the others.", [field("App", name)], "Make Password", async () => {
@@ -944,7 +944,7 @@ PAGES.agents = async (box) => {
   put(box, revocable(got.agents.map((a) => Object.assign({}, a, { label: a.name, name: a.name + " · " + a.rights.map((r) => (RIGHT_NAMES[r.split(":")[0]] || r) + " " + RIGHT_NAMES[r.split(":")[1]].toLowerCase()).join(", ") })), { key: "ag", icon: "key", button: "Forget Agent", ask: (a) => "Forget " + a.label + "?", then: (a) => a.label + " can't use your data any more, and needs to sign in again.", path: (a) => "/api/v1/agents/" + a.id }));
 };
 
-// Integrations: what the Rivets reach outside Rivet Cloud, from the desktop's own library. A key
+// Integrations: what the Rivets reach outside Burrow Bubble, from the desktop's own library. A key
 // goes up once and is kept sealed on the server; the page is never sent one back.
 const INT_HOW = { api_key: "API key", none: "No key", oauth: "Sign in", mcp_oauth: "Sign in" };
 
@@ -985,14 +985,14 @@ PAGES.integrations = async (box) => {
   const entries = Object.fromEntries(got.catalog.map((e) => [e.id, e]));
   put(box, intro("", "What your Rivets on this server can reach: they use each one through their tools, and ask you before a change."));
   if (got.key_problem) put(box, h("div", { class: "banner", role: "alert" }, [h("span", { html: I("lock") }), h("div", { class: "grow", text: got.key_problem }), full() && got.keys ? sureBtn("forget-keys", "Forget Old Keys", "Forget Every Key", () => api("DELETE", "/api/v1/integration-keys")) : null]));
-  else if (!got.keys) put(box, h("div", { class: "banner", role: "status", html: I("info") + '<div class="grow">This server can\'t keep keys, because its owner hasn\'t set RIVET_CLOUD_SECRET_KEY. Integrations without a key still work.</div>' }));
+  else if (!got.keys) put(box, h("div", { class: "banner", role: "status", html: I("info") + '<div class="grow">This server can\'t keep keys, because its owner hasn\'t set BURROW_BUBBLE_SECRET_KEY. Integrations without a key still work.</div>' }));
   const ap = got.activepieces;
   if (ap && !ap.up) put(box, h("div", { class: "banner", role: "alert" }, [h("span", { html: I("info") }), h("div", { class: "grow", text: "Activepieces isn't answering at " + ap.url + ", so your Rivets can't use it. Its owner can check that it's running." })]));
   const keyFor = P.form.startsWith("key:") && got.added.find((x) => "key:" + x.id === P.form);
   if (keyFor) {
     const e = entries[keyFor.entry];
     const key = input({ type: "password", placeholder: e.key, required: true });
-    put(box, form([intTile(e.tile), e.key + " for " + keyFor.name], e.key_help, [field(e.key, key, "Saved on your Rivet Cloud server, encrypted. Your Rivets never see it, and it isn't in any chat.")], "Save Key", () => api("PUT", "/api/v1/integrations/" + encodeURIComponent(keyFor.id) + "/secret", { key: key.value })));
+    put(box, form([intTile(e.tile), e.key + " for " + keyFor.name], e.key_help, [field(e.key, key, "Saved on your Burrow, encrypted. Your Rivets never see it, and it isn't in any chat.")], "Save Key", () => api("PUT", "/api/v1/integrations/" + encodeURIComponent(keyFor.id) + "/secret", { key: key.value })));
   }
   const adding = P.form.startsWith("add:") && entries[P.form.slice(4)];
   if (adding) {
@@ -1057,7 +1057,7 @@ PAGES.look = async (box) => {
     sendLook();
   };
   const now = () => ({ source: ch.source, palette: ch.palette, accent: ch.accent, secondary: ch.secondary, tertiary: ch.tertiary, surface_dark: ch.surface_dark, surface_light: ch.surface_light, tint: ch.tint, desktop: ch.desktop });
-  const colors = (change) => keep("rivet-cloud-colors", Object.assign(now(), change));
+  const colors = (change) => keep("burrow-bubble-colors", Object.assign(now(), change));
   const read = (k) => {
     try {
       return localStorage.getItem(k) || "";
@@ -1073,12 +1073,12 @@ PAGES.look = async (box) => {
   // Look's other options: one is kept only once it's chosen, and choosing the usual forgets it.
   const o = RivetLook.options();
   const optsWith = (k, v) => {
-    const all = recall("rivet-cloud-options") || {};
+    const all = recall("burrow-bubble-options") || {};
     if (v === "" || v == null) delete all[k];
     else all[k] = v;
     return Object.keys(all).length ? all : null;
   };
-  const opt = (k, v) => keep("rivet-cloud-options", optsWith(k, v));
+  const opt = (k, v) => keep("burrow-bubble-options", optsWith(k, v));
   const pickOne = (title, k, list, sub) => h("div", { class: "setrow wrap" }, [h("div", { class: "grow" }, [h("div", { class: "ttl", text: title })].concat(sub ? [h("div", { class: "sub", text: sub })] : [])), seg(title, list, o[k], (v) => opt(k, v))]);
 
   // Swatches to choose one color from: each { name, color, value, auto }, then any color. A
@@ -1087,7 +1087,7 @@ PAGES.look = async (box) => {
     const known = list.some((s) => s.value === on);
     const pick = h("input", { type: "color", "aria-label": label + ": any color", title: "Any color", value: on || list[0].color });
     // While the picker is open the page isn't drawn again, which would close it.
-    pick.oninput = () => store("rivet-cloud-colors", Object.assign(now(), { [key]: pick.value }));
+    pick.oninput = () => store("burrow-bubble-colors", Object.assign(now(), { [key]: pick.value }));
     pick.onchange = () => colors({ [key]: pick.value });
     const any = h("label", { class: "swatch any" + (known ? "" : " on") }, pick);
     if (!known) any.style.setProperty("--c", on);
@@ -1108,7 +1108,7 @@ PAGES.look = async (box) => {
     h("div", { class: "lp-row" }, [pill("a", "Primary"), pill("b", "Secondary"), pill("c", "Tertiary")]),
     h("div", { class: "lp-row" }, [pill("o", "Button"), h("span", { class: "switch", "aria-checked": "true" }, h("span")), h("span", { class: "lp-link", text: "A link" }), h("span", { class: "chip accent", text: "Tag" })]),
   ]);
-  put(box, intro("", guest() || lookOwn() ? "How Rivet Cloud looks on this device." : "How Rivet Cloud looks on your devices."));
+  put(box, intro("", guest() || lookOwn() ? "How Burrow Bubble looks on this device." : "How Burrow Bubble looks on your devices."));
   // Two lines of a chat, so faces, bubbles, rows, corners and text show as they're changed.
   const sample = { name: "Nova", face: { color: "#e07aab" } };
   const talk = h("div", { class: "conv lp-talk", html: '<div class="ln them">' + face(sample, true) + '<div class="body"><div class="who">Nova</div><div class="bub">The train is booked for Friday.</div></div></div><div class="ln me"><div class="body"><div class="bub">Thanks. Two seats?</div></div></div>' });
@@ -1125,7 +1125,7 @@ PAGES.look = async (box) => {
   const desktops = Object.entries(ch.desktops).filter(([, d]) => d && d.colors).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
   const on = ch.source === "desktop" ? "desktop:" + ch.desktop : ch.source;
   const note = {
-    computer: ch.has ? "As " + (APP[s.app] || "Rivet") + " on your computer: " + parts.join(", ") + "." : "Turn on Sync settings with Rivet Cloud in Rivet Notes, Rivet Edit or Rivet Terminal to use their look here.",
+    computer: ch.has ? "As " + (APP[s.app] || "Rivet") + " on your computer: " + parts.join(", ") + "." : "Turn on Sync settings with Burrow Bubble in Rivet Notes, Rivet Edit or Rivet Terminal to use their look here.",
     desktop: "The colors of that computer's desktop. They change here when its wallpaper does.",
     palette: "The color schemes every Rivet app offers. Each sets light or dark too.",
     accent: "Light or dark, an accent and a surface color.",
@@ -1137,8 +1137,8 @@ PAGES.look = async (box) => {
   };
   const rows = [h("div", { class: "setrow stack-row" + (sources.length > 3 ? " tall" : "") }, [h("div", { class: "ttl", text: "Colors" }), seg("Colors", sources, on, choose), h("p", { class: "pnote", text: note })])];
   if (ch.source === "accent" || (ch.source === "computer" && !s.theme)) {
-    const theme = read("rivet-cloud-theme");
-    rows.push(h("div", { class: "setrow wrap" }, [h("div", { class: "grow" }, [h("div", { class: "ttl", text: "Light or dark" }), h("div", { class: "sub", text: theme === "schedule" ? "Light and dark at the times you set." : theme ? "" : "Auto follows this device." })]), seg("Light or dark", [["", "Auto"], ["light", "Light"], ["dark", "Dark"], ["schedule", "Schedule"]], theme, (v) => keep("rivet-cloud-theme", v))]));
+    const theme = read("burrow-bubble-theme");
+    rows.push(h("div", { class: "setrow wrap" }, [h("div", { class: "grow" }, [h("div", { class: "ttl", text: "Light or dark" }), h("div", { class: "sub", text: theme === "schedule" ? "Light and dark at the times you set." : theme ? "" : "Auto follows this device." })]), seg("Light or dark", [["", "Auto"], ["light", "Light"], ["dark", "Dark"], ["schedule", "Schedule"]], theme, (v) => keep("burrow-bubble-theme", v))]));
     if (theme === "schedule") {
       const time = (label, k) => {
         const t = h("input", { type: "time", class: "input time", "aria-label": label, value: o[k] });
@@ -1171,7 +1171,7 @@ PAGES.look = async (box) => {
   put(box, intro("Layout", ""));
   const round = h("input", { type: "range", class: "range", min: "0", max: "2", step: "0.25", value: String(o.round), "aria-label": "Corners" });
   // While the slider is held the page isn't drawn again, which would let go of it.
-  round.oninput = () => store("rivet-cloud-options", optsWith("round", Number(round.value) === 1 ? "" : Number(round.value)));
+  round.oninput = () => store("burrow-bubble-options", optsWith("round", Number(round.value) === 1 ? "" : Number(round.value)));
   round.onchange = () => opt("round", Number(round.value) === 1 ? "" : Number(round.value));
   put(box, h("div", { class: "boxed" }, [
     pickOne("Rows", "density", [["", "Comfortable"], ["compact", "Compact"]], "Lists, chat, Todos and Notes."),
@@ -1181,7 +1181,7 @@ PAGES.look = async (box) => {
 
   put(box, intro("Style", ""));
   const style = [];
-  if (!(ch.source === "computer" && s.style)) style.push(setrow("Style", seg("Style", [["modern", "Modern"], ["retro", "Retro"]], retro ? "retro" : "modern", (v) => keep("rivet-cloud-look", v))));
+  if (!(ch.source === "computer" && s.style)) style.push(setrow("Style", seg("Style", [["modern", "Modern"], ["retro", "Retro"]], retro ? "retro" : "modern", (v) => keep("burrow-bubble-look", v))));
   if (retro) style.push(pickOne("Retro", "retro", [["", "Calm"], ["loud", "Loud"]], o.retro === "loud" ? "Ink outlines, hard shadows and stickers everywhere." : "Quiet borders, with stickers kept for a few accents."));
   style.push(pickOne("Chat", "chat", [["", "Bubbles"], ["flat", "Flat"]], o.chat === "flat" ? "Lines one under another, like a transcript." : ""));
   style.push(pickOne("Your messages", "bubbles", [["", "Accent"], ["rivet", "Rivet’s Color"]], o.bubbles === "rivet" ? "In a room, they keep the accent." : ""));
@@ -1199,11 +1199,11 @@ PAGES.look = async (box) => {
     try {
       res = await fetch("/api/v1/look/picture", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": f.type }, body: f });
     } catch (e) {
-      return toast("Rivet Cloud isn’t reachable. Check your connection, then try again.");
+      return toast("Burrow Bubble isn’t reachable. Check your connection, then try again.");
     }
     const kept = await res.json().catch(() => ({}));
     if (!res.ok) return toast(kept.error || "The server couldn’t keep that picture (" + res.status + ").");
-    keep("rivet-cloud-options", Object.assign(recall("rivet-cloud-options") || {}, { pattern: "picture", picture: kept.stamp }));
+    keep("burrow-bubble-options", Object.assign(recall("burrow-bubble-options") || {}, { pattern: "picture", picture: kept.stamp }));
   };
   const behind = [["", "Plain"], ["rays", "Rays"], ["dots", "Dots"]].concat(guest() ? [] : [["picture", "Picture"]]);
   style.push(h("div", { class: "setrow wrap" }, [h("div", { class: "grow ttl", text: "Behind Home" }), file, seg("Behind Home", behind, o.pattern === "picture" && !o.picture ? "" : o.pattern, (v) => (v === "picture" && !o.picture ? file.click() : opt("pattern", v)))]));
@@ -1212,9 +1212,9 @@ PAGES.look = async (box) => {
       await api("DELETE", "/api/v1/look/picture/" + o.picture).catch((e) => {
         if (e.status !== 404) throw e;
       });
-      const all = recall("rivet-cloud-options") || {};
+      const all = recall("burrow-bubble-options") || {};
       for (const k of ["pattern", "picture", "dim"]) delete all[k];
-      keep("rivet-cloud-options", Object.keys(all).length ? all : null);
+      keep("burrow-bubble-options", Object.keys(all).length ? all : null);
     };
     style.push(h("div", { class: "setrow wrap" }, [
       h("img", { class: "hp-thumb", src: "/api/v1/look/picture/" + o.picture, alt: "" }),
@@ -1225,7 +1225,7 @@ PAGES.look = async (box) => {
     // While the slider is held the page isn't drawn again, which would let go of it.
     // Kept as a word when it's none, since an option that's empty is one nobody chose.
     const dimmed = () => (Number(dim.value) === 30 ? "" : String(Number(dim.value)));
-    dim.oninput = () => store("rivet-cloud-options", optsWith("dim", dimmed()));
+    dim.oninput = () => store("burrow-bubble-options", optsWith("dim", dimmed()));
     dim.onchange = () => opt("dim", dimmed());
     style.push(setrow("Dim the picture", dim, "wrap"));
   }
@@ -1239,7 +1239,7 @@ PAGES.look = async (box) => {
     ]),
   ]));
 
-  // A guest has no Rivet Cloud of their own to keep a look in, so theirs is this device's.
+  // A guest has no Burrow Bubble of their own to keep a look in, so theirs is this device's.
   if (!guest()) {
     put(box, intro("This device", ""));
     put(box, h("div", { class: "boxed" }, [
@@ -1276,7 +1276,7 @@ PAGES.look = async (box) => {
 // was joined to one, or Boat, a computer service the owner pays directly. The Boat key goes up
 // once and is kept sealed on the server; no route sends it back, so the page only knows whether
 // one is saved.
-const BOAT_KEY_COMMAND = "boat api-key create rivet-cloud --ttl never --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.delete-own,exec,network.write";
+const BOAT_KEY_COMMAND = "boat api-key create burrow-bubble --ttl never --actions sandbox.create,sandbox.read,sandbox.update,sandbox.stop,sandbox.resume,sandbox.delete-own,exec,network.write";
 
 const banner = (text, alert) => h("div", { class: "banner" + (alert ? "" : " info"), role: alert ? "alert" : "status" }, [h("span", { html: I("info") }), h("div", { class: "grow", text })]);
 
@@ -1299,13 +1299,13 @@ PAGES.computers = async (box) => {
   const use = (where, label) => btn(label, "", () => act(() => api("PUT", "/api/v1/computers", { where })));
   put(box, intro("", "Each Rivet with its computer on gets a Linux computer of its own. Choose where they run."));
   put(box, heading("Where they run", 0), list([
-    row("computer", "This server", c.where === "server" ? chip("In use") : null, server.available ? "Shares this server's memory and processors: " + server.most + " at a time, up to " + gb(server.memory_mb) + " GB each." : "Needs a rootless Podman socket on this server, as Rivet Cloud's README says.", server.available && c.where !== "server" ? use("server", "Use This Server") : null),
+    row("computer", "This server", c.where === "server" ? chip("In use") : null, server.available ? "Shares this server's memory and processors: " + server.most + " at a time, up to " + gb(server.memory_mb) + " GB each." : "Needs a rootless Podman socket on this server, as Burrow Bubble's README says.", server.available && c.where !== "server" ? use("server", "Use This Server") : null),
     incus.available ? row("server", "Incus", c.where === "incus" ? chip("In use") : null, (incus.vm ? "A virtual machine" : "A container") + " of its own for each Rivet, in your own Incus: " + incus.most + " at a time, up to " + gb(incus.memory_mb) + " GB each.", c.where !== "incus" ? use("incus", "Use Incus") : null) : null,
     row("globe", "Boat", [chip("Recommended", "accent"), c.where === "boat" ? chip("In use") : null], "A machine of its own for each Rivet, with " + gb(b.memory_mb || 4096) + " GB and " + (b.cpus || 2) + " processors, in your own Boat account.", b.opens && c.where !== "boat" ? use("boat", "Use Boat") : null),
   ].filter(Boolean)));
   if (!c.where) put(box, intro("", "No Rivet has a computer until one of these is set up."));
   put(box, heading("Boat", 1));
-  if (!b.sealing) return put(box, banner("This server can't keep a key yet: it seals keys with RIVET_CLOUD_SECRET_KEY, which isn't set. Set it to a long random string where the server runs, then add the key here.", true));
+  if (!b.sealing) return put(box, banner("This server can't keep a key yet: it seals keys with BURROW_BUBBLE_SECRET_KEY, which isn't set. Set it to a long random string where the server runs, then add the key here.", true));
   if (b.problem) put(box, banner(b.problem, true));
   if (P.form === "boat-key") put(box, boatKeyForm(b.key));
   const rows = [];
@@ -1342,7 +1342,7 @@ PAGES.computers = async (box) => {
     } else if (hist.remaking) {
       rows.push(row("archive", title, chip("Making again"), hist.problem ? "The last copy didn't work, and it's tried again in 5 minutes. " + hist.problem : one ? "It's made again once it's asleep." : "Each one is made again once it's asleep, one at a time.", btn("Stop", "", () => act(() => api("PUT", "/api/v1/computers", { remake_history: false })))));
     } else {
-      rows.push(row("archive", title, null, one ? "It was made before Rivet Cloud turned that off. Boat keeps what it prints, and its screen while watched, for 7 days." : "They were made before Rivet Cloud turned that off. Boat keeps what they print, and their screens while watched, for 7 days.", btn("Make Again", "", () => ((P.sure = "boat-remake"), (P.form = ""), (P.made = null), showPage()))));
+      rows.push(row("archive", title, null, one ? "It was made before Burrow Bubble turned that off. Boat keeps what it prints, and its screen while watched, for 7 days." : "They were made before Burrow Bubble turned that off. Boat keeps what they print, and their screens while watched, for 7 days.", btn("Make Again", "", () => ((P.sure = "boat-remake"), (P.form = ""), (P.made = null), showPage()))));
     }
   }
   put(box, list(rows), intro("", "Boat may remove a computer that goes unused for 14 days, with its files."));
@@ -1351,7 +1351,7 @@ PAGES.computers = async (box) => {
 PAGES.about = async (box) => {
   const health = await api("GET", "/health");
   const role = { owner: "Owner", admin: "Admin", teammate: "Teammate", guest: "Guest" }[S.me.person.role] || "";
-  put(box, h("div", { class: "about" }, [h("img", { src: "icon.svg", alt: "" }), h("div", {}, [h("div", { class: "ttl", text: "Rivet Cloud" }), h("div", { class: "muted small", text: "Version " + health.version + " · early alpha" })])]));
+  put(box, h("div", { class: "about" }, [h("img", { src: "icon.svg", alt: "" }), h("div", {}, [h("div", { class: "ttl", text: "Burrow Bubble" }), h("div", { class: "muted small", text: "Version " + health.version + " · early alpha" })])]));
   put(box, list([row("globe", "Server", null, location.host, null), row("person", S.me.person.name, chip(role), "Signed in on " + S.me.device.name, null)]));
   if (full() && !guest()) put(box, intro("Your devices", "A walk-through for pairing your computers and your phone.", btn("Set Up Devices", "accent", openWelcome), 1));
 };

@@ -142,7 +142,7 @@ pub struct Rivetings {
     pub(crate) stopping: tokio::sync::watch::Sender<bool>,
     /// The biggest file a message may carry, in bytes ([`ATTACHMENT_ENV`]).
     pub attachment_max: u64,
-    /// Seals integration keys, when the owner set `RIVET_CLOUD_SECRET_KEY`.
+    /// Seals integration keys, when the owner set `BURROW_BUBBLE_SECRET_KEY`.
     sealer: Option<crate::integrations::Sealer>,
     /// The Rivets' computers, when the owner set them up ([`crate::computers`]).
     pub computers: Option<Arc<crate::computers::Computers>>,
@@ -151,7 +151,7 @@ pub struct Rivetings {
 }
 
 /// What the owner sets to change the biggest attachment, in MB.
-pub const ATTACHMENT_ENV: &str = "RIVET_CLOUD_ATTACHMENT_MB";
+pub const ATTACHMENT_ENV: &str = "BURROW_BUBBLE_ATTACHMENT_MB";
 /// The biggest attachment when the owner hasn't set one, in MB.
 const ATTACHMENT_MB: u64 = 25;
 
@@ -163,7 +163,7 @@ pub fn attachment_max(setting: Option<&str>) -> u64 {
 
 /// Set to 1 to stop Rivets' providers starting when the server can't wall them off from the
 /// rest of its data, rather than letting them start with a warning.
-const REQUIRE_CONFINEMENT_ENV: &str = "RIVET_CLOUD_REQUIRE_CONFINEMENT";
+const REQUIRE_CONFINEMENT_ENV: &str = "BURROW_BUBBLE_REQUIRE_CONFINEMENT";
 
 fn confinement_required() -> bool {
     std::env::var(REQUIRE_CONFINEMENT_ENV).is_ok_and(|v| v.trim() == "1")
@@ -175,19 +175,19 @@ impl Rivetings {
         match (rivet_engine::confinable(), confinement_required()) {
             (Some(_), _) => {}
             (None, false) => eprintln!(
-                "Rivet Cloud: WARNING: this server can't wall Rivets' providers off from the rest of its data, so a provider can read every file here, other people's included. It needs Linux 5.13 or later with Landlock turned on, and in a container a seccomp profile that allows Landlock. Set {REQUIRE_CONFINEMENT_ENV}=1 to stop providers starting until it can."
+                "Burrow Bubble: WARNING: this server can't wall Rivets' providers off from the rest of its data, so a provider can read every file here, other people's included. It needs Linux 5.13 or later with Landlock turned on, and in a container a seccomp profile that allows Landlock. Set {REQUIRE_CONFINEMENT_ENV}=1 to stop providers starting until it can."
             ),
             (None, true) => {
-                eprintln!("Rivet Cloud: this server can't wall Rivets' providers off from the rest of its data and {REQUIRE_CONFINEMENT_ENV} is set, so no provider will start. It needs Linux 5.13 or later with Landlock turned on, and in a container a seccomp profile that allows Landlock.")
+                eprintln!("Burrow Bubble: this server can't wall Rivets' providers off from the rest of its data and {REQUIRE_CONFINEMENT_ENV} is set, so no provider will start. It needs Linux 5.13 or later with Landlock turned on, and in a container a seccomp profile that allows Landlock.")
             }
         }
         if let Some(why) = crate::integrations::Sealer::off_reason() {
-            eprintln!("Rivet Cloud: {why}");
+            eprintln!("Burrow Bubble: {why}");
         }
         match (crate::integrations::activepieces_url(), std::env::var(crate::integrations::ACTIVEPIECES_ENV).unwrap_or_default().trim()) {
-            (Some(url), _) => eprintln!("Rivet Cloud: Activepieces is at {url}, so the Rivets can use it once someone signs in to it."),
+            (Some(url), _) => eprintln!("Burrow Bubble: Activepieces is at {url}, so the Rivets can use it once someone signs in to it."),
             (None, "") => {}
-            (None, given) => eprintln!("Rivet Cloud: RIVET_CLOUD_ACTIVEPIECES_URL is {given}, which isn't an https address, so Activepieces is left out."),
+            (None, given) => eprintln!("Burrow Bubble: BURROW_BUBBLE_ACTIVEPIECES_URL is {given}, which isn't an https address, so Activepieces is left out."),
         }
         let sealer = crate::integrations::Sealer::from_env().or(Self::check_sealer());
         let composio = Arc::new(crate::composio::Here::new(&data, sealer.clone()));
@@ -241,7 +241,7 @@ impl Rivetings {
             if (rivet_team::routines::Book::read(&data).next_due().is_some() || rivet_team::late::waiting(&data))
                 && let Err(e) = self.open(&instance, &person, &name)
             {
-                eprintln!("Rivet Cloud: opening {name}'s Riveting for its routines and due cards: {e:?}");
+                eprintln!("Burrow Bubble: opening {name}'s Riveting for its routines and due cards: {e:?}");
             }
         }
     }
@@ -733,7 +733,7 @@ impl Place {
 
     pub(crate) fn save(&self) {
         if let Err(e) = store::write_data(&self.desk, &self.data) {
-            eprintln!("Rivet Cloud: saving Riveting's files failed: {e}");
+            eprintln!("Burrow Bubble: saving Riveting's files failed: {e}");
         }
     }
 
@@ -2290,7 +2290,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_provider_reaches_none_of_the_rivets_settings_or_what_their_computers_may_do() {
-        let root = std::env::temp_dir().join(format!("rivet-cloud-confine-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("burrow-bubble-confine-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("instances/i1/riveting")).unwrap();
         let data = root.join("instances/i1/riveting");
@@ -2468,7 +2468,7 @@ pub(crate) mod tests {
     /// where the devices are, and from its own settings, so nothing it runs can make these changes.
     #[test]
     fn a_rivets_provider_reaches_no_sign_in_that_changes_rivets() {
-        let root = std::env::temp_dir().join(format!("rivet-cloud-no-sign-in-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("burrow-bubble-no-sign-in-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let data = root.join("instances/i1/riveting");
         std::fs::create_dir_all(&data).unwrap();

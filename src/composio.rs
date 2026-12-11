@@ -1,9 +1,9 @@
-//! Composio on Rivet Cloud, as the server's owner sets it up: one Composio project API key for
+//! Composio on Burrow Bubble, as the server's owner sets it up: one Composio project API key for
 //! the whole server, and each person on it a Composio user of their own under that key, so nobody
 //! else types a key. Each person's Rivets get the apps that person connected, through the same
 //! tool server as the desktop (\`rivet-integrations\`).
 //!
-//! - The key is sealed under \`RIVET_CLOUD_SECRET_KEY\` like the Boat key, in \`composio-key\` in the
+//! - The key is sealed under \`BURROW_BUBBLE_SECRET_KEY\` like the Boat key, in \`composio-key\` in the
 //!   data folder. It never leaves this process: no route sends it back, and nothing in a
 //!   person's instance or tool server gets it. A Rivet's tool server asks over its instance's
 //!   socket for its apps' tools and for each call ([Here::answers]); the session, the key and
@@ -45,7 +45,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Another address for Composio's API, for a stand-in in checks and screenshots.
-pub const URL_ENV: &str = "RIVET_CLOUD_COMPOSIO_URL";
+pub const URL_ENV: &str = "BURROW_BUBBLE_COMPOSIO_URL";
 /// The owner's project key, sealed.
 const KEY_FILE: &str = "composio-key";
 /// What the key is sealed with, besides the server's secret.
@@ -76,7 +76,7 @@ const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
 const NO_KEY: &str = "This server has no Composio key yet. Its owner adds one in Preferences, under Integrations.";
 const CONNECT_KEY: &str = "That's a Connect key, which reaches only Composio's shared server. Add a project API key from Composio's developer dashboard, under Settings, so each person here connects their own apps.";
-const KEY_LOCKED: &str = "The Composio key saved here can't be opened, because RIVET_CLOUD_SECRET_KEY isn't set or has changed. Add the key again.";
+const KEY_LOCKED: &str = "The Composio key saved here can't be opened, because BURROW_BUBBLE_SECRET_KEY isn't set or has changed. Add the key again.";
 const NOT_READ: &str = "Composio's apps haven't been read yet. Try again in a minute.";
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -280,7 +280,7 @@ impl Here {
         }
         let sealer = self.sealer.as_ref().ok_or_else(|| Error::Conflict(crate::computers::NO_SECRET.into()))?;
         // A list that is empty for a user no one has: it reads nothing and changes nothing.
-        self.client_with(key).accounts("rivet-cloud-key-check").map_err(Error::BadRequest)?;
+        self.client_with(key).accounts("burrow-bubble-key-check").map_err(Error::BadRequest)?;
         let sealed = sealer.seal(KEY_SEAL, key).map_err(Error::Internal)?;
         write_private(&self.data.join(KEY_FILE), sealed.as_bytes()).map_err(|e| Error::Internal(format!("The key couldn't be saved: {e}")))?;
         self.forget_library();
@@ -333,7 +333,7 @@ impl Here {
             match Library::fetch(&client, now.max(0) as u64) {
                 Ok(lib) => {
                     if let Err(e) = lib.write(&me.data.join(LIBRARY_FILE)) {
-                        eprintln!("Rivet Cloud: keeping Composio's apps: {e}");
+                        eprintln!("Burrow Bubble: keeping Composio's apps: {e}");
                     }
                     *lock(&me.library) = Some(Arc::new(lib));
                     *lock(&me.problem) = (String::new(), 0);
@@ -538,7 +538,7 @@ async fn remove_key(State(app): State<App>, headers: HeaderMap) -> Result<Status
     owner_only(&s)?;
     // What the server made at Composio is deleted while it still has the key to do it.
     if let Err(e) = events::off(&app).await {
-        eprintln!("Rivet Cloud: turning off app events before removing the Composio key: {}", message(e));
+        eprintln!("Burrow Bubble: turning off app events before removing the Composio key: {}", message(e));
     }
     app.rivetings.composio.remove_key();
     audit(&app, &s, "removed the server's Composio key");
@@ -756,7 +756,7 @@ async fn finish(here: &Arc<Here>, state: &str, now: i64) -> Result<Option<String
             let id = instance_id(&i).await;
             tokio::spawn(async move {
                 if let Err(e) = events::recheck(&h, &i, &id, &user).await {
-                    eprintln!("Rivet Cloud: checking app events: {}", message(e));
+                    eprintln!("Burrow Bubble: checking app events: {}", message(e));
                 }
             });
             Ok(Some(slug))
@@ -1355,7 +1355,7 @@ pub(crate) mod tests {
     #[test]
     fn the_servers_key_stays_in_the_server_and_a_rivet_gets_only_its_apps() {
         let fake = Fake::start();
-        let root = std::env::temp_dir().join(format!("rivet-cloud-composio-session-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("burrow-bubble-composio-session-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (one, two) = (root.join("instances/one"), root.join("instances/two"));
         for d in [&one, &two] {

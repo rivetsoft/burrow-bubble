@@ -5,11 +5,11 @@
 // all off until one is turned on, the search narrows them, a model that can't call tools says so,
 // and nothing is wider than the screen.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/providers.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/providers.mjs [target/debug/burrow-bubble]
 //
-// RIVET_CLOUD_PROVIDERS_SHOTS=FOLDER also saves pictures there.
+// BURROW_BUBBLE_PROVIDERS_SHOTS=FOLDER also saves pictures there.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -23,9 +23,9 @@ const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
-const shots = process.env.RIVET_CLOUD_PROVIDERS_SHOTS || "";
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-providers-"));
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
+const shots = process.env.BURROW_BUBBLE_PROVIDERS_SHOTS || "";
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-providers-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 const KEY = "sk-or-v1-a-key-for-checks-0123456789";
@@ -35,7 +35,7 @@ fs.mkdirSync(path.join(data, "tools/bin"), { recursive: true });
 fs.writeFileSync(path.join(data, "tools/bin/opencode"), "#!/bin/sh\nexec python3 '" + path.resolve(here, "../../../../crates/rivet-engine/tests/fake.py") + "' opencode talk \"$@\"\n", { mode: 0o755 });
 
 let log = "";
-const env = Object.assign({}, process.env, { RIVET_CLOUD_SECRET_KEY: "a server secret for checks only", RIVET_CLOUD_SERVICE_MODELS: path.resolve(here, "../../../../crates/rivet-team/src/services_sample.json") });
+const env = Object.assign({}, process.env, { BURROW_BUBBLE_SECRET_KEY: "a server secret for checks only", BURROW_BUBBLE_SERVICE_MODELS: path.resolve(here, "../../../../crates/rivet-team/src/services_sample.json") });
 const server = spawn(bin, ["serve", "--data", data, "--listen", "127.0.0.1:" + port], { stdio: ["ignore", "pipe", "pipe"], env });
 server.stdout.on("data", (b) => (log += b));
 server.stderr.on("data", (b) => (log += b));
@@ -72,7 +72,7 @@ async function main() {
   const browser = await playwright.chromium.launch();
   const open = async (vw, vh) => {
     const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, hasTouch: vw < 900, colorScheme: "dark" });
-    await ctx.addCookies([{ name: "rivet_cloud", value: token, url: base }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: token, url: base }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push(vw + ": page error " + e.message));
     await page.goto(base + "/app/");

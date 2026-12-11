@@ -180,7 +180,7 @@ impl Cloud {
         }
         let Some(most) = Limits::read(limits).storage else { return Ok(()) };
         if usage(&self.data, instance) >= most {
-            return Err(Error::Forbidden(format!("Your Rivet Cloud is full ({}). Delete something or ask {} for more.", size(most), self.owner_name()?)));
+            return Err(Error::Forbidden(format!("Your Burrow is full ({}). Delete something or ask {} for more.", size(most), self.owner_name()?)));
         }
         Ok(())
     }
@@ -350,7 +350,7 @@ impl Cloud {
         let current: Option<String> = self.db().query_row("SELECT role FROM people WHERE id = ?1 AND left_at IS NULL", [id], |r| r.get(0)).optional()?;
         let current = current.ok_or(Error::NotFound)?;
         if current == "guest" {
-            return Err(Error::Forbidden("A guest has no Rivet Cloud here, so no role or limits to change.".into()));
+            return Err(Error::Forbidden("A guest has no Burrow Bubble here, so no role or limits to change.".into()));
         }
         if current == "owner" {
             return Err(Error::Forbidden("The owner's role and limits can't be changed. The owner can make an admin the owner instead.".into()));
@@ -604,7 +604,7 @@ async fn leave(State(app): State<App>, headers: HeaderMap, Json(body): Json<Valu
         app.rivetings.close(&i);
     }
     let mut res = StatusCode::NO_CONTENT.into_response();
-    res.headers_mut().insert(header::SET_COOKIE, crate::http::cookie(&headers, "", 0));
+    crate::http::clear_cookies(&headers, &mut res);
     Ok(res)
 }
 
@@ -664,7 +664,7 @@ fn export(data: &FsPath, instance: &str, name: &str) -> Result<Response, Error> 
     });
     let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|c| (c, rx)) });
     let file: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    let disposition = format!("attachment; filename=\"rivet-cloud-{file}.tar.gz\"");
+    let disposition = format!("attachment; filename=\"burrow-bubble-{file}.tar.gz\"");
     Ok(([(header::CONTENT_TYPE, "application/gzip".to_string()), (header::CONTENT_DISPOSITION, disposition), (header::CACHE_CONTROL, "no-store".to_string())], Body::from_stream(stream)).into_response())
 }
 
@@ -777,7 +777,7 @@ mod tests {
         }
         let (status, _, full) = call(&addr, "PUT", "/api/v1/notes/Mine/file?path=b.md&base=0", &s, Some(json!("more")));
         assert_eq!(status, 403);
-        assert!(full["error"].as_str().unwrap().starts_with("Your Rivet Cloud is full"), "{full}");
+        assert!(full["error"].as_str().unwrap().starts_with("Your Burrow is full"), "{full}");
         assert_eq!(call(&addr, "GET", path, &s, None).0, 200);
 
         // Sam becomes an admin, then the owner; Aaron is an admin and can't remove Sam's role.

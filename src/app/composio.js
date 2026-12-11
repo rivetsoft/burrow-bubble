@@ -89,7 +89,7 @@ function cpKeyRow(cp) {
   const acts = [];
   if (P.sure !== "cpkey" && cp.sealing) acts.push(btn(cp.key ? "Replace Key" : "Add Key", cp.key ? "" : "accent", () => ((P.form = "cpkey"), (P.sure = ""), showPage())));
   if (cp.key || P.sure === "cpkey") acts.push(sureBtn("cpkey", "Remove", "Remove Key", () => api("DELETE", "/api/v1/composio/key")));
-  const sub = P.sure === "cpkey" ? "Nobody here can use their apps until a key is added again. The apps stay connected in your Composio project." : !cp.sealing ? "This server can't keep keys, because RIVET_CLOUD_SECRET_KEY isn't set." : cp.key ? (cp.library ? cp.library.apps.toLocaleString() + " apps, " + cp.library.ready.toLocaleString() + " ready to connect" : "Reading Composio's apps…") : "Only you can see this. Nobody else types a key.";
+  const sub = P.sure === "cpkey" ? "Nobody here can use their apps until a key is added again. The apps stay connected in your Composio project." : !cp.sealing ? "This server can't keep keys, because BURROW_BUBBLE_SECRET_KEY isn't set." : cp.key ? (cp.library ? cp.library.apps.toLocaleString() + " apps, " + cp.library.ready.toLocaleString() + " ready to connect" : "Reading Composio's apps…") : "Only you can see this. Nobody else types a key.";
   return list([row("key", P.sure === "cpkey" ? "Remove the Composio key?" : "Composio project key", cp.key ? chip("Key saved", "ok") : null, sub, acts)]);
 }
 

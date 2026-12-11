@@ -1,14 +1,14 @@
 {
-  "name": "Rivet Cloud",
+  "name": "Burrow Bubble",
   "short_name": "Rivets",
-  "description": "Your Rivets, from your own Rivet Cloud server.",
+  "description": "Your Rivets, from your own Burrow.",
   "id": "/app/",
   "start_url": "/app/",
   "scope": "/app/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#24121b",
-  "theme_color": "#24121b",
+  "background_color": "#17112a",
+  "theme_color": "#17112a",
   "icons": [
     {
       "src": "/app/icon-192.png",

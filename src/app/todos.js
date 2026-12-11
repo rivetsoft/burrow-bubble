@@ -14,7 +14,7 @@
 
 // The group shown, the board or the list, and the vault, kept on this device as Rivet Notes keeps
 // its view per computer.
-const TODO_VIEW = "rivet-cloud-todo-view";
+const TODO_VIEW = "burrow-bubble-todo-view";
 let TDV = null;
 function td() {
   if (!TDV) TDV = Object.assign({ board: false, group: "today", vault: "" }, recall(TODO_VIEW) || {}, { tag: "", query: "", find: false });
@@ -391,7 +391,7 @@ function tdTagChips() {
 
 function todosScreen() {
   if (!S.notes.vaults) return bar("Todos") + offlineBanner() + '<div class="scroll"><div class="empty"><div class="spin"></div></div></div>';
-  if (!todoVaults().length) return bar("Todos") + offlineBanner() + emptyPane("check", "No vaults yet", guest() ? "Vaults people share with you show here, with their todos." : "Todos live in your vaults. Turn on Sync with Rivet Cloud for a vault in Rivet Notes on a computer.");
+  if (!todoVaults().length) return bar("Todos") + offlineBanner() + emptyPane("check", "No vaults yet", guest() ? "Vaults people share with you show here, with their todos." : "Todos live in your vaults. Turn on Sync with Burrow Bubble for a vault in Rivet Notes on a computer.");
   const all = todoItems();
   const counts = all ? tdStamps() : "";
   if (!S.wide) {

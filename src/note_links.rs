@@ -84,7 +84,7 @@ fn expires(days: i64, now: i64) -> Option<i64> {
 impl Cloud {
     /// The instance a person shares notes from, when this device may make links.
     fn link_maker(by: &Session) -> Result<String, Error> {
-        let instance = by.instance.clone().ok_or_else(|| Error::Forbidden("Only someone with their own Rivet Cloud on this server can share notes by link.".into()))?;
+        let instance = by.instance.clone().ok_or_else(|| Error::Forbidden("Only someone with their own Burrow Bubble on this server can share notes by link.".into()))?;
         if by.scope != Scope::Full {
             return Err(Error::Forbidden("Share a note by link from a computer.".into()));
         }
@@ -288,7 +288,7 @@ fn theme_of(uri: &Uri) -> &'static str {
 /// A whole page: the head every shared page has, then its body.
 fn html(status: StatusCode, theme: &str, title: &str, body: &str) -> Response {
     let page = format!(
-        "<!doctype html>\n<html lang=\"en\"{theme}>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"robots\" content=\"noindex, nofollow, noarchive\">\n<meta name=\"referrer\" content=\"no-referrer\">\n<title>{}</title>\n<link rel=\"icon\" href=\"/app/icon.svg\" type=\"image/svg+xml\">\n<link rel=\"stylesheet\" href=\"/app/shared.css\">\n</head>\n<body>\n<main class=\"page\">\n{body}\n</main>\n<footer class=\"foot\">Shared from Rivet Cloud</footer>\n</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"en\"{theme}>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"robots\" content=\"noindex, nofollow, noarchive\">\n<meta name=\"referrer\" content=\"no-referrer\">\n<title>{}</title>\n<link rel=\"icon\" href=\"/app/icon.svg\" type=\"image/svg+xml\">\n<link rel=\"stylesheet\" href=\"/app/shared.css\">\n</head>\n<body>\n<main class=\"page\">\n{body}\n</main>\n<footer class=\"foot\">Shared from Burrow Bubble</footer>\n</body>\n</html>\n",
         esc(title)
     );
     let mut res = (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], page).into_response();
@@ -640,7 +640,7 @@ mod tests {
         }
         assert!(html.contains("<meta name=\"robots\" content=\"noindex"));
         assert!(html.contains("<h1>Trip</h1>") && html.matches("Trip</h").count() == 1, "the note's own heading isn't shown twice: {html}");
-        assert!(html.contains("Shared from Rivet Cloud"));
+        assert!(html.contains("Shared from Burrow Bubble"));
         assert!(!html.contains("Aaron") && !html.contains("Latitude") && !html.contains("Work"), "no account details: {html}");
         assert!(html.contains("Book &lt;script&gt;alert(1)&lt;/script&gt;") && !html.contains("<script"), "text is never markup");
         assert!(html.contains(&format!("<a href=\"{}\">Packing</a>", page_path(&packing))), "a shared note links to its page");

@@ -3,14 +3,14 @@
 # that runs other sites or services, such as a Coolify server: use compose.yaml there, which pulls
 # the image GitHub builds.
 #
-# Use it on a computer of your own, to run Rivet Cloud from a checkout or a branch:
+# Use it on a computer of your own, to run Burrow Bubble from a checkout or a branch:
 #
-#   RIVET_CLOUD_SOURCE=../../.. docker compose -f compose.yaml -f compose.build.yaml -f compose.local.yaml up -d --build
+#   BURROW_BUBBLE_SOURCE=../../.. docker compose -f compose.yaml -f compose.build.yaml -f compose.local.yaml up -d --build
 #
-# Without RIVET_CLOUD_SOURCE, Docker fetches the source from GitHub's main branch.
+# Without BURROW_BUBBLE_SOURCE, Docker fetches the source from GitHub's main branch.
 services:
-  rivet-cloud:
+  burrow-bubble:
     build:
-      context: ${RIVET_CLOUD_SOURCE:-https://github.com/rivetsoft/apps.git#main}
-      dockerfile: apps/rivet-cloud/Dockerfile
-    image: rivet-cloud:local
+      context: ${BURROW_BUBBLE_SOURCE:-${RIVET_CLOUD_SOURCE:-https://github.com/rivetsoft/apps.git#main}}
+      dockerfile: apps/burrow-bubble/Dockerfile
+    image: burrow-bubble:local

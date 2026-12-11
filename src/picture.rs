@@ -269,7 +269,7 @@ mod tests {
         assert_eq!(raw(&addr, "GET", &format!("/api/v1/look/picture/{}", theirs["stamp"].as_str().unwrap()), &aaron, b"").0, 404);
         let (s, full) = put(&sam, &file(64, 64, ImageFormat::Png));
         assert_eq!(s, 403, "{full}");
-        assert!(full["error"].as_str().unwrap().starts_with("Your Rivet Cloud is full"), "{full}");
+        assert!(full["error"].as_str().unwrap().starts_with("Your Burrow is full"), "{full}");
 
         // A guest has no picture, and is sent no one's.
         call(&addr, "POST", "/api/v1/notes", &a, Some(json!({ "name": "Home" })));

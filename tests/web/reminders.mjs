@@ -4,11 +4,11 @@
 // both from the browser, set the reminder with no card, and shows the line saying when, which
 // opens the reminder in Routines. Phone size and wide, light and dark.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/reminders.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/reminders.mjs [target/debug/burrow-bubble]
 //
-// RIVET_CLOUD_REMINDERS_SHOTS=FOLDER also saves pictures there.
+// BURROW_BUBBLE_REMINDERS_SHOTS=FOLDER also saves pictures there.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -21,10 +21,10 @@ import { freePort } from "./port.mjs";
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
 const fake = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../crates/rivet-engine/tests/fake.py");
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-reminders-"));
-const shots = process.env.RIVET_CLOUD_REMINDERS_SHOTS || "";
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-reminders-"));
+const shots = process.env.BURROW_BUBBLE_REMINDERS_SHOTS || "";
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 const ZONE = "America/Detroit";
@@ -100,7 +100,7 @@ async function main() {
   const open = async (vw, vh, who, scheme) => {
     // Opens the chat of the Rivet in `nova`.
     const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, hasTouch: vw < 900, isMobile: vw < 900, colorScheme: scheme, timezoneId: ZONE, locale: "en-US" });
-    await ctx.addCookies([{ name: "rivet_cloud", value: who, url: base }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: who, url: base }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push(vw + ": page error " + e.message));
     await page.goto(base + "/app/");

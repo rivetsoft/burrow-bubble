@@ -1,6 +1,6 @@
-# Rivet Cloud's image. Build it from the top of the apps repository:
+# Burrow Bubble's image. Build it from the top of the apps repository:
 #
-#   docker build -f apps/rivet-cloud/Dockerfile -t rivet-cloud .
+#   docker build -f apps/burrow-bubble/Dockerfile -t burrow-bubble .
 #
 # or let deploy/compose.build.yaml build it. Either compiles Rust (about 4 GB of RAM, many minutes),
 # so never on a production host: deploy/compose.yaml pulls the image GitHub builds instead. The program runs as its own user, keeps everything in
@@ -22,8 +22,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     RIVET_GOOGLE_CLIENT_ID="$(cat /run/secrets/RIVET_GOOGLE_CLIENT_ID 2>/dev/null || true)" \
     RIVET_GOOGLE_CLIENT_SECRET="$(cat /run/secrets/RIVET_GOOGLE_CLIENT_SECRET 2>/dev/null || true)" \
     RIVET_MICROSOFT_CLIENT_ID="$(cat /run/secrets/RIVET_MICROSOFT_CLIENT_ID 2>/dev/null || true)" \
-    cargo build --release --locked -p rivet-cloud && \
-    cp target/release/rivet-cloud /usr/local/bin/rivet-cloud
+    cargo build --release --locked -p burrow-bubble && \
+    cp target/release/burrow-bubble /usr/local/bin/burrow-bubble
 
 # 1Password's CLI (op), which the 1Password integration runs. The version is pinned, and each
 # download is checked against the sum taken when it was pinned (its op.sig also verified then,
@@ -49,21 +49,21 @@ FROM debian:trixie-slim
 # the owner installs them; they live in /data/tools, not in the image. podman-remote is only a
 # client: it reaches the rootless Podman socket the owner may give the server for Rivets'
 # computers (deploy/compose.computers.yaml), and runs no containers in this image. incus-client is
-# only the incus command, which reaches the owner's Incus over HTTPS when RIVET_CLOUD_INCUS_TOKEN
+# only the incus command, which reaches the owner's Incus over HTTPS when BURROW_BUBBLE_INCUS_TOKEN
 # is set, with a certificate trusted for one restricted project.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates curl brotli podman-remote incus-client && \
     rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --user-group --home-dir /data --no-create-home rivet && \
     mkdir /data && chown rivet:rivet /data && chmod 700 /data
-COPY --from=build /usr/local/bin/rivet-cloud /usr/local/bin/rivet-cloud
+COPY --from=build /usr/local/bin/burrow-bubble /usr/local/bin/burrow-bubble
 COPY --from=op /usr/local/bin/op /usr/local/bin/op
 USER rivet
-ENV RIVET_CLOUD_DATA=/data \
-    RIVET_CLOUD_LISTEN=0.0.0.0:8080 \
+ENV BURROW_BUBBLE_DATA=/data \
+    BURROW_BUBBLE_LISTEN=0.0.0.0:8080 \
     PATH=/data/tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["rivet-cloud", "health"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["burrow-bubble", "health"]
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["rivet-cloud"]
+ENTRYPOINT ["burrow-bubble"]
 CMD ["serve"]

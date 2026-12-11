@@ -245,7 +245,7 @@ fn refused(e: Error) -> Response {
     match e {
         Error::Unauthorized => {
             let mut r = said(StatusCode::UNAUTHORIZED, "Sign in with your name and an app password, or this device's token.");
-            r.headers_mut().insert(header::WWW_AUTHENTICATE, header::HeaderValue::from_static("Basic realm=\"Rivet Cloud\", charset=\"UTF-8\""));
+            r.headers_mut().insert(header::WWW_AUTHENTICATE, header::HeaderValue::from_static("Basic realm=\"Burrow Bubble\", charset=\"UTF-8\""));
             r
         }
         // Calendar and contacts apps show a plain message as it is.
@@ -335,13 +335,13 @@ async fn dav(State(app): State<App>, method: Method, uri: Uri, headers: HeaderMa
         }
     }
     if matches!(method.as_str(), "PUT" | "MKCOL" | "MKCALENDAR") {
-        // What's added to a shared calendar is kept in the sharer's Rivet Cloud and counts there.
+        // What's added to a shared calendar is kept in the sharer's Burrow Bubble and counts there.
         let to = match &res {
             Res::Collection(k, c) | Res::Item(k, c, _) => c.strip_prefix(LENT).and_then(|id| lent.iter().find(|(i, kind, _)| i == id && kind == k)),
             _ => None,
         };
         let room = match (to, &instance) {
-            (Some((_, _, g)), _) => cloud.has_room(&g.instance).map_err(|_| Error::Forbidden(format!("{}'s Rivet Cloud is full, so nothing more fits in what they share. Ask them to make room.", g.by))),
+            (Some((_, _, g)), _) => cloud.has_room(&g.instance).map_err(|_| Error::Forbidden(format!("{}'s Burrow Bubble is full, so nothing more fits in what they share. Ask them to make room.", g.by))),
             (None, Some(i)) => cloud.has_room(i),
             (None, None) => Ok(()),
         };
@@ -552,7 +552,7 @@ impl Dav<'_> {
             ("supported-address-data", Collection(Kind::Contacts, _)) => r#"<card:supported-address-data><card:address-data-type content-type="text/vcard" version="3.0"/><card:address-data-type content-type="text/vcard" version="4.0"/></card:supported-address-data>"#.into(),
             ("calendar-color", Collection(Kind::Calendars, c)) => format!("<a:calendar-color>{}</a:calendar-color>", xml::escape(&self.meta(Kind::Calendars, c, "color")?)),
             // Whether AI may read it (ai.rs), so Rivet Calendar can show it. It's changed through
-            // Rivet Cloud's API from a computer, never by PROPPATCH.
+            // Burrow Bubble's API from a computer, never by PROPPATCH.
             ("ai-access", Collection(k, c)) => {
                 let place = self.place(*k, c).ok()?;
                 let on = crate::ai::allowed(self.db, &self.data, place.instance, k.share_kind(), &place.key[k.dir().len() + 1..]);
@@ -740,7 +740,7 @@ impl Dav<'_> {
                 Ok((StatusCode::OK, [(header::CONTENT_TYPE, k.mime().to_string()), (header::ETAG, etag)], if head { Vec::new() } else { bytes }).into_response())
             }
             Res::Item(..) => Err(Error::NotFound),
-            _ => Ok(said(StatusCode::OK, "This is Rivet Cloud's calendar and contacts server (CalDAV and CardDAV). Add this address to a calendar or contacts app with your name and an app password, made on a paired computer.")),
+            _ => Ok(said(StatusCode::OK, "This is Burrow Bubble's calendar and contacts server (CalDAV and CardDAV). Add this address to a calendar or contacts app with your name and an app password, made on a paired computer.")),
         }
     }
 
@@ -820,7 +820,7 @@ impl Dav<'_> {
             Res::Collection(k, c) => {
                 let place = self.place(*k, c)?;
                 if let Some(g) = place.lent {
-                    return Err(Error::Forbidden(format!("{} shared this {} with you, so only they can delete it. To stop seeing it, leave it under Shares in Rivet Cloud.", g.by, k.noun())));
+                    return Err(Error::Forbidden(format!("{} shared this {} with you, so only they can delete it. To stop seeing it, leave it under Shares in Burrow Bubble.", g.by, k.noun())));
                 }
                 let dir = &place.dir;
                 let trash = self.data.join("trash");
@@ -971,7 +971,7 @@ async fn put_contact(State(app): State<App>, axum::extract::Path((book, item)): 
         return Err(Error::NotFound);
     }
     match book.strip_prefix(LENT).and_then(|id| d.lent.iter().find(|(i, _, _)| i == id)) {
-        Some((_, _, g)) => cloud.has_room(&g.instance).map_err(|_| Error::Forbidden(format!("{}'s Rivet Cloud is full, so nothing more fits in what they share. Ask them to make room.", g.by)))?,
+        Some((_, _, g)) => cloud.has_room(&g.instance).map_err(|_| Error::Forbidden(format!("{}'s Burrow Bubble is full, so nothing more fits in what they share. Ask them to make room.", g.by)))?,
         None => cloud.has_room(who.instance.as_deref().ok_or(Error::NotFound)?)?,
     }
     d.put(&Res::Item(Kind::Contacts, book, item), &headers, &body)
@@ -1023,7 +1023,7 @@ mod tests {
         assert_eq!(status, 401);
         assert!(header(&head, "www-authenticate").unwrap().starts_with("Basic"));
         // The page's cookie isn't taken at /dav, and a wrong token isn't either.
-        assert_eq!(raw(&addr, "PROPFIND", "/dav/", &[("Cookie", "rivet_cloud=whatever")], "").0, 401);
+        assert_eq!(raw(&addr, "PROPFIND", "/dav/", &[("Cookie", "burrow_bubble=whatever")], "").0, 401);
         assert_eq!(raw(&addr, "PROPFIND", "/dav/", &[("Authorization", "Bearer nope")], "").0, 401);
         let ask = r#"<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:card="urn:ietf:params:xml:ns:carddav"><d:prop><d:current-user-principal/><c:calendar-home-set/><card:addressbook-home-set/></d:prop></d:propfind>"#;
         let (status, _, body) = raw(&addr, "PROPFIND", "/dav/", &[("Authorization", &auth), ("Depth", "0")], ask);
@@ -1389,7 +1389,7 @@ mod tests {
         assert_eq!(raw(&addr, "PUT", &format!("{col}lee-1.vcf"), &[("Authorization", &aaron)], &lee).0, 201);
         assert_eq!(raw(&addr, "GET", "/dav/contacts/contacts/lee-1.vcf", &[("Authorization", &kim)], "").2, lee);
 
-        // Once Kim's Rivet Cloud is full, nothing more goes in, whoever writes it.
+        // Once Kim's Burrow Bubble is full, nothing more goes in, whoever writes it.
         let big = CARD.replace("sam-1", "big-1").replace("Sam Rivera", &"x".repeat(30000));
         assert_eq!(raw(&addr, "PUT", "/dav/contacts/contacts/big-1.vcf", &[("Authorization", &kim)], &big).0, 201);
         for i in std::fs::read_dir(data.join("instances")).unwrap().flatten() {
@@ -1397,7 +1397,7 @@ mod tests {
         }
         let (s, _, body) = raw(&addr, "PUT", &format!("{col}more.vcf"), &[("Authorization", &aaron)], CARD);
         assert_eq!(s, 403);
-        assert!(body.contains("Kim's Rivet Cloud is full"), "{body}");
+        assert!(body.contains("Kim's Burrow Bubble is full"), "{body}");
         assert_eq!(raw(&addr, "PUT", "/dav/contacts/contacts/mine.vcf", &[("Authorization", &aaron)], CARD).0, 201, "Aaron's own still has room");
 
         // Aaron leaves it: gone at once, Kim's address book as it was.

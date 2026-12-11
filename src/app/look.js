@@ -1,4 +1,16 @@
 "use strict";
+// Burrow Bubble was Rivet Cloud until December 2026: what this device kept under the old names
+// moves to the new ones once, before anything reads them.
+(function () {
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (!k.startsWith("rivet-cloud-") || k === "rivet-cloud-web") continue;
+      const now = "burrow-bubble-" + k.slice("rivet-cloud-".length);
+      if (localStorage.getItem(now) === null) localStorage.setItem(now, localStorage.getItem(k));
+      localStorage.removeItem(k);
+    }
+  } catch (_) {}
+})();
 // The look, set before the page draws so it never flashes another one: Modern or Retro, light or
 // dark, and the colors. The colors come from one of four places, as in Rivet Shell's Settings:
 // your computer's apps (the look Rivet Notes, Rivet Edit or Rivet Terminal sync, which the server
@@ -226,9 +238,9 @@ const RivetLook = (function () {
   // What's chosen: where the colors come from, with the palette, accent, surface or computer, and
   // what the computers sync.
   function choice() {
-    const c = json("rivet-cloud-colors") || {};
-    const synced = json("rivet-cloud-synced-look") || {};
-    const desktops = json("rivet-cloud-desktops") || {};
+    const c = json("burrow-bubble-colors") || {};
+    const synced = json("burrow-bubble-synced-look") || {};
+    const desktops = json("burrow-bubble-desktops") || {};
     const has = Boolean(synced.theme || synced.accent || synced.style);
     const col = (k) => (isHex(c[k]) ? c[k].toLowerCase() : "");
     const desktop = c.source === "desktop" && desktops[c.desktop] && desktops[c.desktop].colors ? c.desktop : "";
@@ -249,7 +261,7 @@ const RivetLook = (function () {
   const OPTIONS = { density: ["compact"], size: ["s", "l", "xl"], font: ["system"], note_font: ["mono", "serif"], width: ["narrow", "full"], retro: ["loud"], chat: ["flat"], bubbles: ["rivet"], faces: ["initials"], pattern: ["rays", "dots", "picture"], home_rows: ["3", "8"], motion: ["reduce"] };
   const isTime = (t) => typeof t === "string" && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(t);
   function options(from) {
-    const o = from || json("rivet-cloud-options") || {};
+    const o = from || json("burrow-bubble-options") || {};
     const out = {};
     for (const [k, values] of Object.entries(OPTIONS)) out[k] = values.includes(o[k]) ? o[k] : "";
     const round = Number(o.round);
@@ -312,12 +324,12 @@ const RivetLook = (function () {
     const html = document.documentElement;
     const q = new URLSearchParams(location.search);
     const o = options();
-    let own = read("rivet-cloud-theme");
+    let own = read("burrow-bubble-theme");
     if (own === "schedule") {
       const d = new Date();
       own = scheduled(String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"), o.light_at, o.dark_at);
     }
-    const r = resolve(choice(), { look: q.get("look"), theme: q.get("theme"), ownLook: read("rivet-cloud-look"), ownTheme: own, systemLight: matchMedia("(prefers-color-scheme: light)").matches, loud: o.retro === "loud" });
+    const r = resolve(choice(), { look: q.get("look"), theme: q.get("theme"), ownLook: read("burrow-bubble-look"), ownTheme: own, systemLight: matchMedia("(prefers-color-scheme: light)").matches, loud: o.retro === "loud" });
     html.dataset.look = r.look;
     html.dataset.theme = r.theme;
     const data = { density: o.density, size: o.size, font: o.font, noteFont: o.note_font, width: o.width, retro: r.look === "retro" ? o.retro : "", chat: o.chat, faces: o.faces, pattern: o.pattern === "picture" && !o.picture ? "" : o.pattern, homeRows: o.home_rows, motion: o.motion };

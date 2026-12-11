@@ -4,11 +4,11 @@
 // else of the owner's, and stops when the link is turned off or made again. A browser paired as a
 // phone, and a guest, see no Share Note. Starts a scratch server from the built binary.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/links.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/links.mjs [target/debug/burrow-bubble]
 //
-// RIVET_CLOUD_LINKS_SHOTS=FOLDER also saves pictures there: the panel wide (and at 127.0.0.1) and on a phone, and the
+// BURROW_BUBBLE_LINKS_SHOTS=FOLDER also saves pictures there: the panel wide (and at 127.0.0.1) and on a phone, and the
 // page wide and on a phone, light and dark.
 
 import { spawn } from "node:child_process";
@@ -21,9 +21,9 @@ import { freePort } from "./port.mjs";
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
-const shots = process.env.RIVET_CLOUD_LINKS_SHOTS || "";
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-links-"));
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
+const shots = process.env.BURROW_BUBBLE_LINKS_SHOTS || "";
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-links-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 // The browser reaches the server by a name, as people do: at 127.0.0.1 only this computer could
@@ -128,7 +128,7 @@ async function main() {
   const sizes = { wide: { viewport: { width: 1400, height: 900 } }, phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } };
   const open = async (size, tok, theme = "dark", at = web) => {
     const ctx = await browser.newContext(sizes[size]);
-    await ctx.addCookies([{ name: "rivet_cloud", value: tok, url: at }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: tok, url: at }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push(size + ": page error " + e.message));
     await page.goto(at + "/app/?theme=" + theme);
@@ -187,7 +187,7 @@ async function main() {
     const text = await view.locator("body").innerText();
     ok("page: shows the note", text.includes("Trip to Lisbon") && text.includes("Renew the travel card"));
     ok("page: nothing of the owner's", !text.includes("Sam") && !text.includes("Laptop") && !text.includes("Notes"), text);
-    ok("page: the footer", text.includes("Shared from Rivet Cloud"));
+    ok("page: the footer", text.includes("Shared from Burrow Bubble"));
     ok("page: a note not shared is plain text", (await view.locator("a:has-text('Budget')").count()) === 0 && text.includes("Budget"));
     ok("page: a shared note is a link", (await view.locator("a:has-text('Packing list')").count()) === 1);
     ok("page: its picture shows", await view.locator("img").evaluate((i) => i.complete && i.naturalWidth > 0));
@@ -231,7 +231,7 @@ async function main() {
   // The owner's computer at a phone's width: the panel is a sheet.
   {
     const ctx = await browser.newContext(sizes.phone);
-    await ctx.addCookies([{ name: "rivet_cloud", value: token, url: web }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: token, url: web }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push("phone: page error " + e.message));
     await page.goto(web + "/app/?theme=light");
@@ -259,7 +259,7 @@ async function main() {
   // A browser paired as a phone, and a guest the vault is shared with: no Share Note.
   for (const [who, tok] of [["phone device", phone], ["guest", guest]]) {
     const ctx = await browser.newContext(sizes.wide);
-    await ctx.addCookies([{ name: "rivet_cloud", value: tok, url: web }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: tok, url: web }]);
     const page = await ctx.newPage();
     await page.goto(web + "/app/");
     await page.waitForSelector("[data-act=tab]");

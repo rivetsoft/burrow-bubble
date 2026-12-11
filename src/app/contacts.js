@@ -5,7 +5,7 @@
 // card stays as it was. A save names the version it was read at, so a change made on another
 // device since is never overwritten.
 
-const CONTACTS = "rivet-cloud-contacts";
+const CONTACTS = "burrow-bubble-contacts";
 // The tab's own state: what's typed in the search, the contact open ("book/item"), the one being
 // changed or added, and whether a save is on its way.
 const CT = { query: "", open: null, edit: null, busy: false };
@@ -142,7 +142,7 @@ function vWrite(text, was, now) {
 
 function vNew(now) {
   const uid = crypto.randomUUID();
-  return { uid, text: vWrite("BEGIN:VCARD\r\nVERSION:3.0\r\nPRODID:-//Rivet//Rivet Cloud//EN\r\nUID:" + uid + "\r\nEND:VCARD\r\n", {}, now) };
+  return { uid, text: vWrite("BEGIN:VCARD\r\nVERSION:3.0\r\nPRODID:-//Rivet//Burrow Bubble//EN\r\nUID:" + uid + "\r\nEND:VCARD\r\n", {}, now) };
 }
 
 // --- The tab -------------------------------------------------------------------------------------
@@ -203,7 +203,7 @@ function ctRows() {
   });
   if (!shown && q) return '<div class="empty"><div class="ttl">No contacts match</div><p class="muted">Try other words, or clear the search.</p></div>';
   if (!shown && guest() && !ctWritable().length) return '<div class="empty"><div class="big-ic">' + I("people") + '</div><div class="ttl">No contacts yet</div><p class="muted">Address books people share with you show here.</p></div>';
-  if (!shown) return '<div class="empty"><div class="big-ic">' + I("people") + '</div><div class="ttl">No contacts yet</div><p class="muted">Add one here, or sync your phone\'s contacts with Rivet Cloud.</p><button class="btn accent" data-act="ct-new">' + I("plus") + "New Contact</button></div>";
+  if (!shown) return '<div class="empty"><div class="big-ic">' + I("people") + '</div><div class="ttl">No contacts yet</div><p class="muted">Add one here, or sync your phone\'s contacts with Burrow Bubble.</p><button class="btn accent" data-act="ct-new">' + I("plus") + "New Contact</button></div>";
   return h + '<p class="muted foot">Your phone and other contacts apps sync these through Calendars and contacts in Preferences.</p><div class="gap"></div>';
 }
 
@@ -306,7 +306,7 @@ async function ctSave() {
   } catch (err) {
     CT.busy = false;
     setOnline(false);
-    return fail("Rivet Cloud isn't reachable, so the contact wasn't saved. Save again when it answers.");
+    return fail("Burrow Bubble isn't reachable, so the contact wasn't saved. Save again when it answers.");
   }
   CT.busy = false;
   setOnline(true);

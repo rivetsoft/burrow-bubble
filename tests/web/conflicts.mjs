@@ -5,11 +5,11 @@
 // with everything in the copy, and two texts that differ in three places), and checks a wide window
 // and a phone.
 //
-//   cargo build -p rivet-cloud
+//   cargo build -p burrow-bubble
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/rivet-cloud/tests/web/conflicts.mjs [target/debug/rivet-cloud]
+//   node apps/burrow-bubble/tests/web/conflicts.mjs [target/debug/burrow-bubble]
 //
-// RIVET_CLOUD_CONFLICT_SHOTS=FOLDER also saves pictures there: the tree, the banner and the
+// BURROW_BUBBLE_CONFLICT_SHOTS=FOLDER also saves pictures there: the tree, the banner and the
 // compare view, wide (1280x800) and on a phone (390x844), light and dark, in both looks.
 
 import { spawn } from "node:child_process";
@@ -22,9 +22,9 @@ import { freePort } from "./port.mjs";
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
-const bin = path.resolve(process.argv[2] || "target/debug/rivet-cloud");
-const shots = process.env.RIVET_CLOUD_CONFLICT_SHOTS || "";
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rivet-cloud-conflicts-"));
+const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
+const shots = process.env.BURROW_BUBBLE_CONFLICT_SHOTS || "";
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-conflicts-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;
 
@@ -113,7 +113,7 @@ async function main() {
   const sizes = { wide: { viewport: { width: 1280, height: 800 } }, phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } };
   const open = async (size, look, theme, tok = token) => {
     const ctx = await browser.newContext(sizes[size]);
-    await ctx.addCookies([{ name: "rivet_cloud", value: tok, url: base }]);
+    await ctx.addCookies([{ name: "burrow_bubble", value: tok, url: base }]);
     const page = await ctx.newPage();
     page.on("pageerror", (e) => failures.push(size + ": page error " + e.message));
     await page.goto(base + "/app/?look=" + look + "&theme=" + theme);

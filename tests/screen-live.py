@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""A live check of watching a Rivet's screen and Take Over, on a scratch Rivet Cloud server with a
+"""A live check of watching a Rivet's screen and Take Over, on a scratch Burrow Bubble server with a
 real rootless Podman socket and the image with the Rivet apps. Nothing of a real server is
 touched: the server's data is in a temporary folder, and its computer is removed at the end.
 
-    cargo build -p rivet-cloud
-    apps/rivet-cloud/tests/screen-live.py SOCKET IMAGE [target/debug/rivet-cloud]
+    cargo build -p burrow-bubble
+    apps/burrow-bubble/tests/screen-live.py SOCKET IMAGE [target/debug/burrow-bubble]
 
 SOCKET is the rootless Podman socket (/run/user/1000/podman/podman.sock), IMAGE the image with
 the Rivet apps at this build's version, already on that Podman (localhost/rivet-computer:view).
@@ -19,8 +19,8 @@ Only the Python standard library is used.
 import http.client, json, os, queue, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 
 sock, image = sys.argv[1], sys.argv[2]
-binary = os.path.realpath(sys.argv[3] if len(sys.argv) > 3 else "target/debug/rivet-cloud")
-data = tempfile.mkdtemp(prefix="rivet-cloud-screen-live.")
+binary = os.path.realpath(sys.argv[3] if len(sys.argv) > 3 else "target/debug/burrow-bubble")
+data = tempfile.mkdtemp(prefix="burrow-bubble-screen-live.")
 with socket.socket() as s:
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
@@ -228,7 +228,7 @@ def computer_cpu(name):
 
 try:
     say("A scratch server with computers, made from " + image)
-    env = dict(os.environ, RIVET_CLOUD_COMPUTERS_SOCKET=sock, RIVET_CLOUD_COMPUTERS_RUNNING="1", RIVET_CLOUD_COMPUTER_IMAGE=image)
+    env = dict(os.environ, BURROW_BUBBLE_COMPUTERS_SOCKET=sock, BURROW_BUBBLE_COMPUTERS_RUNNING="1", BURROW_BUBBLE_COMPUTER_IMAGE=image)
     log = open(os.path.join(data, "log"), "w")
     server = subprocess.Popen([binary, "serve", "--data", data, "--listen", "127.0.0.1:%d" % port], env=env, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(100):

@@ -44,7 +44,7 @@ use crate::screen::{Who, chunk, event_stream, lock, who};
 pub const IDLE: Duration = Duration::from_secs(15 * 60);
 /// For this server's live checks only: [IDLE] in seconds, so a check needn't wait 15 minutes.
 /// Not a setting for a server people use.
-pub const IDLE_TEST_ENV: &str = "RIVET_CLOUD_TEST_TERMINAL_IDLE_SECONDS";
+pub const IDLE_TEST_ENV: &str = "BURROW_BUBBLE_TEST_TERMINAL_IDLE_SECONDS";
 /// How often the program in the computer hears that the server is still there.
 const PING: Duration = Duration::from_secs(5);
 /// How often a terminal's stream checks that its device is still a paired computer.
@@ -404,7 +404,7 @@ mod tests {
     }
 
     fn scene(name: &str, caps: crate::computers::Caps) -> Scene {
-        let home = std::env::temp_dir().join(format!("rivet-cloud-{name}-home-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("burrow-bubble-{name}-home-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let fake = real_shells(&home);
         let held = Arc::new(Mutex::new(None));
@@ -507,7 +507,7 @@ mod tests {
         assert_eq!(logged(&s.data, "opened a terminal in a Rivet's computer"), [format!("Ada ({})", s.id)], "each open is in the activity log");
         s.typed("echo $((6*7)) in $(basename \"$PWD\"); stty size\n");
         let out = printed(&mut view, "30 100\r\n");
-        assert!(out.contains(&format!("42 in rivet-cloud-terminal-home-{}\r\n", std::process::id())), "{out:?}");
+        assert!(out.contains(&format!("42 in burrow-bubble-terminal-home-{}\r\n", std::process::id())), "{out:?}");
 
         // A new size reaches the shell.
         assert_eq!(s.post(&s.laptop, "input", Some(json!({ "cols": 132, "rows": 43 }))).0, 204);

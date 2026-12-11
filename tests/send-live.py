@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """A live check of a Rivet sending a picture and a file from its computer into a conversation, on
-a scratch Rivet Cloud server with a real rootless Podman socket and the image with the Rivet
+a scratch Burrow Bubble server with a real rootless Podman socket and the image with the Rivet
 apps. Nothing of a real server is touched: the server's data is in a temporary folder, and its
 computer is removed at the end.
 
-    cargo build -p rivet-cloud
-    apps/rivet-cloud/tests/send-live.py SOCKET IMAGE [target/debug/rivet-cloud]
+    cargo build -p burrow-bubble
+    apps/burrow-bubble/tests/send-live.py SOCKET IMAGE [target/debug/burrow-bubble]
 
 SOCKET is the rootless Podman socket (/run/user/1000/podman/podman.sock), IMAGE the image with
 the Rivet apps at this build's version, already on that Podman.
@@ -22,8 +22,8 @@ SAVE=DIR keeps the picture and the file it downloaded. Only the Python standard 
 import http.client, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.parse
 
 sock, image = sys.argv[1], sys.argv[2]
-binary = os.path.realpath(sys.argv[3] if len(sys.argv) > 3 else "target/debug/rivet-cloud")
-data = tempfile.mkdtemp(prefix="rivet-cloud-send-live.")
+binary = os.path.realpath(sys.argv[3] if len(sys.argv) > 3 else "target/debug/burrow-bubble")
+data = tempfile.mkdtemp(prefix="burrow-bubble-send-live.")
 with socket.socket() as s:
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
@@ -137,7 +137,7 @@ try:
     with open(os.path.join(data, "tools", "bin", "claude"), "w") as f:
         f.write(STAND_IN)
     os.chmod(os.path.join(data, "tools", "bin", "claude"), 0o755)
-    env = dict(os.environ, RIVET_CLOUD_COMPUTERS_SOCKET=sock, RIVET_CLOUD_COMPUTERS_RUNNING="1", RIVET_CLOUD_COMPUTER_IMAGE=image)
+    env = dict(os.environ, BURROW_BUBBLE_COMPUTERS_SOCKET=sock, BURROW_BUBBLE_COMPUTERS_RUNNING="1", BURROW_BUBBLE_COMPUTER_IMAGE=image)
     log = open(os.path.join(data, "log"), "w")
     server = subprocess.Popen([binary, "serve", "--data", data, "--listen", "127.0.0.1:%d" % port], env=env, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(100):

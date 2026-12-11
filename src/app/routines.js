@@ -1,5 +1,5 @@
 "use strict";
-// Routines and webhooks: instructions the person's Rivets run on Rivet Cloud on a schedule, when
+// Routines and webhooks: instructions the person's Rivets run on Burrow Bubble on a schedule, when
 // something happens in an app connected through Composio (an app event), or when another service
 // sends to an address. The Routines view lists them by Rivet with their
 // history, a Rivet's suggestions wait as cards until the person reviews them, and the editors and
@@ -149,7 +149,7 @@ function rtView(phone) {
   const pick = live.length > 1 ? '<label class="rv-filter">Show <select class="input" id="rt-filter"><option value="">Every Rivet</option>' + live.map((x) => '<option value="' + esc(x.id) + '"' + (RT.rivet === x.id ? " selected" : "") + ">" + esc(x.name) + "</option>").join("") + "</select></label>" : "";
   const add = ownsRivets() ? '<button class="btn accent" data-act="rt-new"' + (live.length ? "" : " disabled") + ">" + I("plus") + "New Routine</button>" : "";
   const tools = pick || add ? '<div class="rt-tools">' + pick + add + "</div>" : "";
-  let head = bar("Routines", "Your Rivets run these on Rivet Cloud, whether or not a device is open.", phone ? "" : tools);
+  let head = bar("Routines", "Your Rivets run these on Burrow Bubble, whether or not a device is open.", phone ? "" : tools);
   if (phone) head = head.replace('<header class="top">', '<header class="top"><button class="btn ghost icon back" data-act="tab" data-tab="rivets" aria-label="Back to Rivets">' + I("back") + "</button>");
   return head + offlineBanner() + '<div class="scroll" id="routines"><div class="rt">' + (phone ? tools : "") + rtBody() + "</div></div>";
 }
@@ -616,7 +616,7 @@ function hookAddress(got, name) {
   const copyRow = (label, value) => {
     return h("div", { class: "field" }, [h("span", { text: label }), h("div", { class: "row rt-copy" }, [h("code", { class: "rt-secret", text: value }), btn("Copy " + label, "", () => rtCopy(value))])]);
   };
-  const kids = [h("p", { class: "muted", text: "Copy its address now. Rivet Cloud shows it only this once." }), copyRow("Address", location.origin + got.path)];
+  const kids = [h("p", { class: "muted", text: "Copy its address now. Burrow Bubble shows it only this once." }), copyRow("Address", location.origin + got.path)];
   if (got.auth === "signature") kids.push(copyRow("Secret", got.secret), h("p", { class: "hint", text: "Send it as X-Hub-Signature-256: sha256=HMAC of the body, as GitHub does." }));
   const d = dialog(name, kids, [h("button", { class: "btn accent", text: "Done" })]);
   d.box.classList.add("rt-address");

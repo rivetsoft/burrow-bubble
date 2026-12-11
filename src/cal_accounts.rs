@@ -1,6 +1,6 @@
 //! Calendar accounts the server holds and syncs itself: Google, Microsoft and CalDAV. A paired
 //! computer can hand a sign-in over, one account at a time. Tokens and passwords are sealed with
-//! `RIVET_CLOUD_SECRET_KEY`, the same way integration keys are, and kept beside the instance
+//! `BURROW_BUBBLE_SECRET_KEY`, the same way integration keys are, and kept beside the instance
 //! rather than in the calendars folder a Rivet may read.
 //!
 //! Synced calendars are ordinary folders in the instance, so CalDAV, the web app and a Rivet's
@@ -33,7 +33,7 @@ const BACKOFF_CAP: i64 = 6 * 60 * 60;
 /// A sign-in started in the browser is forgotten after this long.
 const PENDING_FOR: i64 = 10 * 60;
 
-const NO_KEY: &str = "This server has no RIVET_CLOUD_SECRET_KEY of 16 characters or more, so it can't keep account sign-ins. Its owner can set one, then move the account again.";
+const NO_KEY: &str = "This server has no BURROW_BUBBLE_SECRET_KEY of 16 characters or more, so it can't keep account sign-ins. Its owner can set one, then move the account again.";
 
 /// One account the server holds. The secret is not in here.
 #[derive(Clone, Debug, PartialEq)]
@@ -540,14 +540,14 @@ fn sync_instance(dir: &Path, sealer: &Sealer, now: i64) -> Result<(), String> {
                 rec.state = "needs_sign_in".into();
                 rec.detail = "Sign in again to sync this account.".into();
                 rec.next = 0;
-                eprintln!("Rivet Cloud: calendar {}: needs signing in again", rec.name);
+                eprintln!("Burrow Bubble: calendar {}: needs signing in again", rec.name);
             }
             Err(e) => {
                 rec.fails = rec.fails.saturating_add(1);
                 rec.state = "error".into();
                 rec.detail = e.chars().take(240).collect();
                 rec.next = now + backoff(rec.fails);
-                eprintln!("Rivet Cloud: calendar {}: {e}", rec.name);
+                eprintln!("Burrow Bubble: calendar {}: {e}", rec.name);
             }
         }
     }
@@ -584,7 +584,7 @@ pub fn tool_for(data: &Path, instance: &str) -> Option<(rivet_engine::Tools, Str
     Some((tools, line))
 }
 
-/// `rivet-cloud calendar-mcp FOLDER IDS`: events from the calendars AI may read, over the same
+/// `burrow-bubble calendar-mcp FOLDER IDS`: events from the calendars AI may read, over the same
 /// wire as the other tool servers.
 pub fn serve_tools(args: &[String]) -> Result<(), String> {
     let (Some(dir), Some(ids)) = (args.first(), args.get(1)) else {
@@ -746,7 +746,7 @@ mod tests {
     #[test]
     fn a_caldav_account_is_sealed_and_its_events_land_in_the_store() {
         let url = stand_in();
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-cal-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-cal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sealer = Sealer::new("a server secret that is long enough");
@@ -781,7 +781,7 @@ mod tests {
                 let _ = stream.write_all(b"HTTP/1.1 401 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             }
         });
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-cal-401-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-cal-401-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sealer = Sealer::new("a server secret that is long enough");
@@ -808,7 +808,7 @@ mod tests {
 
     #[test]
     fn a_turned_down_sign_in_is_shown_and_not_retried() {
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-cal-down-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-cal-down-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sealer = Sealer::new("a server secret that is long enough");

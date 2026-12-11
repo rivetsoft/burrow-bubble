@@ -150,7 +150,7 @@ mod tests {
             eprintln!("skipped: no python3 on this machine");
             return;
         }
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-computer-files-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-computer-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let home = dir.join("home");
         std::fs::create_dir_all(home.join("notes")).unwrap();

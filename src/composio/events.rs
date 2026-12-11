@@ -5,7 +5,7 @@
 //! - **The owner turns them on** in the web app's Composio settings, and only then is anything
 //!   made at Composio: the project's one webhook subscription, pointed at this server's public
 //!   https address, made only when the project has none. Its id, address and signing secret are
-//!   sealed under `RIVET_CLOUD_SECRET_KEY` in `composio-events` in the server's data folder, opened
+//!   sealed under `BURROW_BUBBLE_SECRET_KEY` in `composio-events` in the server's data folder, opened
 //!   only in this process, never answered back and never put in an instance. Turning them off
 //!   deletes the triggers this server made and that subscription, by the ids it recorded, and
 //!   nothing else. A project that already has a subscription of its own is left as it is.
@@ -83,7 +83,7 @@ const UNUSED_AFTER: i64 = 10 * 60;
 const NL: char = '\u{1e}';
 
 const NOT_ON: &str = "This server's owner hasn't turned on app events.";
-const NO_SECRET: &str = "Set RIVET_CLOUD_SECRET_KEY on this server to turn on app events.";
+const NO_SECRET: &str = "Set BURROW_BUBBLE_SECRET_KEY on this server to turn on app events.";
 const NO_HTTPS: &str = "Open this page at the server's https address to turn on app events.";
 const FOREIGN: &str = "Your Composio project already has a webhook this server didn't add. App events stay off so that webhook keeps working.";
 const CAPPED: &str = "Paused after 30 runs in an hour. Check what started them, then resume it.";
@@ -217,7 +217,7 @@ impl Hub {
         if changed {
             let text: String = index.iter().map(Entry::line).collect();
             if let Err(e) = write_private(&self.data.join(INDEX_FILE), text.as_bytes()) {
-                eprintln!("Rivet Cloud: keeping the app events' record failed: {e}");
+                eprintln!("Burrow Bubble: keeping the app events' record failed: {e}");
             }
         }
         out
@@ -273,7 +273,7 @@ impl Hub {
             append_private(&path, format!("{at} {id}\n").as_bytes())
         };
         if let Err(e) = kept {
-            eprintln!("Rivet Cloud: keeping the app events seen failed: {e}");
+            eprintln!("Burrow Bubble: keeping the app events seen failed: {e}");
         }
         true
     }
@@ -282,7 +282,7 @@ impl Hub {
     fn log(&self, why: Refused, now: i64) {
         if now - self.logged.load(Ordering::SeqCst) >= 60 {
             self.logged.store(now, Ordering::SeqCst);
-            eprintln!("Rivet Cloud: {}", why.why());
+            eprintln!("Burrow Bubble: {}", why.why());
         }
     }
 }
@@ -401,7 +401,7 @@ impl Here {
             for e in &entries {
                 match client.delete_trigger(&e.user, &e.trigger) {
                     Ok(_) => self.events.remove(&e.trigger),
-                    Err(why) => eprintln!("Rivet Cloud: deleting an app event at Composio failed: {why}"),
+                    Err(why) => eprintln!("Burrow Bubble: deleting an app event at Composio failed: {why}"),
                 }
             }
             if let Some(s) = &setup {
@@ -423,7 +423,7 @@ impl Here {
         let done = self.client().map_err(super::message).and_then(|c| c.delete_trigger(user, trigger));
         match done {
             Ok(_) => self.events.remove(trigger),
-            Err(e) => eprintln!("Rivet Cloud: deleting an app event at Composio failed: {e}"),
+            Err(e) => eprintln!("Burrow Bubble: deleting an app event at Composio failed: {e}"),
         }
     }
 
@@ -445,7 +445,7 @@ impl Here {
         let here = self.clone();
         std::thread::spawn(move || {
             if let Err(e) = here.client().map_err(super::message).and_then(|c| c.turn_trigger(&user, &trigger, on)) {
-                eprintln!("Rivet Cloud: turning an app event {} at Composio failed: {e}", if on { "on" } else { "off" });
+                eprintln!("Burrow Bubble: turning an app event {} at Composio failed: {e}", if on { "on" } else { "off" });
             }
         });
     }
@@ -1555,7 +1555,7 @@ pub(crate) async fn recheck(here: &Arc<Here>, i: &Arc<Instance>, instance: &str,
         let client = h.client()?;
         for t in strays {
             if let Err(e) = client.delete_trigger(&user, &t) {
-                eprintln!("Rivet Cloud: deleting an app event Rivet Cloud didn't record failed: {e}");
+                eprintln!("Burrow Bubble: deleting an app event Burrow Bubble didn't record failed: {e}");
             }
         }
         for t in unused {
@@ -1579,7 +1579,7 @@ pub async fn sweep(app: &App) {
         match open(app, &id) {
             Some(i) => {
                 if let Err(e) = recheck(&here, &i, &id, &user).await {
-                    eprintln!("Rivet Cloud: checking app events: {}", super::message(e));
+                    eprintln!("Burrow Bubble: checking app events: {}", super::message(e));
                 }
             }
             None => {
@@ -1627,7 +1627,7 @@ async fn delivered(State(app): State<App>, headers: HeaderMap, body: Bytes) -> R
     let Some(e) = here.events.entry(&d.trigger) else { return StatusCode::OK.into_response() };
     let named = |given: &str, kept: &str| (!given.is_empty() || kind_is_message(&d)) && given != kept;
     if named(&d.account, &e.account) || named(&d.slug, &e.slug) {
-        eprintln!("Rivet Cloud: an app event didn't match the account or kind recorded for its trigger, so nothing ran.");
+        eprintln!("Burrow Bubble: an app event didn't match the account or kind recorded for its trigger, so nothing ran.");
         return StatusCode::OK.into_response();
     }
     let Some(i) = open(&app, &e.instance) else {
@@ -1682,7 +1682,7 @@ mod tests {
     }
 
     fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rivet-cloud-app-events-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-app-events-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
