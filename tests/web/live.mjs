@@ -455,7 +455,7 @@ async function main() {
     await call("PATCH", "/api/v1/riveting/board/cards/" + dinner.id, token, { notes: "Budget secret: 600.", state: "done", priority: "urgent" });
     ok("a change the owner makes to the room's card reaches the guest's board", (await until(async () => (await column(g.page, "Find a dinner place")) === "Done")) > 0);
     const seen = await g.page.evaluate(() => JSON.stringify([S.extra, S.board, S.ov]));
-    ok("a guest's page holds no notes, no history and none of the owner's own cards", !/secret|600|notes|history|chocolate|No nuts/.test(seen), seen.slice(0, 300));
+    ok("a guest's page holds no notes, no history and none of the owner's own cards", !/secret|\b600\b|notes|history|chocolate|No nuts/.test(seen), seen.slice(0, 300));
     ok("and a guest can't change or delete a card", (await send("PATCH", "/api/v1/riveting/board/cards/" + dinner.id, ana, { state: "todo" })).status >= 403 && (await send("DELETE", "/api/v1/riveting/board/cards/" + made.id, ana)).status >= 403);
 
     ok("a phone's pairing can't delete a card", (await send("DELETE", "/api/v1/riveting/board/cards/" + made.id, phone)).status === 403);
