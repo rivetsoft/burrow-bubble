@@ -3,7 +3,7 @@ name = "burrow-bubble"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-description = "The Rivet server you host yourself: your Rivets, your phone and your data, on a machine you own"
+description = "The Rivet server you host yourself"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/rivetsoft/apps"
 publish = false
@@ -58,6 +58,13 @@ desktop = "burrow-bubble.desktop"
 launcher = false
 kind = "server"
 aliases = ["cloud", "rivet-cloud"]
+
+# Its public words. Every summary, lead and listing is made from these: edit here, then run
+# rivet copy sync (docs/copy.md).
+[package.metadata.rivet.copy]
+headline = "Your own cloud, on your own server."
+line = "A server for the Rivet apps and your Rivets that you run yourself. Your data never reaches our servers, because we don't have any."
+short = "The Rivet server you host yourself"
 
 [package.metadata.rivet.release]
 channel = "alpha"
