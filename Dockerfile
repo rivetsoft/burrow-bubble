@@ -58,6 +58,10 @@ RUN useradd --system --uid 10001 --user-group --home-dir /data --no-create-home 
     mkdir /data && chown rivet:rivet /data && chmod 700 /data
 COPY --from=build /usr/local/bin/burrow-bubble /usr/local/bin/burrow-bubble
 COPY --from=op /usr/local/bin/op /usr/local/bin/op
+# The program's name before December 2026, so a deploy still running the old image name with its
+# old health check (rivet-cloud health) or commands (rivet-cloud reset-owner-pairing) keeps
+# working. It goes away with OLD_IMAGE in burrow-bubble-image.yml, after one release.
+RUN ln -s burrow-bubble /usr/local/bin/rivet-cloud
 USER rivet
 ENV BURROW_BUBBLE_DATA=/data \
     BURROW_BUBBLE_LISTEN=0.0.0.0:8080 \
