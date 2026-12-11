@@ -34,9 +34,6 @@ const MAX_CHANGES: usize = 20_000;
 const MAX_VALUE: usize = 4096;
 /// How far ahead of the server's clock a device's may be, in milliseconds.
 const AHEAD: u64 = 60_000;
-/// The start page's own policy: its style and script are inline, and nothing loads from
-/// elsewhere. Only the search box leaves, for the search engine.
-const POLICY: &str = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action *; frame-ancestors 'none'";
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -97,7 +94,7 @@ fn latest_clock(db: &Connection, instance: &str) -> Result<String, Error> {
 fn change_of(v: &Value, now_ms: u64) -> Option<Change> {
     let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     let (record, field, value, clock) = (text("record")?, text("field")?, text("value")?, text("clock")?);
-    if !sync::allowed(&record, &field) || value.len() > MAX_VALUE || value.contains(['\n', '\r']) {
+    if !sync::allowed(&record, &field) || value.len() > MAX_VALUE || value.chars().any(char::is_control) {
         return None;
     }
     let mut c = Clock::parse(&clock).filter(|c| !c.device.is_empty() && c.device.len() <= 64)?;
@@ -232,7 +229,7 @@ fn page(book: &Book, stamp: &str, stamp_url: &str, uri: &Uri) -> Response {
     let none = |_: usize, _: usize, _: &rivet_marks::Link| None;
     let o = rivet_marks::page::Options { title: "Start", search: "https://duckduckgo.com/?q=%s", new_tab: false, favorites_first: false, stamp, stamp_url, favicon: "/app/icon.svg", icon: &none };
     let html = rivet_marks::page::page(book, &look, &o);
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, POLICY), (header::REFERRER_POLICY, "no-referrer"), (header::X_FRAME_OPTIONS, "DENY")], html).into_response()
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, rivet_marks::page::policy()), (header::REFERRER_POLICY, "no-referrer"), (header::X_FRAME_OPTIONS, "DENY")], html).into_response()
 }
 
 fn stamp_text(stamp: String) -> Response {
@@ -436,6 +433,8 @@ mod tests {
             json!({ "record": "../x", "field": "name", "value": "x", "clock": "0000000000001.0000.a" }),
             json!({ "record": "l:x", "field": "name", "value": "x", "clock": "soon" }),
             json!({ "record": "l:x", "field": "name", "value": "two\nlines", "clock": "0000000000001.0000.a" }),
+            json!({ "record": "l:x", "field": "url", "value": "java\tscript:alert(1)", "clock": "0000000000001.0000.a" }),
+            json!({ "record": "l:x", "field": "url", "value": "\u{1}javascript:alert(1)", "clock": "0000000000001.0000.a" }),
         ] {
             assert_eq!(call(&addr, "POST", "/api/v1/bookmarks/changes", &[("Authorization", &auth)], Some(json!({ "since": 0, "changes": [bad] }))).0, 400);
         }
@@ -455,8 +454,9 @@ mod tests {
         let (status, head, html) = get(&addr, "/start", Some(&auth));
         assert_eq!(status, 200);
         assert!(head.to_ascii_lowercase().contains("content-security-policy: default-src 'none'"));
-        assert!(html.contains("Mail") && html.contains("&lt;b&gt;Docs&lt;/b&gt;") && !html.contains("<b>Docs") && html.contains("href=\"#\""), "{html}");
-        assert!(html.contains("STAMP_URL=\"/start/stamp\"") && !html.contains("src=\"http"));
+        assert!(head.contains("script-src 'sha256-") && !head.contains("script-src 'unsafe-inline'"), "{head}");
+        assert!(html.contains("Mail") && html.contains("&lt;b&gt;Docs&lt;/b&gt;") && !html.contains("<b>Docs") && html.contains("href=\"#\"") && !html.contains("href=\"javascript"), "{html}");
+        assert!(html.contains("data-stamp-url=\"/start/stamp\"") && !html.contains("src=\"http"));
         assert!(get(&addr, "/start?look=retro", Some(&auth)).2.contains("data-style=\"retro\""));
         let (status, head, _) = get(&addr, "/start", None);
         assert!(status == 303 && head.contains("location: /"), "{head}");
@@ -481,7 +481,7 @@ mod tests {
         let (_, _, listed) = call(&addr, "GET", "/api/v1/start-links", &[("Authorization", &auth)], None);
         assert!(!listed.to_string().contains(path.trim_start_matches("/start/")), "the link is shown once");
         let (status, _, html) = get(&addr, &path, None);
-        assert!(status == 200 && html.contains("Mail") && html.contains(&format!("STAMP_URL=\"{path}/stamp\"")));
+        assert!(status == 200 && html.contains("Mail") && html.contains(&format!("data-stamp-url=\"{path}/stamp\"")));
         assert_eq!(get(&addr, &format!("{path}/stamp"), None).0, 200);
         assert_eq!(call(&addr, "POST", "/api/v1/bookmarks/changes", &[("Authorization", &format!("Bearer {}", path.trim_start_matches("/start/")))], Some(json!({ "changes": [] }))).0, 401, "a start link can't sync");
         assert_eq!(get(&addr, "/start/0000", None).0, 404);

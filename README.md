@@ -88,7 +88,10 @@ starts you with one calendar (Personal) and one address book (Contacts); apps ca
   that is set. Rivet's own Google and Microsoft sign-in comes back to the computer, not to the
   server, so a sign-in started on the web page works only with your own client that lists the
   server's address. A server build without Rivet's client IDs can refresh an account that was
-  signed in with your own client, and not one that used Rivet's.
+  signed in with your own client, and not one that used Rivet's. The server reaches a CalDAV
+  account only at public addresses, so an account can't point it at itself or at anything else on
+  its network, and it fetches events only from the calendar's own site. To sync a CalDAV server on
+  your own network (a Radicale at home), set `BURROW_BUBBLE_CALDAV_PRIVATE=1`.
 - **Phones and other apps** (iPhone's Calendar and Contacts, DAVx5, Thunderbird, GNOME Calendar,
   vdirsyncer): in Preferences, Calendars and contacts, in a computer's browser, Make an App Password, one for each app.
   Sign in with the server's address followed by `/dav`, your name as the user name, and that

@@ -1336,7 +1336,7 @@ mod tests {
         let basic = format!("Basic {}", crate::engines::base64(format!("Sam:{}", pw["password"].as_str().unwrap()).as_bytes()));
         assert_eq!(raw(&addr, "GET", &item, &[("Authorization", &basic)], "").0, 200);
         // Rivet Calendar finds it at /dav, as its accounts do, and keeps it read only.
-        let login = rivet_cal::caldav::Login { user: "Sam".into(), pass: pw["password"].as_str().unwrap().into(), token: String::new() };
+        let login = rivet_cal::caldav::Login { user: "Sam".into(), pass: pw["password"].as_str().unwrap().into(), token: String::new(), reach: None };
         let found = rivet_cal::caldav::discover(&format!("http://{addr}/dav/"), &login).unwrap();
         assert_eq!(found.iter().map(|r| (r.name.as_str(), r.read_only)).collect::<Vec<_>>(), [("Work (Aaron)", true)]);
 

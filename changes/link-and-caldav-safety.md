@@ -1,0 +1,3 @@
+- The start page opens only web and mail links. An address with a tab or control character hidden in it is shown as plain text, and the page's script runs only as the server wrote it.
+- CalDAV accounts the server syncs reach only public addresses, and events come only from the calendar's own site. To sync a CalDAV server on your own network, set `BURROW_BUBBLE_CALDAV_PRIVATE=1`.
+- Pairing a computer refuses a server whose answer isn't a real device token, and keeps request bodies off curl's command line.

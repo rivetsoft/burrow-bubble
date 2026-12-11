@@ -33,6 +33,11 @@ const BACKOFF_CAP: i64 = 6 * 60 * 60;
 /// A sign-in started in the browser is forgotten after this long.
 const PENDING_FOR: i64 = 10 * 60;
 
+/// Set to 1, CalDAV accounts may be on private addresses: a Radicale on the owner's own network.
+/// Off, the server reaches only public addresses for them, so an account can't point it at
+/// itself, the machine it runs on or anything else behind it.
+pub const PRIVATE_ENV: &str = "BURROW_BUBBLE_CALDAV_PRIVATE";
+
 const NO_KEY: &str = "This server has no BURROW_BUBBLE_SECRET_KEY of 16 characters or more, so it can't keep account sign-ins. Its owner can set one, then move the account again.";
 
 /// One account the server holds. The secret is not in here.
@@ -205,14 +210,24 @@ fn account_of(a: &Rec) -> Account {
     Account { id: a.id.clone(), url: a.url.clone(), user: a.user.clone(), name: a.name.clone(), provider: Provider::from_key(&a.kind), client: a.client.clone(), cloud: false }
 }
 
+/// Where the server's requests for calendar accounts may go: public addresses, or anywhere when
+/// the owner allows private ones.
+fn reach() -> fn(std::net::IpAddr) -> bool {
+    #[cfg(test)]
+    if tests::PRIVATE.with(std::cell::Cell::get) {
+        return rivet_accounts::net::anywhere;
+    }
+    if std::env::var(PRIVATE_ENV).is_ok_and(|v| v.trim() == "1") { rivet_accounts::net::anywhere } else { rivet_accounts::net::public }
+}
+
 fn login_of(a: &Rec, secret: &str, client_secret: &str, keep: impl FnOnce(&str)) -> Result<Login, String> {
     let Some(p) = Provider::from_key(&a.kind) else {
-        return Ok(Login { user: a.user.clone(), pass: secret.to_string(), token: String::new() });
+        return Ok(Login { user: a.user.clone(), pass: secret.to_string(), token: String::new(), reach: Some(reach()) });
     };
     let client =
         if a.client.is_empty() { p.builtin().ok_or_else(|| format!("This build has no {} client ID, so this account can't stay signed in here. Move it again from a build that has one, or use your own client.", p.name()))? } else { Client { id: a.client.clone(), secret: client_secret.to_string() } };
     let token = oauth::access_token(&format!("cloud:{}", a.id), p, &client, Service::Calendar, secret, keep)?;
-    Ok(Login { token, ..Default::default() })
+    Ok(Login { token, reach: Some(reach()), ..Default::default() })
 }
 
 fn calendars_dir(dir: &Path) -> PathBuf {
@@ -328,7 +343,21 @@ async fn adopt(State(app): State<App>, headers: HeaderMap, Json(body): Json<Valu
     let cloud = http::lock_cloud(&app.cloud);
     let (dir, _) = instance_of(&cloud, &who)?;
     let kind = body.get("kind").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let rec = hold(&dir, &sealer, &Incoming { kind: &kind, name: body.get("name").and_then(Value::as_str).unwrap_or(""), user: body.get("user").and_then(Value::as_str).unwrap_or(""), url: body.get("url").and_then(Value::as_str).unwrap_or(""), client: body.get("client").and_then(Value::as_str).unwrap_or(""), secret: body.get("secret").and_then(Value::as_str).unwrap_or(""), client_secret: body.get("client_secret").and_then(Value::as_str).unwrap_or("") }, http::now()).map_err(Error::BadRequest)?;
+    let rec = hold(
+        &dir,
+        &sealer,
+        &Incoming {
+            kind: &kind,
+            name: body.get("name").and_then(Value::as_str).unwrap_or(""),
+            user: body.get("user").and_then(Value::as_str).unwrap_or(""),
+            url: body.get("url").and_then(Value::as_str).unwrap_or(""),
+            client: body.get("client").and_then(Value::as_str).unwrap_or(""),
+            secret: body.get("secret").and_then(Value::as_str).unwrap_or(""),
+            client_secret: body.get("client_secret").and_then(Value::as_str).unwrap_or(""),
+        },
+        http::now(),
+    )
+    .map_err(Error::BadRequest)?;
     Ok(Json(json_of(&rec)))
 }
 
@@ -676,6 +705,31 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
+
+    thread_local! {
+        /// The stand-in servers here are on this machine, so these tests allow private addresses
+        /// unless one turns it off.
+        pub(super) static PRIVATE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    }
+
+    #[test]
+    fn a_caldav_account_cant_point_the_server_at_a_private_address() {
+        PRIVATE.with(|p| p.set(false));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-cal-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sealer = Sealer::new("a server secret that is long enough");
+        for url in [format!("http://{addr}/dav/"), format!("http://localhost:{}/dav/", addr.port()), "http://169.254.169.254/latest/meta-data/".into(), format!("gopher://{addr}/")] {
+            let rec = hold(&dir, &sealer, &Incoming { kind: "caldav", name: "Work", user: "sam", url: &url, client: "", secret: "pw", client_secret: "" }, 1_700_000_000).unwrap();
+            assert_eq!(rec.state, "error", "{url}");
+        }
+        assert!(listener.accept().is_err(), "nothing was asked of the private address");
+        assert!(load(&dir).iter().any(|a| a.detail.contains("private network")), "{:?}", load(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn backoff_grows_and_stops() {

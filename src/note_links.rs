@@ -547,9 +547,8 @@ impl Draw<'_> {
                 Inline::Text(t, st) => self.styled(&t, &st),
                 Inline::Tag(t) => self.out.push_str(&format!("<span class=\"tag\">#{}</span>", esc(&t))),
                 Inline::Link(label, url, st) => {
-                    let web = ["https://", "http://", "mailto:"].iter().any(|p| url.to_ascii_lowercase().starts_with(p));
-                    let href = if web {
-                        Some((url.clone(), true))
+                    let href = if let Some(web) = rivet_marks::page::safe_url(&url) {
+                        Some((web, true))
                     } else if let Some(name) = url.strip_prefix("[[").and_then(|u| u.strip_suffix("]]")) {
                         self.wiki(name).and_then(|p| self.note_page(&p)).map(|h| (h, false))
                     } else {

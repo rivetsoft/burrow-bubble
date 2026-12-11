@@ -97,6 +97,9 @@ BURROW_BUBBLE_INCUS_RUNNING, BURROW_BUBBLE_INCUS_IMAGE, BURROW_BUBBLE_INCUS_PROJ
 BURROW_BUBBLE_ACTIVEPIECES_URL
           Where Activepieces runs beside the server, as an https address, so the Rivets can use
           its apps. compose.activepieces.yaml sets it.
+BURROW_BUBBLE_CALDAV_PRIVATE
+          1 lets CalDAV accounts the server syncs be on private addresses, such as a Radicale
+          on your own network. Without it the server reaches only public ones for them.
 ";
 
 fn main() {
