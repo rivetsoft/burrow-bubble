@@ -1,0 +1,3 @@
+- A note's link ends when the note is deleted, and a note written later in its place isn't shared by it. Moving a note still takes its link along.
+- When someone is removed from the server, the links to their notes end at once.
+- Deleting a calendar or address book, or removing a calendar account, ends its shares and the invites to it.

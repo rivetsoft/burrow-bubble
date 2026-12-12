@@ -38,15 +38,23 @@ carry on as they were:
 
 Here now:
 
-- **Setup.** On first start the server prints a setup code to its log. Open the server's address,
-  enter the code and your name, and that browser becomes your first device. The code works for 30
-  minutes; a new one is printed after it expires or when the server restarts. A guide then walks
-  you through pairing a computer and a phone.
+- **Setup.** On first start the server prints a setup code to its log: 24 letters in groups of
+  four, like `abcd-efgh-ijkl-mnop-qrst-uvwx`. Open the server's address, paste the code and enter
+  your name, and that browser becomes your first device. The code works for 30 minutes; a new one is
+  printed after it expires or when the server restarts. A guide then walks you through pairing a
+  computer and a phone. To choose the code yourself, set `BURROW_BUBBLE_SETUP_TOKEN` to at least 20
+  letters and digits; it works until the server has an owner, and isn't printed. For the six-digit
+  code earlier versions printed, set `BURROW_BUBBLE_SHORT_SETUP_CODE=1`: easier to type, and
+  easier to guess.
 - **Pairing.** On a paired computer, open Preferences, then Devices, and choose Pair a Device. You get a six-digit
   code and a link, good once for 2 minutes. Five wrong codes from one address within 15 minutes
   stop pairing from that address for 15 minutes, so a stranger at the pairing page can't lock you
-  out. A hundred wrong codes from anywhere in 15 minutes stop it for everyone, as a backstop. Setup
-  and invite codes work the same way, and each lockout is in the audit log with the address.
+  out. A hundred wrong codes from anywhere in 15 minutes stop typed codes for everyone, as a
+  backstop; the link still works, as its secret is too long to guess. Invite codes work the same
+  way, and so does the six-digit setup code. Each lockout is in the audit log with the address.
+- **App passwords.** A calendar or contacts app signs in to `/dav` with your name and an app
+  password. The right password always works; five wrong ones from one address stop that address
+  for 15 minutes.
 - **Devices.** Each device has its own token, and the server keeps only its digest. A phone can do
   less than a computer: it can't pair other devices or forget them. Forgetting a device ends its
   token at once. Your last computer can't be forgotten, because only a computer can pair others.
@@ -593,7 +601,7 @@ is on HTTPS.
 4. Deploy. Coolify pulls the image, `ghcr.io/rivetsoft/burrow-bubble:edge`, which GitHub builds
    from `main`; nothing is compiled on your server.
 5. Open the service's **Logs**, find the line with the setup code, then open your domain and
-   enter it.
+   paste it.
 
 Behind Coolify's proxy, the server reads each client's address from `X-Forwarded-For`, because
 `compose.yaml` sets `BURROW_BUBBLE_TRUSTED_PROXIES=1`. With a second proxy in front, such as

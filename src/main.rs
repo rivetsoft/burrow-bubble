@@ -58,7 +58,8 @@ Usage:
   burrow-bubble --version
 
 serve     Runs the server. The first time, it prints a setup code to its log: open the
-          server's address and enter it to become the owner.
+          server's address and enter it to become the owner. The code is 24 letters and
+          works for 30 minutes.
 health    Exits 0 when the server on this machine answers, 1 when it doesn't.
 reset-owner-pairing
           Prints a code that pairs a new computer as the owner's, for when the owner
@@ -76,6 +77,12 @@ reset-owner-pairing
           from; with a proxy in front, set 1 so that address is read from X-Forwarded-For.
           Never set it without a proxy, or a client could claim any address.
 
+BURROW_BUBBLE_SETUP_TOKEN
+          A setup code of your own, at least 20 letters and digits, used instead of the one
+          printed to the log. It works until the server has an owner.
+BURROW_BUBBLE_SHORT_SETUP_CODE
+          1 prints a six-digit setup code instead, as earlier versions did: easier to type,
+          and easier to guess.
 BURROW_BUBBLE_ATTACHMENT_MB
           The biggest file a message to a Rivet may carry, in MB (by default 25).
 BURROW_BUBBLE_REQUIRE_CONFINEMENT
@@ -185,6 +192,8 @@ fn trusted_proxies(flag: Option<String>) -> Result<usize, String> {
 fn serve(data: PathBuf, listen: &str, proxies: usize) -> Result<(), String> {
     let mut cloud = auth::Cloud::open(data.clone(), http::now())?;
     cloud.proxies = proxies;
+    let setup = auth::SetupCode::from_settings(std::env::var("BURROW_BUBBLE_SETUP_TOKEN").ok().as_deref(), std::env::var("BURROW_BUBBLE_SHORT_SETUP_CODE").ok().as_deref())?;
+    cloud.choose_setup(setup, http::now()).map_err(|e| format!("{e:?}"))?;
     let shared = Arc::new(Mutex::new(cloud));
     let push = push::Push::open(data.clone(), shared.clone())?;
     let computers = computers::Computers::from_env(&data, listen);

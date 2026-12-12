@@ -1,0 +1,1 @@
+- A person's storage limit now counts what they deleted while it waits in the server's trash, past versions of notes, bookmarks, synced settings and the calendar journal, and the size of each change before it's saved. Bookmarks, calendar events, calendar accounts, board cards and synced settings check for room too.

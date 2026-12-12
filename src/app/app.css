@@ -116,6 +116,7 @@ a { color: var(--link); }
 .searchbox:focus-within { border-color: var(--accent); box-shadow: var(--search-lift), 0 0 0 3px color-mix(in srgb, var(--accent) 32%, transparent); }
 [data-look="retro"] .input { border-color: var(--outline); }
 .input.code { font: 600 calc(28px * var(--ts))/1 var(--mono); letter-spacing: .18em; text-align: center; }
+.input.code.long { font-size: calc(16px * var(--ts)); letter-spacing: .04em; }
 .err { color: var(--bad); font-size: calc(14px * var(--ts)); display: flex; gap: 6px; align-items: flex-start; margin-top: 12px; }
 .err:empty { display: none; }
 .hint { font-size: calc(13px * var(--ts)); color: var(--weak); margin-top: 6px; }
