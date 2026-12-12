@@ -1,2 +1,2 @@
 - Each Rivet's integrations reach only that Rivet's own keys and apps.
-- On a server that can't wall providers off (Linux 5.13 or later with Landlock), providers start only while it holds one person's data. `BURROW_BUBBLE_REQUIRE_CONFINEMENT=0` lets them start anyway, and `1` never does.
+- On a server that can't wall providers off (that takes Linux 5.13 or later with Landlock), providers start only while it holds one person's data. `BURROW_BUBBLE_REQUIRE_CONFINEMENT=0` lets them start anyway, and `1` keeps them from ever starting unwalled.
