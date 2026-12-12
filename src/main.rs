@@ -232,8 +232,12 @@ fn serve(data: PathBuf, listen: &str, proxies: usize) -> Result<(), String> {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
             loop {
                 tick.tick().await;
-                let data = syncing.lock().unwrap_or_else(|e| e.into_inner()).data.clone();
-                tokio::task::spawn_blocking(move || cal_accounts::sync_due(&data, http::now())).await.ok();
+                let (data, frozen) = {
+                    let cloud = syncing.lock().unwrap_or_else(|e| e.into_inner());
+                    (cloud.data.clone(), cloud.frozen_instances())
+                };
+                let Ok(frozen) = frozen else { continue };
+                tokio::task::spawn_blocking(move || cal_accounts::sync_due(&data, &frozen, http::now())).await.ok();
             }
         });
         // What removed people left is deleted after 30 days, and old audit lines after 90.

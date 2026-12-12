@@ -20,7 +20,7 @@ use rivet_accounts::oauth::{self, Client, Provider, Service};
 use rivet_cal::Store;
 use rivet_cal::caldav::{self, Account};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -532,18 +532,21 @@ impl Drop for SyncGuard {
     }
 }
 
-pub fn sync_due(data: &Path, now: i64) {
+pub fn sync_due(data: &Path, frozen: &HashSet<String>, now: i64) {
     if SYNCING.swap(true, Ordering::AcqRel) {
         return;
     }
     let _guard = SyncGuard;
     if let Some(sealer) = Sealer::from_env() {
-        for ent in std::fs::read_dir(data.join("instances")).into_iter().flatten().flatten() {
-            if accounts_path(&ent.path()).is_file() {
-                let _ = sync_instance(&ent.path(), &sealer, now);
-            }
+        for dir in with_accounts(data, frozen) {
+            let _ = sync_instance(&dir, &sealer, now);
         }
     }
+}
+
+/// The instances with calendar accounts, but those of people who were removed or left.
+fn with_accounts(data: &Path, frozen: &HashSet<String>) -> Vec<PathBuf> {
+    std::fs::read_dir(data.join("instances")).into_iter().flatten().flatten().filter(|e| !frozen.contains(&*e.file_name().to_string_lossy())).map(|e| e.path()).filter(|d| accounts_path(d).is_file()).collect()
 }
 
 /// Sync this instance's accounts now. The web Calendar's Sync Now calls it.
@@ -711,6 +714,24 @@ mod tests {
         /// The stand-in servers here are on this machine, so these tests allow private addresses
         /// unless one turns it off.
         pub(super) static PRIVATE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    }
+
+    #[test]
+    fn a_frozen_instances_accounts_dont_sync() {
+        let data = std::env::temp_dir().join(format!("burrow-bubble-cal-frozen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        for (instance, accounts) in [("ada", true), ("kim", true), ("lee", false)] {
+            let dir = data.join("instances").join(instance);
+            std::fs::create_dir_all(&dir).unwrap();
+            if accounts {
+                std::fs::write(accounts_path(&dir), "[]").unwrap();
+            }
+        }
+        let mut all = with_accounts(&data, &HashSet::new());
+        all.sort();
+        assert_eq!(all, [data.join("instances/ada"), data.join("instances/kim")]);
+        assert_eq!(with_accounts(&data, &["kim".to_string()].into()), [data.join("instances/ada")]);
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

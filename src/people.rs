@@ -524,6 +524,12 @@ impl Cloud {
         Ok(instance)
     }
 
+    /// The instances of everyone frozen, kept until they're deleted.
+    pub fn frozen_instances(&self) -> Result<std::collections::HashSet<String>, Error> {
+        let mut stmt = self.db().prepare("SELECT instance FROM people WHERE left_at IS NOT NULL AND instance IS NOT NULL")?;
+        Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
+    }
+
     /// A frozen person's instance, for the owner or an admin to export or delete.
     pub fn frozen(&self, by: &Session, id: &str) -> Result<String, Error> {
         manager(by, "export or delete what someone left")?;
@@ -922,7 +928,9 @@ mod tests {
             std::fs::create_dir_all(t.join("Work")).unwrap();
             std::fs::write(t.join("Work/a.md"), "# A\n").unwrap();
         }
+        assert!(cloud.frozen_instances().unwrap().is_empty());
         cloud.leave(&lee, now()).unwrap();
+        assert_eq!(cloud.frozen_instances().unwrap(), [lee.instance.clone().unwrap()].into(), "their calendar accounts stop syncing");
         assert!(cloud.session("anything", now()).is_err());
         cloud.sweep(now() + FROZEN_FOR - 10).unwrap();
         assert_eq!(cloud.db().query_row("SELECT count(*) FROM people WHERE id = ?1", [&lee.person], |r| r.get::<_, i64>(0)).unwrap(), 1, "kept for 30 days");
