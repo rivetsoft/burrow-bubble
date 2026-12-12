@@ -477,13 +477,24 @@ impl Draw<'_> {
             Block::List(items) => {
                 self.out.push_str("<ul class=\"list\">\n");
                 for it in items {
-                    let done = it.task == Some(true);
-                    self.out.push_str(&format!("<li class=\"d{}{}\">", it.depth.min(5), if done { " done" } else { "" }));
-                    match (it.task, it.number) {
-                        (Some(true), _) => self.out.push_str("<span class=\"box x\" role=\"img\" aria-label=\"Done\"></span>"),
-                        (Some(false), _) => self.out.push_str(&format!("<span class=\"box{}\" role=\"img\" aria-label=\"{}\"></span>", if it.doing { " half" } else { "" }, if it.doing { "Started" } else { "To do" })),
-                        (None, Some(n)) => self.out.push_str(&format!("<span class=\"num\">{n}.</span>")),
-                        (None, None) => self.out.push_str("<span class=\"bul\" aria-hidden=\"true\"></span>"),
+                    let done = it.task == Some(true) || it.sign == Some(rivet_md::Sign::Cancelled);
+                    let id = it.id.as_ref().map(|id| format!(" id=\"^{}\"", esc(id))).unwrap_or_default();
+                    self.out.push_str(&format!("<li class=\"d{}{}\"{id}>", it.depth.min(5), if done { " done" } else { "" }));
+                    match (it.task, it.number, it.sign) {
+                        (Some(true), _, _) => self.out.push_str("<span class=\"box x\" role=\"img\" aria-label=\"Done\"></span>"),
+                        (Some(false), _, _) => self.out.push_str(&format!("<span class=\"box{}\" role=\"img\" aria-label=\"{}\"></span>", if it.doing { " half" } else { "" }, if it.doing { "Started" } else { "To do" })),
+                        (None, _, Some(sign)) => {
+                            let glyph = match sign {
+                                rivet_md::Sign::Migrated => "&gt;",
+                                rivet_md::Sign::Scheduled => "&lt;",
+                                rivet_md::Sign::Cancelled => "&times;",
+                                rivet_md::Sign::Event => "&#9675;",
+                                rivet_md::Sign::Note => "&ndash;",
+                            };
+                            self.out.push_str(&format!("<span class=\"num\" role=\"img\" aria-label=\"{}\">{glyph}</span>", sign.label()));
+                        }
+                        (None, Some(n), None) => self.out.push_str(&format!("<span class=\"num\">{n}.</span>")),
+                        (None, None, None) => self.out.push_str("<span class=\"bul\" aria-hidden=\"true\"></span>"),
                     }
                     self.out.push_str("<span class=\"it\">");
                     self.inline(&it.text);
