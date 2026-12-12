@@ -2114,6 +2114,58 @@ pub(crate) mod tests {
         assert!(fake.computers().is_empty(), "the computer goes with its Rivet");
     }
 
+    /// A guest's line in a shared room reaches no integration or computer of the owner's Rivets,
+    /// until the owner lets the room's Rivets use their tools for its guests.
+    #[test]
+    fn a_guests_turn_gets_no_integration_or_computer_until_the_owner_widens_the_room() {
+        use crate::riveting::tests::{follow_at, owner, program, rivet, room, until};
+        let fake = Arc::new(Fake::new());
+        let (addr, code, data) = start_all("computers-guest", None, move |data| Some(Computers::new(fake, data, Caps::default(), None)));
+        let aaron = owner(&addr, &code);
+        let a = [("Authorization", aaron.as_str())];
+        let log = data.with_extension("claude.log");
+        std::fs::write(&log, "").unwrap();
+        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
+        program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='Sure.' RIVET_ENGINE_FAKE_LOG='{}'\nexec python3 '{}' claude ok \"$@\"\n", log.display(), py.display()));
+        let ada = rivet(&addr, &aaron, "Ada");
+        assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{ada}"), &a, Some(json!({ "computer": { "on": true } }))).0, 204);
+        let (s, _, added) = call(&addr, "POST", "/api/v1/integrations", &a, Some(json!({ "entry": "github" })));
+        assert_eq!(s, 201, "{added}");
+        let nova = rivet(&addr, &aaron, "Nova");
+        let trip = room(&addr, &aaron, "Trip", &[&ada, &nova]);
+        let (_, _, inv) = call(&addr, "POST", "/api/v1/shares", &a, Some(json!({ "kind": "room", "thing": trip, "access": "edit", "name": "Sam" })));
+        let (_, _, joined) = call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": "Sam", "device": "Phone" })));
+        let sam = bearer(&joined["token"]);
+        let sa = [("Authorization", sam.as_str())];
+        let (_, _, list) = call(&addr, "GET", "/api/v1/shares", &sa, None);
+        let id = list["with_me"][0]["id"].as_str().unwrap().to_string();
+        let mut events = follow_at(&addr, &sam, &format!("/api/v1/shared-rooms/{id}/events"), None);
+        let mut turn = |text: &str| {
+            let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+            assert_eq!(call(&addr, "POST", &format!("/api/v1/shared-rooms/{id}/messages"), &sa, Some(json!({ "text": text }))).0, 202);
+            until(&mut events, |e| e["type"] == "idle");
+            std::fs::read_to_string(&log).unwrap()[before..].to_string()
+        };
+
+        let said = turn("@Ada what's in Aaron's repos?");
+        assert!(said.contains("prompt="), "Ada answered: {said}");
+        assert!(!said.contains("integration-mcp") && !said.contains("computer-mcp"), "a guest's turn gets no integration or computer: {said}");
+        let (_, _, mine) = call(&addr, "GET", "/api/v1/shares", &a, None);
+        assert_eq!(mine["mine"][0]["tools"], false, "every room starts chat only");
+
+        assert!(matches!(call(&addr, "PUT", &format!("/api/v1/room-tools/{trip}"), &sa, Some(json!({ "tools": true }))).0, 403 | 404), "a guest can't widen the room");
+        assert_eq!(call(&addr, "PUT", &format!("/api/v1/room-tools/{trip}"), &a, Some(json!({ "tools": "yes" }))).0, 400);
+        assert_eq!(call(&addr, "PUT", &format!("/api/v1/room-tools/{trip}"), &a, Some(json!({ "tools": true }))).0, 204);
+        let (_, _, mine) = call(&addr, "GET", "/api/v1/shares", &a, None);
+        assert_eq!(mine["mine"][0]["tools"], true);
+        let said = turn("@Ada and now?");
+        assert!(said.contains("integration-mcp") && said.contains("computer-mcp"), "once Aaron widens the room, Ada has both: {said}");
+
+        assert_eq!(call(&addr, "PUT", &format!("/api/v1/room-tools/{trip}"), &a, Some(json!({ "tools": false }))).0, 204);
+        let said = turn("@Ada one more?");
+        assert!(!said.contains("integration-mcp") && !said.contains("computer-mcp"), "and narrowing it again takes them away: {said}");
+    }
+
     pub(crate) const BOAT_KEY: &str = "boat_live_like_0123456789abcdef";
     const SECRET: &str = "a server secret that is long enough";
 
