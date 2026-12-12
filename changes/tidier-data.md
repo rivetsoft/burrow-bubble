@@ -1,0 +1,3 @@
+- **Deleted means deleted.** When someone's data is deleted, what they had in the server's trash goes with it, and their calendar accounts stop syncing as soon as they're removed or leave.
+- **A shared vault's trash starts at the share.** Someone a vault is shared with can bring back what was deleted after it was shared with them.
+- **The compose files run the server with fewer powers.** It drops every Linux capability and can't gain privileges, and the files say when to set `BURROW_BUBBLE_TRUSTED_PROXIES` to 0.
