@@ -839,7 +839,7 @@ it runs as root, and gives Rivets no computers if it does.
    gives out no computers on this server, says so in the log and on the Computers page, and checks
    again only when it starts again. `BURROW_BUBBLE_COMPUTERS_OPEN_NETWORK=1` gives them out anyway,
    for a machine whose network holds nothing to protect. Run without Docker, the server itself is
-   that user, so the rule keeps it off private addresses too; run it in Docker if it needs one.
+   that user, so the rule keeps it off private addresses too; run it in Docker if the server itself needs to reach a private address.
 3. Start the server with `compose.computers.yaml` added and `RIVET_COMPUTERS_RUN` set to the
    socket's folder:
 
