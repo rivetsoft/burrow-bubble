@@ -290,12 +290,20 @@ async function main() {
   for (const [kind, [name, mimeType]] of Object.entries(FILES)) files[kind] = { name, mimeType, buffer: Buffer.from(await wide.evaluate(drawn, [kind, 3000, 2000]), "base64") };
 
   // ---- 1. Choosing a picture ----
+  // The two pictures of Home compared at the end are taken the same way: the pointer resting on
+  // the greeting's empty top edge, where nothing reacts to it (by the end it would otherwise rest
+  // on the ribbon's Home tab, and before the first click nowhere), and transitions run to their end
+  // (buttons ease their background and shadow over a tenth of a second).
+  const still = async () => {
+    await wide.mouse.move(700, 8);
+    return wide.screenshot({ animations: "disabled" });
+  };
   // Home as it is with nothing chosen, taken once it has stopped changing: its lists load after
   // the first tile shows, and a picture taken in between is one Home never returns to.
-  let plain = await wide.screenshot();
+  let plain = await still();
   for (let i = 0; i < 40; i++) {
     await wide.waitForTimeout(150);
-    const again = await wide.screenshot();
+    const again = await still();
     if (again.equals(plain)) break;
     plain = again;
   }
@@ -498,7 +506,7 @@ async function main() {
   expect("no attribute is left", await wide.evaluate(() => Object.keys(document.documentElement.dataset).sort().join(",")), "look,theme");
   // Home is drawn again after the tab opens (its lists load, a fade ends), so this waits until
   // it is drawn as it was instead of taking one picture a fixed moment after the click.
-  const same = await until(async () => (await wide.screenshot()).equals(plain));
+  const same = await until(async () => (await still()).equals(plain));
   if (!same) {
     const now = await wide.evaluate(() => ({ focus: document.activeElement && document.activeElement.tagName + "." + document.activeElement.className, scroll: document.querySelector("#home").scrollTop, moving: document.getAnimations().length, tiles: document.querySelectorAll("#home .hm-tile").length }));
     console.log("  Home as it is now: " + JSON.stringify(now));
@@ -515,17 +523,23 @@ async function main() {
         const [x, y] = [await read(a), await read(b)];
         if (x.width !== y.width || x.height !== y.height) return { sizes: [x.width, x.height, y.width, y.height] };
         let [l, t, r, d, n] = [x.width, x.height, -1, -1, 0];
+        const name = (el) => (el ? el.tagName + "." + el.className + " " + JSON.stringify((el.textContent || "").trim().slice(0, 40)) : "");
+        const hex = (v, i) => "#" + [v[i], v[i + 1], v[i + 2]].map((c) => c.toString(16).padStart(2, "0")).join("");
+        const each = [];
         for (let i = 0; i < x.data.length; i += 4) {
           if (x.data[i] === y.data[i] && x.data[i + 1] === y.data[i + 1] && x.data[i + 2] === y.data[i + 2]) continue;
           const [px, py] = [(i / 4) % x.width, Math.floor(i / 4 / x.width)];
           [l, t, r, d, n] = [Math.min(l, px), Math.min(t, py), Math.max(r, px), Math.max(d, py), n + 1];
+          if (each.length < 24) each.push([px, py, hex(x.data, i), hex(y.data, i), name(document.elementFromPoint(px / devicePixelRatio, py / devicePixelRatio))].join(" "));
         }
         const at = document.elementFromPoint((l + r) / 2 / devicePixelRatio, (t + d) / 2 / devicePixelRatio);
-        return { pixels: n, box: [l, t, r, d], there: at ? at.tagName + "." + at.className + " " + JSON.stringify((at.textContent || "").trim().slice(0, 80)) : "" };
+        return { pixels: n, box: [l, t, r, d], there: name(at), each, hover: [...document.querySelectorAll(":hover")].map(name).slice(-2) };
       },
-      [plain.toString("base64"), (await wide.screenshot()).toString("base64")],
+      [plain.toString("base64"), (await still()).toString("base64")],
     );
     console.log("  where it differs: " + JSON.stringify(where));
+    // A job's log needs a sign-in to read; an annotation shows on the check for anyone.
+    if (process.env.GITHUB_ACTIONS) console.log("::warning title=Home's picture::" + JSON.stringify({ now, where }).replace(/%/g, "%25").replace(/\n/g, "%0A"));
   }
   ok(same, "with the picture removed, Home isn't drawn exactly as before one was chosen");
   await browser.close();
