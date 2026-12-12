@@ -279,7 +279,7 @@ async function boot() {
     expired: "That sign-in ran out or was already used. Sign in again.",
     failed: "The sign-in didn't finish. Try again.",
     removed: "That integration was removed while you signed in.",
-    "connect-expired": "That connect ran out or was already used. Connect again.",
+    "connect-expired": "That connect link ran out or was already used. Connect again.",
   };
   if (location.hash.startsWith("#integrations")) {
     const said = location.hash.slice("#integrations=".length);
@@ -290,7 +290,7 @@ async function boot() {
   // Back from connecting an app at Composio: its page, with what went wrong if something did.
   const CONNECTED = {
     other: "That connection isn't the one started here. Connect again.",
-    failed: "The connection couldn't be finished. Connect it again.",
+    failed: "The connection couldn't be finished. Connect again.",
   };
   if (location.hash.startsWith("#composio=")) {
     const back = new URLSearchParams(location.hash.slice(1));
