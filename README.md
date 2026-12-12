@@ -642,6 +642,10 @@ biggest file a message to a Rivet may carry (25 MB unless you set it; in Coolify
 Environment Variables). `BURROW_BUBBLE_SECRET_KEY`, at least 16 characters, is the key the server
 encrypts integration keys with; without it, integrations that need a key can't be added. Keep it
 out of the data folder, and keep it the same: a new one can't open the keys already kept.
+Rivets' providers are walled off from the rest of the server's data with Landlock (Linux 5.13 or
+later; in a container, a seccomp profile that allows it). Where the server can't do that, providers
+start only while it holds one person's data. `BURROW_BUBBLE_REQUIRE_CONFINEMENT=1` keeps them from
+ever starting unwalled, and `0` lets them start anyway.
 
 Behind Caddy or another proxy, add `--trusted-proxies 1` (or `BURROW_BUBBLE_TRUSTED_PROXIES=1`) so a
 wrong pairing code locks out the client's address and not the proxy's, which is everyone's. Leave

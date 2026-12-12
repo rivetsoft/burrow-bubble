@@ -78,6 +78,10 @@ reset-owner-pairing
 
 BURROW_BUBBLE_ATTACHMENT_MB
           The biggest file a message to a Rivet may carry, in MB (by default 25).
+BURROW_BUBBLE_REQUIRE_CONFINEMENT
+          Whether Rivets' providers start where the server can't wall them off from the rest
+          of its data (Linux 5.13 or later with Landlock). 1: never. 0: always. Unset: only
+          while the server holds one person's data.
 BURROW_BUBBLE_SECRET_KEY
           A long random secret the server seals integration keys with. Without it the server
           keeps no keys. Keep it out of the data folder, and keep it: changing it loses the keys.

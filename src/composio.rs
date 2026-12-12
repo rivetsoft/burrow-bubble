@@ -1378,7 +1378,7 @@ pub(crate) mod tests {
         held.save(&[desktop_hub, app("hackernews", "Hacker News", Who::All), app("gmail", "Gmail", Who::Rivets)]).unwrap();
         theirs.save(&[app("hackernews", "Hacker News", Who::All)]).unwrap();
 
-        let (tools, _) = crate::integrations::for_rivet(&held.paths(), "nova");
+        let (tools, _) = crate::integrations::for_rivet(&held.paths(), "nova", &one.join("riveting/engines/nova"));
         let args = tools.unwrap().args;
         assert!(!args.iter().any(|a| a.contains(&sample_key()) || a.contains(&user)), "nothing of Composio's is in the tool server's arguments: {args:?}");
         let all = crate::integrations::served_here(record::load(&one.join("riveting/integrations")));
@@ -1386,7 +1386,9 @@ pub(crate) mod tests {
 
         // Nova's tool server, as the instance runs it, over a socket that keeps what crosses it.
         let (socket, crossed) = recording(&one, &held.socket);
-        let tool_server = |rivet: &str| serve::Server::new(rivet, all.clone(), Box::new(rivet_integrations::secrets::Socket(socket.clone())), Some(socket.clone())).with_apps_via(serve::apps_over(socket.clone(), rivet));
+        let (nova_pass, ada_pass) = (held.door("nova").pass, held.door("ada").pass);
+        let door = |rivet: &str| rivet_integrations::ask::Door::new(socket.clone(), if rivet == "ada" { ada_pass.clone() } else { nova_pass.clone() });
+        let tool_server = |rivet: &str| serve::Server::new(rivet, all.clone(), Box::new(rivet_integrations::secrets::Socket(door(rivet))), Some(door(rivet))).with_apps_via(serve::apps_over(door(rivet), rivet));
         let mut nova = tool_server("nova");
         let listed = nova.handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).unwrap();
         let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
@@ -1396,9 +1398,13 @@ pub(crate) mod tests {
         let sent = nova.handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "gmail__SEND_EMAIL", "arguments": {} } })).unwrap();
         assert!(sent["result"]["content"][0]["text"].as_str().unwrap().contains("no tool called"), "{sent}");
 
-        // Straight at the socket, as any code in the instance could: Nova still gets only hers.
-        let at = socket.clone();
-        let raw = move |rivet: &str, name: &str| rivet_integrations::ask::request(&at, &json!({ "apps": "call", "rivet": rivet, "run": "by-hand", "name": name, "arguments": {} })).unwrap();
+        // Straight at the socket with Nova's pass: Nova still gets only hers, whatever it claims,
+        // and with no pass nothing is answered at all.
+        let (nova_door, ada_door) = (door("nova"), door("ada"));
+        let call = |d: &rivet_integrations::ask::Door, rivet: &str, name: &str| rivet_integrations::ask::request_at(d, &json!({ "apps": "call", "rivet": rivet, "run": "by-hand", "name": name, "arguments": {} })).unwrap();
+        assert!(call(&nova_door, "ada", "gmail__SEND_EMAIL")["result"]["content"][0]["text"].as_str().unwrap().contains("no tool called"), "Nova's pass can't speak for Ada");
+        assert!(call(&rivet_integrations::ask::Door::new(socket.clone(), None), "ada", "gmail__SEND_EMAIL")["error"].is_string(), "no pass, no answer");
+        let raw = move |rivet: &str, name: &str| call(if rivet == "ada" { &ada_door } else { &nova_door }, rivet, name);
         assert!(raw("nova", "gmail__SEND_EMAIL")["result"]["content"][0]["text"].as_str().unwrap().contains("no tool called"));
         assert!(raw("nova", "slack__SEND_MESSAGE")["result"]["content"][0]["text"].as_str().unwrap().contains("no tool called"));
         assert_eq!(*calls.lock().unwrap(), ["HACKERNEWS_GET_ITEM"]);
@@ -1419,12 +1425,12 @@ pub(crate) mod tests {
         drop(nova);
 
         // Person B's socket is B's Composio user, whatever it's asked.
-        let b = rivet_integrations::ask::request(&theirs.socket, &json!({ "apps": "tools", "rivet": "nova", "run": "b", "user_id": user })).unwrap();
+        let b = rivet_integrations::ask::request_at(&theirs.door("nova"), &json!({ "apps": "tools", "rivet": "nova", "run": "b", "user_id": user })).unwrap();
         assert_eq!(b["tools"]["hackernews"][0]["name"], "HACKERNEWS_GET_ITEM");
-        assert!(rivet_integrations::ask::request(&theirs.socket, &json!({ "apps": "call", "rivet": "ada", "run": "b", "name": "gmail__SEND_EMAIL" })).unwrap()["result"]["content"][0]["text"].as_str().unwrap().contains("no tool called"), "A's Gmail isn't B's");
-        let _ = rivet_integrations::ask::request(&theirs.socket, &json!({ "apps": "done", "rivet": "nova", "run": "b" }));
-        let _ = rivet_integrations::ask::request(&socket, &json!({ "apps": "done", "rivet": "nova", "run": "by-hand" }));
-        let _ = rivet_integrations::ask::request(&socket, &json!({ "apps": "done", "rivet": "ada", "run": "by-hand" }));
+        assert!(rivet_integrations::ask::request_at(&theirs.door("ada"), &json!({ "apps": "call", "rivet": "ada", "run": "b", "name": "gmail__SEND_EMAIL" })).unwrap()["result"]["content"][0]["text"].as_str().unwrap().contains("no tool called"), "A's Gmail isn't B's");
+        let _ = rivet_integrations::ask::request_at(&theirs.door("nova"), &json!({ "apps": "done", "rivet": "nova", "run": "b" }));
+        let _ = rivet_integrations::ask::request_at(&door("nova"), &json!({ "apps": "done", "rivet": "nova", "run": "by-hand" }));
+        let _ = rivet_integrations::ask::request_at(&door("ada"), &json!({ "apps": "done", "rivet": "ada", "run": "by-hand" }));
 
         let crossed = String::from_utf8_lossy(&crossed.lock().unwrap()).to_string();
         assert!(crossed.contains("hackernews__GET_ITEM") && crossed.contains("by-hand"), "the recording saw the traffic");

@@ -161,25 +161,43 @@ pub fn attachment_max(setting: Option<&str>) -> u64 {
     setting.and_then(|s| s.trim().parse::<u64>().ok()).filter(|mb| *mb > 0).unwrap_or(ATTACHMENT_MB).saturating_mul(1_000_000)
 }
 
-/// Set to 1 to stop Rivets' providers starting when the server can't wall them off from the
-/// rest of its data, rather than letting them start with a warning.
+/// Whether Rivets' providers may start when the server can't wall them off from the rest of its
+/// data: 1 never, 0 always (with a warning). Unset, they start only while the server holds one
+/// person's data, so no provider can read someone else's.
 const REQUIRE_CONFINEMENT_ENV: &str = "BURROW_BUBBLE_REQUIRE_CONFINEMENT";
 
-fn confinement_required() -> bool {
-    std::env::var(REQUIRE_CONFINEMENT_ENV).is_ok_and(|v| v.trim() == "1")
+fn confinement_required(root: &Path) -> bool {
+    required_for(std::env::var(REQUIRE_CONFINEMENT_ENV).ok().as_deref(), people_here(root))
+}
+
+fn required_for(setting: Option<&str>, people: usize) -> bool {
+    match setting.map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => people > 1,
+    }
+}
+
+/// How many people's data the server under `root` holds: its instances' folders.
+fn people_here(root: &Path) -> usize {
+    std::fs::read_dir(root.join("instances")).map(|d| d.flatten().filter(|e| e.path().is_dir()).count()).unwrap_or(0)
 }
 
 impl Rivetings {
     pub fn new(data: PathBuf, push: Arc<crate::push::Push>) -> Rivetings {
         let attachment_max = attachment_max(std::env::var(ATTACHMENT_ENV).ok().as_deref());
-        match (rivet_engine::confinable(), confinement_required()) {
+        let setting = std::env::var(REQUIRE_CONFINEMENT_ENV).ok();
+        match (rivet_engine::confinable(), setting.as_deref().map(str::trim)) {
             (Some(_), _) => {}
-            (None, false) => eprintln!(
-                "Burrow Bubble: WARNING: this server can't wall Rivets' providers off from the rest of its data, so a provider can read every file here, other people's included. It needs Linux 5.13 or later with Landlock turned on, and in a container a seccomp profile that allows Landlock. Set {REQUIRE_CONFINEMENT_ENV}=1 to stop providers starting until it can."
+            (None, Some("0")) => eprintln!(
+                "Burrow Bubble: WARNING: this server can't wall Rivets' providers off from the rest of its data, so a provider can read every file here, other people's included, and {REQUIRE_CONFINEMENT_ENV}=0 lets them start anyway. It needs Linux 5.13 or later with Landlock turned on, and in a container a seccomp profile that allows Landlock."
             ),
-            (None, true) => {
-                eprintln!("Burrow Bubble: this server can't wall Rivets' providers off from the rest of its data and {REQUIRE_CONFINEMENT_ENV} is set, so no provider will start. It needs Linux 5.13 or later with Landlock turned on, and in a container a seccomp profile that allows Landlock.")
+            (None, Some("1")) => {
+                eprintln!("Burrow Bubble: this server can't wall Rivets' providers off from the rest of its data and {REQUIRE_CONFINEMENT_ENV}=1 is set, so no provider will start. It needs Linux 5.13 or later with Landlock turned on, and in a container a seccomp profile that allows Landlock.")
             }
+            (None, _) => eprintln!(
+                "Burrow Bubble: WARNING: this server can't wall Rivets' providers off from the rest of its data. While it holds one person's data their providers start anyway; once it holds more, none start until it can, unless {REQUIRE_CONFINEMENT_ENV}=0 is set. It needs Linux 5.13 or later with Landlock turned on, and in a container a seccomp profile that allows Landlock."
+            ),
         }
         if let Some(why) = crate::integrations::Sealer::off_reason() {
             eprintln!("Burrow Bubble: {why}");
@@ -294,6 +312,8 @@ struct Jobs {
     integrations: crate::integrations::Paths,
     /// What every engine is kept from: all of the server's data but what it needs.
     confine: rivet_engine::Confine,
+    /// The server's data, to count the people it holds.
+    root: PathBuf,
 }
 
 /// The server's computers as one instance uses them.
@@ -308,12 +328,12 @@ impl Jobs {
     fn job(&self, r: &Rivet) -> Result<Job, String> {
         let providers = self.providers.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut job = team::job_for(r, &providers, true, None, &self.data)?;
-        job.confine = Some(self.confine.clone());
+        job.confine = Some(rivet_engine::Confine { required: confinement_required(&self.root), ..self.confine.clone() });
         job.tools.clear();
         if let Some(s) = &self.seats {
             job.tools.extend(s.all.tools_for(&s.instance, &s.person, &r.id, &r.computer, &job.home));
         }
-        let (tools, mut line) = crate::integrations::for_rivet(&self.integrations, &r.id);
+        let (tools, mut line) = crate::integrations::for_rivet(&self.integrations, &r.id, &job.home);
         job.tools.extend(tools);
         if let Some(s) = &self.seats
             && let Some((cal, said)) = crate::cal_accounts::tool_for(&self.data, &s.instance)
@@ -355,7 +375,7 @@ fn confine_for(root: &Path, data: &Path, engines: &Path, tools_read: Vec<PathBuf
         read.push(crate::store::instance_dir(data, &s.instance).join("calendars"));
         hide.extend(s.all.hidden().map(Path::to_path_buf));
     }
-    rivet_engine::Confine { hide, open: Vec::new(), read, required: confinement_required() }
+    rivet_engine::Confine { hide, open: Vec::new(), read, required: confinement_required(root) }
 }
 
 /// Sends a notification to the person's devices: the Rivet's name, a short line, the
@@ -442,7 +462,7 @@ impl Instance {
             read_providers.read_model_line(k, v);
         }
         let providers = Arc::new(Mutex::new(read_providers));
-        let jobs = Jobs { seats: seats.clone(), providers: providers.clone(), data: data.clone(), signins: signins.clone(), engines, integrations: paths, confine };
+        let jobs = Jobs { seats: seats.clone(), providers: providers.clone(), data: data.clone(), signins: signins.clone(), engines, integrations: paths, confine, root: root.to_path_buf() };
         let (mut book, mut hooks) = (rivet_team::routines::Book::read(&data), crate::routines::Hooks::read(&data));
         book.interrupted("The server stopped before it finished.");
         hooks.interrupted("The server stopped before it finished.");
@@ -2038,7 +2058,7 @@ fn allowed(status: Value, limits: &crate::people::Limits) -> Value {
 async fn engine_list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
     let (s, i) = instance(&app, &headers).await?;
     let limits = lock_cloud(&app.cloud).limits_of(&s.person)?;
-    Ok(Json(json!({ "engines": allowed(engines_of(&app, &i), &limits), "walled_off": rivet_engine::confinable().is_some() })))
+    Ok(Json(json!({ "engines": allowed(engines_of(&app, &i), &limits), "walled_off": rivet_engine::confinable().is_some(), "start_unwalled": !confinement_required(&app.rivetings.data) })))
 }
 
 /// The providers on the server, each model saying whether the person has it on.
@@ -2482,6 +2502,22 @@ pub(crate) mod tests {
         for kept in [crate::store::db_path(&root), data.join(rivet_team::store::RIVETS)] {
             assert!(c.hide.iter().any(|h| kept.starts_with(h)) && !c.read.iter().any(|r| kept.starts_with(r)), "{} is in reach", kept.display());
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn providers_start_unwalled_only_while_one_persons_data_is_here_unless_the_owner_says() {
+        assert!(!super::required_for(None, 1), "one person: their providers start, with a warning");
+        assert!(super::required_for(None, 2), "two people: none start until they can be walled off");
+        assert!(super::required_for(Some(" 1"), 1));
+        assert!(!super::required_for(Some("0"), 5), "the owner can let them start anyway");
+        let root = std::env::temp_dir().join(format!("burrow-bubble-people-here-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(super::people_here(&root), 0);
+        for i in ["a", "b"] {
+            std::fs::create_dir_all(root.join("instances").join(i)).unwrap();
+        }
+        assert_eq!(super::people_here(&root), 2);
         let _ = std::fs::remove_dir_all(&root);
     }
 
