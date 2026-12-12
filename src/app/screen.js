@@ -2,7 +2,7 @@
 // A Rivet's screen, live, over everything: opened by Watch Screen in the Rivet's details. The
 // server sends what changed on the screen as pictures in an event stream; this draws each one
 // where it goes. Take Over sends this device's clicks, keys, typing and scrolling to the screen,
-// while the Rivet's screen tools wait, until Hand Back. A paired computer takes over; a phone
+// while the Rivet's tools wait, until Hand Back. A paired computer takes over; a phone
 // watches. Taps click on a touch screen, a long press is a right click, a drag scrolls, and the
 // Keyboard button types.
 
@@ -72,7 +72,7 @@ function scWho() {
   const name = esc(SC.r.name);
   if (st.state !== "watching") return ["", ""];
   const can = computer();
-  if (scMine()) return [I("computer", "sm") + "You have the screen. " + name + "'s screen tools wait until you hand it back.", '<button class="btn accent" data-sc="hand-back">Hand Back</button>'];
+  if (scMine()) return [I("computer", "sm") + "You have the screen. " + name + "'s tools wait until you hand it back, but what you type here stays in " + name + "'s computer.", '<button class="btn accent" data-sc="hand-back">Hand Back</button>'];
   if (st.holder) return ["You have the screen on " + esc(st.holder.name) + ".", '<button class="btn" data-sc="hand-back">Hand Back</button>' + (can ? '<button class="btn" data-sc="take-over">Take Over Here</button>' : "")];
   return [name + " has the screen. You're watching." + (can ? "" : " Take over from a paired computer."), can ? '<button class="btn accent" data-sc="take-over">Take Over</button>' : ""];
 }
