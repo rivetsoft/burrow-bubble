@@ -575,7 +575,7 @@ PAGES.shares = async (box) => {
   const toolsBox = (s) => {
     const box = h("input", { type: "checkbox", checked: !!s.tools });
     box.addEventListener("change", () => act(() => api("PUT", "/api/v1/room-tools/" + encodeURIComponent(s.thing), { tools: box.checked })));
-    return h("label", { class: "check", title: "Rivets use their tools, calendars, computer and own memory when they answer them" }, [box, "Tools"]);
+    return h("label", { class: "check", title: "Rivets use their tools, calendars, computer and own memory when they answer guests" }, [box, "Tools"]);
   };
   for (const s of got.mine) {
     const other = s.access === "read" ? "edit" : "read";
@@ -624,7 +624,7 @@ PAGES.shares = async (box) => {
     // Off, the Rivets only chat with them. The room's setting, so it shows what's set already.
     const useTools = h("input", { type: "checkbox" });
     const toolsOf = () => !!(got.mine.find((s) => s.kind === "room" && s.thing === room.value) || {}).tools;
-    const toolsRow = h("label", { class: "check" }, [useTools, "Rivets use their tools, calendars, computer and own memory when they answer them"]);
+    const toolsRow = h("label", { class: "check" }, [useTools, "Rivets use their tools, calendars, computer and own memory when they answer guests"]);
     // The room's limit covers everyone it's shared with, so it shows what's set already.
     const perDay = input({ type: "number", min: "1", max: "10000", placeholder: "No limit" });
     const limitOf = () => (got.mine.find((s) => s.kind === "room" && s.thing === room.value && s.per_day) || {}).per_day;
