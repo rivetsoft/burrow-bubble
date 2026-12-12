@@ -122,18 +122,21 @@ pub fn usage(data: &FsPath, instance: &str) -> u64 {
             .sum()
     }
     let mut bytes = walk(&crate::store::instance_dir(data, instance));
-    let mine = format!("{instance}-");
-    for entry in std::fs::read_dir(data.join("trash")).into_iter().flatten().flatten() {
-        if entry.file_name().to_string_lossy().starts_with(&mine) {
-            bytes += match entry.file_type() {
-                Ok(t) if t.is_dir() => walk(&entry.path()),
-                Ok(t) if t.is_file() => entry.metadata().map(|m| m.len()).unwrap_or(0),
-                _ => 0,
-            };
-        }
+    for entry in trash_of(data, instance) {
+        bytes += match entry.file_type() {
+            Ok(t) if t.is_dir() => walk(&entry.path()),
+            Ok(t) if t.is_file() => entry.metadata().map(|m| m.len()).unwrap_or(0),
+            _ => 0,
+        };
     }
     SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(instance.to_string(), (Instant::now(), bytes));
     bytes
+}
+
+/// An instance's entries in the server's trash, whose names start with its id.
+fn trash_of(data: &FsPath, instance: &str) -> impl Iterator<Item = std::fs::DirEntry> {
+    let mine = format!("{instance}-");
+    std::fs::read_dir(data.join("trash")).into_iter().flatten().flatten().filter(move |e| e.file_name().to_string_lossy().starts_with(&mine))
 }
 
 /// Whether a write of `incoming` bytes fits beside `used` within `most`. A write of no known size
@@ -536,13 +539,17 @@ impl Cloud {
         Ok(())
     }
 
-    /// Deletes a person, their instance's folder and its rows.
+    /// Deletes a person, their instance's folder, what it has in the trash, and its rows.
     fn purge(&mut self, id: &str) -> Result<(), Error> {
         let instance: Option<String> = self.db().query_row("SELECT instance FROM people WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten();
         if let Some(instance) = &instance {
             let dir = crate::store::instance_dir(&self.data, instance);
             if dir.exists() {
                 std::fs::remove_dir_all(&dir).map_err(|e| Error::Internal(format!("deleting {}: {e}", dir.display())))?;
+            }
+            for entry in trash_of(&self.data, instance) {
+                let gone = if entry.file_type().is_ok_and(|t| t.is_dir()) { std::fs::remove_dir_all(entry.path()) } else { std::fs::remove_file(entry.path()) };
+                gone.map_err(|e| Error::Internal(format!("deleting {}: {e}", entry.path().display())))?;
             }
             for table in ["dav_items", "dav_changes", "bookmark_fields", "note_vaults", "note_files", "note_past", "setting_keys"] {
                 self.db().execute(&format!("DELETE FROM {table} WHERE instance = ?1"), [instance])?;
@@ -909,6 +916,12 @@ mod tests {
             cloud.invite(&s, "Lee", 0, &Limits::default(), now()).unwrap()
         };
         let lee = cloud.join(&code, "Lee", "Laptop", "203.0.113.5", now()).unwrap().session;
+        let trashed = |instance: &str| data.join("trash").join(format!("{instance}-note-3-1000"));
+        let (lees, others) = (trashed(lee.instance.as_deref().unwrap()), trashed("someone-else"));
+        for t in [&lees, &others] {
+            std::fs::create_dir_all(t.join("Work")).unwrap();
+            std::fs::write(t.join("Work/a.md"), "# A\n").unwrap();
+        }
         cloud.leave(&lee, now()).unwrap();
         assert!(cloud.session("anything", now()).is_err());
         cloud.sweep(now() + FROZEN_FOR - 10).unwrap();
@@ -916,6 +929,7 @@ mod tests {
         cloud.sweep(now() + FROZEN_FOR + 10).unwrap();
         assert_eq!(cloud.db().query_row("SELECT count(*) FROM people WHERE id = ?1", [&lee.person], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert!(!crate::store::instance_dir(&data, lee.instance.as_deref().unwrap()).exists());
+        assert!(!lees.exists() && others.exists(), "their trash goes with them, and only theirs");
     }
 
     #[test]
