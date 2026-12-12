@@ -107,23 +107,27 @@ impl Cloud {
     pub fn shares(&self, by: &Session, now: i64) -> Result<Value, Error> {
         let db = self.db();
         let name = |instance: &str, kind: &str, thing: &str| self.share_name(instance, kind, thing);
-        // A room's share also says whether it shows the room's memory and board, and what the
-        // room's limit is, if it has one.
-        let room = |v: &mut Value, memory: bool, board: bool, limit: Option<i64>| {
+        // A room's share also says whether it shows the room's memory and board, and, to its
+        // owner, what the room's limit is, if it has one, and whether the Rivets use their tools
+        // for the people it's shared with.
+        let room = |v: &mut Value, memory: bool, board: bool, limit: Option<i64>, tools: Option<bool>| {
             if v["kind"] == "room" {
                 v["memory"] = json!(memory);
                 v["board"] = json!(board);
+                if let Some(t) = tools {
+                    v["tools"] = json!(t);
+                }
                 if limit.is_some() {
                     v["per_day"] = json!(limit);
                 }
             }
         };
-        let mut stmt = db.prepare("SELECT s.id, s.kind, s.thing, s.access, s.created, p.id, p.name, s.instance, s.memory, s.board, l.per_day FROM shares s JOIN people p ON p.id = s.person LEFT JOIN room_limits l ON s.kind = 'room' AND l.instance = s.instance AND l.room = s.thing WHERE s.by_person = ?1 ORDER BY s.thing COLLATE NOCASE, p.name COLLATE NOCASE")?;
+        let mut stmt = db.prepare("SELECT s.id, s.kind, s.thing, s.access, s.created, p.id, p.name, s.instance, s.memory, s.board, l.per_day, t.room IS NOT NULL FROM shares s JOIN people p ON p.id = s.person LEFT JOIN room_limits l ON s.kind = 'room' AND l.instance = s.instance AND l.room = s.thing LEFT JOIN room_tools t ON s.kind = 'room' AND t.instance = s.instance AND t.room = s.thing WHERE s.by_person = ?1 ORDER BY s.thing COLLATE NOCASE, p.name COLLATE NOCASE")?;
         let mine: Vec<Value> = stmt
             .query_map([&by.person], |r| {
                 let (kind, thing) = (r.get::<_, String>(1)?, r.get::<_, String>(2)?);
                 let mut v = json!({ "id": r.get::<_, String>(0)?, "name": name(&r.get::<_, String>(7)?, &kind, &thing), "kind": kind, "thing": thing, "access": r.get::<_, String>(3)?, "created": r.get::<_, i64>(4)?, "person": { "id": r.get::<_, String>(5)?, "name": r.get::<_, String>(6)? } });
-                room(&mut v, r.get(8)?, r.get(9)?, r.get(10)?);
+                room(&mut v, r.get(8)?, r.get(9)?, r.get(10)?, Some(r.get(11)?));
                 Ok(v)
             })?
             .collect::<Result<_, _>>()?;
@@ -132,7 +136,7 @@ impl Cloud {
             .query_map([&by.person], |r| {
                 let (kind, thing) = (r.get::<_, String>(1)?, r.get::<_, String>(2)?);
                 let mut v = json!({ "id": r.get::<_, String>(0)?, "name": name(&r.get::<_, String>(6)?, &kind, &thing), "kind": kind, "thing": thing, "access": r.get::<_, String>(3)?, "created": r.get::<_, i64>(4)?, "by": r.get::<_, String>(5)? });
-                room(&mut v, r.get(7)?, r.get(8)?, None);
+                room(&mut v, r.get(7)?, r.get(8)?, None, None);
                 Ok(v)
             })?
             .collect::<Result<_, _>>()?;
@@ -263,6 +267,29 @@ impl Cloud {
         Ok(())
     }
 
+    /// Lets the Rivets in one of this person's rooms use their tools, calendars, computer and
+    /// own memory when someone the room is shared with writes in it (`on`), or keeps those turns
+    /// to chat (off, as every room starts).
+    pub fn set_room_tools(&mut self, by: &Session, room: &str, on: bool, now: i64) -> Result<(), Error> {
+        if by.scope != Scope::Full {
+            return Err(Error::Forbidden("Change what a shared room's Rivets use from a computer.".into()));
+        }
+        let instance = by.instance.clone().ok_or(Error::NotFound)?;
+        room_name(&self.data, &instance, room).ok_or(Error::NotFound)?;
+        if on {
+            self.db().execute("INSERT OR IGNORE INTO room_tools (instance, room) VALUES (?1, ?2)", params![instance, room])?;
+        } else {
+            self.db().execute("DELETE FROM room_tools WHERE instance = ?1 AND room = ?2", params![instance, room])?;
+        }
+        self.audit(now, Some(&by.person), Some(&by.device), "changed what a shared room's Rivets use for guests", if on { "tools" } else { "chat only" });
+        Ok(())
+    }
+
+    /// Whether the Rivets use their tools for the people a room is shared with.
+    pub(crate) fn room_tools(&self, g: &Grant) -> Result<bool, Error> {
+        Ok(self.db().query_row("SELECT 1 FROM room_tools WHERE instance = ?1 AND room = ?2", params![g.instance, g.thing], |_| Ok(())).optional()?.is_some())
+    }
+
     /// Whether someone a room is shared with may write in it now, under the room's limit.
     pub(crate) fn room_send_allowed(&self, g: &Grant, now: i64) -> Result<(), Error> {
         let db = self.db();
@@ -301,7 +328,7 @@ impl Cloud {
 }
 
 pub fn routes() -> Router<crate::http::App> {
-    Router::new().route("/api/v1/shares", get(list).post(make)).route("/api/v1/shares/{id}", delete(end).patch(change)).route("/api/v1/room-limits/{room}", put(room_limit))
+    Router::new().route("/api/v1/shares", get(list).post(make)).route("/api/v1/shares/{id}", delete(end).patch(change)).route("/api/v1/room-limits/{room}", put(room_limit)).route("/api/v1/room-tools/{room}", put(room_tools))
 }
 
 async fn list(State(cloud): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, Error> {
@@ -338,6 +365,15 @@ async fn room_limit(State(cloud): State<Shared>, headers: HeaderMap, Path(room):
         Some(v) => Some(v.as_i64().ok_or_else(|| Error::BadRequest(format!("Choose from 1 to {PER_DAY_MAX} messages a day.")))?),
     };
     lock_cloud(&cloud).set_room_limit(&by, &room, per_day, now())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Sets whether a shared room's Rivets use their tools for the people it's shared with:
+/// `{"tools": true}` or `{"tools": false}`.
+async fn room_tools(State(cloud): State<Shared>, headers: HeaderMap, Path(room): Path<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
+    let by = session(&cloud, &headers)?;
+    let on = body.get("tools").and_then(Value::as_bool).ok_or_else(|| Error::BadRequest("Say whether the Rivets use their tools here: true or false.".into()))?;
+    lock_cloud(&cloud).set_room_tools(&by, &room, on, now())?;
     Ok(StatusCode::NO_CONTENT)
 }
 

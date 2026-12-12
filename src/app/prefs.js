@@ -570,12 +570,19 @@ PAGES.shares = async (box) => {
     box.addEventListener("change", () => act(() => api("PATCH", "/api/v1/shares/" + s.id, { [what]: box.checked })));
     return h("label", { class: "check", title: what === "memory" ? "They read the room's memory" : "They see the room's cards, and add some when they can write" }, [box, what === "memory" ? "Memory" : "Board"]);
   });
+  // Whether the Rivets use their tools when they answer someone a room is shared with. It's the
+  // room's, so it changes every share of the room at once.
+  const toolsBox = (s) => {
+    const box = h("input", { type: "checkbox", checked: !!s.tools });
+    box.addEventListener("change", () => act(() => api("PUT", "/api/v1/room-tools/" + encodeURIComponent(s.thing), { tools: box.checked })));
+    return h("label", { class: "check", title: "Rivets use their tools, calendars, computer and own memory when they answer them" }, [box, "Tools"]);
+  };
   for (const s of got.mine) {
     const other = s.access === "read" ? "edit" : "read";
     const widen = s.kind === "room" ? "Let Them Write" : "Let Them Change It";
     const limit = s.per_day ? " · " + s.per_day + (s.per_day === 1 ? " message" : " messages") + " a day from others" : "";
     const acts = [btn(other === "edit" ? widen : "Make It Read Only", "ghost", () => act(() => api("PATCH", "/api/v1/shares/" + s.id, { access: other }))), btn("Stop Sharing", "ghost", () => act(() => api("DELETE", "/api/v1/shares/" + s.id)))];
-    rows.push(row(shareIcon(s), shareName(s), null, "Shared with " + s.person.name + " · they " + ACCESS_WORDS[s.kind][s.access] + limit, s.kind === "room" ? shows(s).concat(acts) : acts));
+    rows.push(row(shareIcon(s), shareName(s), null, "Shared with " + s.person.name + " · they " + ACCESS_WORDS[s.kind][s.access] + limit, s.kind === "room" ? shows(s).concat([toolsBox(s)], acts) : acts));
   }
   // Notes shared by link: anyone with the link reads them, so each says which and offers to stop.
   const links = guest() ? null : await api("GET", "/api/v1/note-links").catch(() => null);
@@ -614,6 +621,10 @@ PAGES.shares = async (box) => {
     const memory = h("input", { type: "checkbox" });
     const board = h("input", { type: "checkbox" });
     const also = h("div", { class: "also" }, [h("span", { class: "muted small", text: "They also see" }), h("label", { class: "check" }, [memory, "The room's memory, to read"]), h("label", { class: "check" }, [board, "The room's cards on the board, and add cards when they can write"])]);
+    // Off, the Rivets only chat with them. The room's setting, so it shows what's set already.
+    const useTools = h("input", { type: "checkbox" });
+    const toolsOf = () => !!(got.mine.find((s) => s.kind === "room" && s.thing === room.value) || {}).tools;
+    const toolsRow = h("label", { class: "check" }, [useTools, "Rivets use their tools, calendars, computer and own memory when they answer them"]);
     // The room's limit covers everyone it's shared with, so it shows what's set already.
     const perDay = input({ type: "number", min: "1", max: "10000", placeholder: "No limit" });
     const limitOf = () => (got.mine.find((s) => s.kind === "room" && s.thing === room.value && s.per_day) || {}).per_day;
@@ -621,15 +632,17 @@ PAGES.shares = async (box) => {
       const chosen = rooms.find((r) => r.id === room.value) || {};
       pays.textContent = "Rivets in this room answer on your " + (roomProviders(chosen, riveting.rivets || []) || "provider") + " sign-ins, so everyone you share it with uses your subscription when they write here.";
       perDay.value = limitOf() || "";
+      useTools.checked = toolsOf();
     };
     room.addEventListener("change", say);
     say();
     const share = async () => {
       const n = parseInt(perDay.value, 10) || null;
       if (n !== (limitOf() || null)) await api("PUT", "/api/v1/room-limits/" + encodeURIComponent(room.value), { per_day: n });
+      if (useTools.checked !== toolsOf()) await api("PUT", "/api/v1/room-tools/" + encodeURIComponent(room.value), { tools: useTools.checked });
       return send({ kind: "room", thing: room.value, access: access.value, memory: memory.checked, board: board.checked });
     };
-    put(box, form("Share a room", "They see this room and nothing else of yours: not your other chats, your Rivets' own memory or your provider sign-ins.", [h("div", { class: "two" }, [field("Room", room), field("They can", access)]), also, pays, field("Most messages a day from everyone it's shared with", perDay), field("With", with_), fresh], "Share", share));
+    put(box, form("Share a room", "They see this room and nothing else of yours: not your other chats, your Rivets' own memory or your provider sign-ins.", [h("div", { class: "two" }, [field("Room", room), field("They can", access)]), also, toolsRow, pays, field("Most messages a day from everyone it's shared with", perDay), field("With", with_), fresh], "Share", share));
   }
   if (P.form === "sh") {
     const vault = h("select", { class: "input" }, vaults.map((v) => new Option(v.name, v.name)));

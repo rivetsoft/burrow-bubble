@@ -965,14 +965,15 @@ impl Place {
 
     /// A message from someone a room is shared with, under their own name. A name the room
     /// already uses, the owner's or a Rivet's, gets "(guest)" after it, so no one reads it as theirs.
-    fn send_as(&mut self, room: &str, who: &str, text: &str, files: Vec<String>, pick: team::Pick) -> Result<Value, Error> {
+    /// Its turns run as a guest's (`team::Guest`): chat only, unless `tools`.
+    fn send_as(&mut self, room: &str, who: &str, text: &str, files: Vec<String>, tools: bool, pick: team::Pick) -> Result<Value, Error> {
         let conv = Conv::Room(room.to_string());
         self.known(&conv)?;
         self.attached(&conv, &files)?;
         let taken = [rivet_team::desk::PERSON, self.desk.person.as_str()].iter().any(|n| n.eq_ignore_ascii_case(who)) || self.desk.rivets.iter().any(|r| r.name.eq_ignore_ascii_case(who));
         let name = if taken { format!("{who} (guest)") } else { who.to_string() };
         let index = self.desk.lines(&conv).len();
-        self.team.send_with(&mut self.desk, &conv, Line { files, ..Line::said(&name, text) }, pick).map_err(Error::Conflict)?;
+        self.team.send_as_guest(&mut self.desk, room, Line { files, ..Line::said(&name, text) }, team::Guest { name: name.clone(), tools }, pick).map_err(Error::Conflict)?;
         self.save();
         Ok(json!({ "index": index }))
     }
@@ -1704,17 +1705,22 @@ async fn shared_lines(State(app): State<App>, headers: HeaderMap, UrlPath(share)
     Ok(Json(v))
 }
 
-/// A message in a room shared to talk in. The room's Rivets answer it as they answer the owner,
-/// on the owner's provider sign-ins.
+/// A message in a room shared to talk in. The room's Rivets answer it on the owner's provider
+/// sign-ins, as a guest's: with no tools, calendars, computer or memory but the room's, unless
+/// the owner lets them use those in this room.
 async fn shared_send(State(app): State<App>, headers: HeaderMap, UrlPath(share): UrlPath<String>, Json(body): Json<Value>) -> Result<Response, Error> {
     let (s, g, i) = shared(&app, &headers, &share)?;
     if !g.edit {
         return Err(Error::Forbidden(format!("{} shared this room with you to read. Ask them if you'd like to write in it.", g.by)));
     }
     let (message, files) = message_of(&body)?;
-    lock_cloud(&app.cloud).room_send_allowed(&g, now())?;
+    let tools = {
+        let cloud = lock_cloud(&app.cloud);
+        cloud.room_send_allowed(&g, now())?;
+        cloud.room_tools(&g)?
+    };
     let room = g.thing.clone();
-    let mut v = i.call(move |p, pick| p.send_as(&room, &s.person_name, &message, files, pick)).await?;
+    let mut v = i.call(move |p, pick| p.send_as(&room, &s.person_name, &message, files, tools, pick)).await?;
     lock_cloud(&app.cloud).room_sent(&g, now())?;
     v["conv"] = json!(format!("share:{share}"));
     Ok((StatusCode::ACCEPTED, Json(v)).into_response())
