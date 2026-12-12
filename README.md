@@ -1189,14 +1189,16 @@ network device has no ACL.
      -c features.networks=false -c restricted=true -c restricted.networks.access=incusbr0
    incus network acl create rivet-computers
    incus network acl rule add rivet-computers egress action=reject \
-     destination=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,127.0.0.0/8,0.0.0.0/8,224.0.0.0/4,fc00::/7,fe80::/10,::1/128,ff00::/8
+     destination=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,127.0.0.0/8,0.0.0.0/8,224.0.0.0/4,fc00::/7,fe80::/10,::1/128,ff00::/8,64:ff9b::/96,2002::/16
    incus network acl rule add rivet-computers egress action=allow
    incus profile device add default root disk path=/ pool=default --project rivet-computers
    incus profile device add default eth0 nic network=incusbr0 security.acls=rivet-computers --project rivet-computers
    ```
 
-   If the machine has a public address of its own, add it to the reject rule too
-   (`destination=203.0.113.7/32`), so computers can't reach programs listening on it.
+   The last two are IPv6 addresses that carry IPv4 ones (NAT64 and 6to4), which could lead back to
+   a private address. If the machine has public addresses of its own, IPv4 or IPv6, add each to
+   the reject rule too (`destination=203.0.113.7/32,2001:db8::7/128`), so computers can't reach
+   programs listening on them.
    On a machine with ufw, let the bridge through: `ufw allow in on incusbr0`,
    `ufw route allow in on incusbr0` and `ufw route allow out on incusbr0`.
 2. Let Incus listen on the network, if it doesn't yet, and make a trust token for the server,
