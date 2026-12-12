@@ -32,6 +32,8 @@ pub struct Grant {
     pub memory: bool,
     /// A room's share shows the room's cards on the board; shared to talk in, the person may add one.
     pub board: bool,
+    /// When it was shared.
+    pub created: i64,
 }
 
 /// What a share of this kind shows besides the thing, from a share's JSON: for a room, its
@@ -69,8 +71,8 @@ impl Cloud {
     /// share included, is not found.
     pub fn granted(&self, by: &Session, id: &str, kind: &str) -> Result<Grant, Error> {
         self.db()
-            .query_row("SELECT s.instance, s.thing, s.access, p.name, p.id, s.memory, s.board FROM shares s JOIN people p ON p.id = s.by_person WHERE s.id = ?1 AND s.person = ?2 AND s.kind = ?3", params![id, by.person, kind], |r| {
-                Ok(Grant { instance: r.get(0)?, thing: r.get(1)?, edit: r.get::<_, String>(2)? == "edit", by: r.get(3)?, sharer: r.get(4)?, memory: r.get(5)?, board: r.get(6)? })
+            .query_row("SELECT s.instance, s.thing, s.access, p.name, p.id, s.memory, s.board, s.created FROM shares s JOIN people p ON p.id = s.by_person WHERE s.id = ?1 AND s.person = ?2 AND s.kind = ?3", params![id, by.person, kind], |r| {
+                Ok(Grant { instance: r.get(0)?, thing: r.get(1)?, edit: r.get::<_, String>(2)? == "edit", by: r.get(3)?, sharer: r.get(4)?, memory: r.get(5)?, board: r.get(6)?, created: r.get(7)? })
             })
             .optional()?
             .ok_or(Error::NotFound)
@@ -78,8 +80,8 @@ impl Cloud {
 
     /// The things of one kind shared with this person, each with its share's id.
     pub fn shared_with(&self, person: &str, kind: &str) -> Result<Vec<(String, Grant)>, Error> {
-        let mut stmt = self.db().prepare("SELECT s.id, s.instance, s.thing, s.access, p.name, p.id, s.memory, s.board FROM shares s JOIN people p ON p.id = s.by_person WHERE s.person = ?1 AND s.kind = ?2 ORDER BY p.name COLLATE NOCASE, s.created")?;
-        let rows = stmt.query_map(params![person, kind], |r| Ok((r.get(0)?, Grant { instance: r.get(1)?, thing: r.get(2)?, edit: r.get::<_, String>(3)? == "edit", by: r.get(4)?, sharer: r.get(5)?, memory: r.get(6)?, board: r.get(7)? })))?.collect::<Result<_, _>>()?;
+        let mut stmt = self.db().prepare("SELECT s.id, s.instance, s.thing, s.access, p.name, p.id, s.memory, s.board, s.created FROM shares s JOIN people p ON p.id = s.by_person WHERE s.person = ?1 AND s.kind = ?2 ORDER BY p.name COLLATE NOCASE, s.created")?;
+        let rows = stmt.query_map(params![person, kind], |r| Ok((r.get(0)?, Grant { instance: r.get(1)?, thing: r.get(2)?, edit: r.get::<_, String>(3)? == "edit", by: r.get(4)?, sharer: r.get(5)?, memory: r.get(6)?, board: r.get(7)?, created: r.get(8)? })))?.collect::<Result<_, _>>()?;
         Ok(rows)
     }
 

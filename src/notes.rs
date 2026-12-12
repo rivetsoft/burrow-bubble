@@ -167,16 +167,18 @@ pub(crate) struct Target {
     pub(crate) vault: String,
     pub(crate) edit: Option<String>,
     pub(crate) who: crate::auth::Session,
+    /// Through a share, when it was made.
+    pub(crate) shared: Option<i64>,
 }
 
 pub(crate) fn target(app: &App, headers: &HeaderMap, at: &HashMap<String, String>) -> Result<Target, Error> {
     let who = session(&app.cloud, headers)?;
     if let Some(id) = at.get("share") {
         let g = lock_cloud(&app.cloud).granted(&who, id, "vault")?;
-        return Ok(Target { instance: g.instance, vault: g.thing, edit: if g.edit { None } else { Some(g.by) }, who });
+        return Ok(Target { instance: g.instance, vault: g.thing, edit: if g.edit { None } else { Some(g.by) }, who, shared: Some(g.created) });
     }
     let instance = who.instance.clone().ok_or(Error::NotFound)?;
-    Ok(Target { instance, vault: at.get("vault").cloned().unwrap_or_default(), edit: None, who })
+    Ok(Target { instance, vault: at.get("vault").cloned().unwrap_or_default(), edit: None, who, shared: None })
 }
 
 impl Target {
@@ -320,7 +322,7 @@ async fn make_vault(State(app): State<App>, headers: HeaderMap, Json(body): Json
 /// Every file changed since a version: what a device takes on each pass. From 0, deleted files
 /// are left out.
 async fn changes(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, uri: Uri) -> Result<Json<Value>, Error> {
-    let Target { instance, vault, edit, who } = target(&app, &headers, &at)?;
+    let Target { instance, vault, edit, who, .. } = target(&app, &headers, &at)?;
     let q = query(&uri);
     let since: i64 = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
     let cloud = lock_cloud(&app.cloud);

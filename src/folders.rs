@@ -105,13 +105,15 @@ pub async fn remove(State(app): State<App>, headers: HeaderMap, Path(at): Path<H
 }
 
 /// Brings back files deleted with remove, from the server's trash, each at its place: items as
-/// remove listed them.
+/// remove listed them. Through a share, only files deleted since it was shared.
 pub async fn restore(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
     let t = target_for(&app, &headers, &at)?;
     let cloud = lock_cloud(&app.cloud);
     notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
     cloud.has_room(&t.instance)?;
-    let trash: Vec<std::path::PathBuf> = std::fs::read_dir(cloud.data.join("trash")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let since = t.shared.unwrap_or(i64::MIN);
+    let deleted_at = |d: &std::path::Path| d.file_name().and_then(|n| n.to_str()?.rsplit('-').next()?.parse::<i64>().ok());
+    let trash: Vec<std::path::PathBuf> = std::fs::read_dir(cloud.data.join("trash")).into_iter().flatten().flatten().map(|e| e.path()).filter(|d| deleted_at(d).is_some_and(|when| when >= since)).collect();
     let mut back = Vec::new();
     for item in body["items"].as_array().into_iter().flatten() {
         let path = place(item, "path")?;
@@ -171,6 +173,34 @@ mod tests {
         assert_eq!((s, back["restored"].as_array().unwrap().len()), (200, 2));
         assert_eq!(std::fs::read(home.join("Archive/Site/logo.png")).unwrap(), b"\x7fPNG");
         assert_eq!(std::fs::read_to_string(home.join("Archive/Site/Launch.md")).unwrap(), "# Launch\n");
+
+        // Someone the vault is shared with to edit brings back what they deleted, never what
+        // was deleted before it was shared.
+        let (s, _, before) = call(&addr, "POST", "/api/v1/notes/Work/remove", &h, Some(json!({ "path": "Someday.md" })));
+        assert_eq!(s, 200);
+        // Deleted a minute before it was shared.
+        for d in std::fs::read_dir(data.join("trash")).unwrap().flatten() {
+            let name = d.file_name().to_string_lossy().to_string();
+            let (rest, at) = name.rsplit_once('-').unwrap();
+            if d.path().join("Work/Someday.md").exists() {
+                std::fs::rename(d.path(), data.join("trash").join(format!("{rest}-{}", at.parse::<i64>().unwrap() - 60))).unwrap();
+            }
+        }
+        let (_, _, inv) = call(&addr, "POST", "/api/v1/shares", &h, Some(json!({ "kind": "vault", "thing": "Work", "access": "edit", "name": "Sam" })));
+        let (_, _, joined) = call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": "Sam", "device": "Phone" })));
+        let sam = bearer(&joined["token"]);
+        let sh = [("Authorization", sam.as_str())];
+        let (_, _, shares) = call(&addr, "GET", "/api/v1/shares", &sh, None);
+        let shared = format!("/api/v1/shared-notes/{}", shares["with_me"][0]["id"].as_str().unwrap());
+        let (s, _, e) = call(&addr, "POST", &format!("{shared}/restore"), &sh, Some(json!({ "items": before["undo"] })));
+        assert_eq!((s, e["error"].as_str()), (409, Some("Someday.md isn't in the server's trash any more.")));
+        assert!(!home.join("Someday.md").exists());
+        let (s, _, mine) = call(&addr, "POST", &format!("{shared}/remove"), &sh, Some(json!({ "path": "Projects/Plan.md" })));
+        assert_eq!(s, 200);
+        let (s, _, back) = call(&addr, "POST", &format!("{shared}/restore"), &sh, Some(json!({ "items": mine["undo"] })));
+        assert_eq!((s, back["restored"].as_array().unwrap().len()), (200, 1));
+        assert!(home.join("Projects/Plan.md").exists());
+        assert_eq!(call(&addr, "POST", "/api/v1/notes/Work/restore", &h, Some(json!({ "items": before["undo"] }))).0, 200, "the owner still can");
 
         // Rivet memories stay where Riveting keeps them.
         assert_eq!(call(&addr, "POST", "/api/v1/notes/Rivet%20memories/remove", &h, Some(json!({ "path": "rivets" }))).0, 403);
