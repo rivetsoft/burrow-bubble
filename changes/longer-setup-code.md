@@ -1,0 +1,3 @@
+- **A longer setup code.** A new server prints 24 letters in groups of four to its log, for you to paste on the setup page. To pick your own, set `BURROW_BUBBLE_SETUP_TOKEN` to at least 20 letters and digits. For the six-digit code from before, set `BURROW_BUBBLE_SHORT_SETUP_CODE=1`.
+- Pairing and invite links keep working while too many wrong typed codes have paused typed codes for everyone.
+- A calendar or contacts app with the right app password always signs in. Wrong app passwords pause only the address they came from.

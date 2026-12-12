@@ -58,9 +58,23 @@ impl Keys {
         self.sealer.is_none().then_some("This server can't keep keys yet. Its owner sets BURROW_BUBBLE_SECRET_KEY to turn that on.")
     }
 
+    /// What a key is sealed with: the instance and the service, so a key copied into another
+    /// instance doesn't open there.
+    fn label(&self, service: &Service) -> String {
+        format!("{}/{}", self.instance.file_name().unwrap_or_default().to_string_lossy(), service.id)
+    }
+
+    /// The key, opened. One sealed before keys were tied to their instance opens with the
+    /// service alone, and is sealed again for this instance.
     pub fn get(&self, service: &Service) -> Option<String> {
         let sealed = std::fs::read_to_string(key_file(&self.instance, service)).ok()?;
-        self.sealer.as_ref()?.open(service.id, sealed.trim())
+        let sealer = self.sealer.as_ref()?;
+        if let Some(key) = sealer.open(&self.label(service), sealed.trim()) {
+            return Some(key);
+        }
+        let key = sealer.open(service.id, sealed.trim())?;
+        let _ = self.save(service, &key);
+        Some(key)
     }
 
     pub fn save(&self, service: &Service, key: &str) -> Result<(), Error> {
@@ -69,7 +83,7 @@ impl Keys {
             return Err(Error::BadRequest(format!("That doesn't look like a key. Copy it whole from {}.", service.name)));
         }
         let Some(sealer) = &self.sealer else { return Err(Error::Conflict(self.off_reason().unwrap_or_default().into())) };
-        let sealed = sealer.seal(service.id, key).map_err(Error::Internal)?;
+        let sealed = sealer.seal(&self.label(service), key).map_err(Error::Internal)?;
         let file = key_file(&self.instance, service);
         crate::store::make_private_dir(&self.instance.join("service-keys")).map_err(Error::Internal)?;
         rivet_team::store::put(&file, &sealed).map_err(|e| Error::Internal(format!("saving the key: {e}")))
@@ -139,6 +153,30 @@ mod tests {
         assert_eq!(Keys::new(&dir, Some(Sealer::new("another secret entirely"))).get(service), None);
         keys.forget(service);
         assert!(!keys.has(service) && keys.get(service).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_key_opens_only_in_its_own_instance_and_an_older_one_is_sealed_again() {
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-service-instances-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let service = &SERVICES[0];
+        let sealer = Sealer::new("a long secret for checks");
+        let (ada, kim) = (Keys::new(&dir.join("ada"), Some(sealer.clone())), Keys::new(&dir.join("kim"), Some(sealer.clone())));
+        ada.save(service, "sk-ada-sample").unwrap();
+        assert_eq!(ada.get(service).as_deref(), Some("sk-ada-sample"));
+        std::fs::create_dir_all(dir.join("kim/service-keys")).unwrap();
+        std::fs::copy(dir.join("ada/service-keys/openrouter"), dir.join("kim/service-keys/openrouter")).unwrap();
+        assert!(kim.has(service));
+        assert_eq!(kim.get(service), None, "a key copied into another instance doesn't open there");
+
+        let old = sealer.seal(service.id, "sk-kim-sample").unwrap();
+        std::fs::write(dir.join("kim/service-keys/openrouter"), &old).unwrap();
+        assert_eq!(kim.get(service).as_deref(), Some("sk-kim-sample"), "a key sealed before still opens");
+        let again = std::fs::read_to_string(dir.join("kim/service-keys/openrouter")).unwrap();
+        assert_ne!(again.trim(), old, "and is sealed again for its instance");
+        assert_eq!(sealer.open(service.id, again.trim()), None);
+        assert_eq!(kim.get(service).as_deref(), Some("sk-kim-sample"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

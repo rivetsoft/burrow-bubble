@@ -67,7 +67,7 @@ async fn home(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Result<Js
     if who.role == "owner" {
         let mut stmt = db.prepare("SELECT instance FROM people WHERE instance IS NOT NULL")?;
         let instances: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        out["server"] = json!({ "version": env!("CARGO_PKG_VERSION"), "usage": instances.iter().map(|i| crate::people::usage(&cloud.data, i)).sum::<u64>() });
+        out["server"] = json!({ "version": env!("CARGO_PKG_VERSION"), "usage": instances.iter().map(|i| cloud.stored(i)).sum::<u64>() });
     }
     Ok(Json(out))
 }

@@ -91,7 +91,14 @@ fn oauth_error(status: StatusCode, error: &str, description: &str) -> Response {
 
 /// Where a sign-in may send the agent back: its own https page, or one on the computer it runs on.
 fn redirect_ok(uri: &str) -> bool {
-    uri.len() <= 2000 && !uri.contains('#') && (uri.starts_with("https://") || ["http://localhost", "http://127.0.0.1", "http://[::1]"].iter().any(|l| uri.strip_prefix(l).is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))))
+    // No user name or backslash before the host, so the host the approval page shows is the
+    // one the browser goes to.
+    let authority = uri.split_once("://").map_or("", |(_, rest)| rest.split(['/', '?']).next().unwrap_or_default());
+    uri.len() <= 2000
+        && !uri.contains('#')
+        && !uri.chars().any(|c| c.is_control() || c.is_whitespace())
+        && !authority.contains(['@', '\\'])
+        && (uri.starts_with("https://") || ["http://localhost", "http://127.0.0.1", "http://[::1]"].iter().any(|l| uri.strip_prefix(l).is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))))
 }
 
 /// Dynamic client registration (RFC 7591): any agent may register, as MCP clients do on their
@@ -140,7 +147,7 @@ fn ask_of(cloud: &Cloud, q: &HashMap<String, String>) -> Result<Ask, String> {
         return Err("This sign-in comes from an agent this server doesn't know. Connect the agent to the server again.".into());
     };
     let redirect = q.get("redirect_uri").cloned().unwrap_or_default();
-    if !redirects.lines().any(|r| r == redirect) {
+    if !redirect_ok(&redirect) || !redirects.lines().any(|r| r == redirect) {
         return Err("This sign-in would send you somewhere the agent didn't register. Connect the agent to the server again.".into());
     }
     let challenge = q.get("code_challenge").cloned().unwrap_or_default();
@@ -342,7 +349,9 @@ mod tests {
         for ok in ["https://claude.ai/api/mcp/auth_callback", "http://localhost:6274/oauth/callback", "http://127.0.0.1/cb"] {
             assert!(super::redirect_ok(ok), "{ok}");
         }
-        for bad in ["http://example.com/cb", "http://localhost.evil.com/cb", "javascript:alert(1)", "https://a.b/#x"] {
+        for bad in
+            ["http://example.com/cb", "http://localhost.evil.com/cb", "javascript:alert(1)", "https://a.b/#x", "https://claude.ai.callback@evil.example/cb", "https://claude.ai\\@evil.example/cb", "https://claude.ai\\.evil.example/cb", "https://claude.ai /cb", "http://localhost@evil.example/cb"]
+        {
             assert!(!super::redirect_ok(bad), "{bad}");
         }
     }

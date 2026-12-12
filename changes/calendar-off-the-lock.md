@@ -1,0 +1,1 @@
+- Events that repeat every few seconds or minutes, big calendars and address books, and calendar accounts on slow servers no longer hold up the rest of the server.

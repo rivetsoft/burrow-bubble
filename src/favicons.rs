@@ -19,8 +19,9 @@ use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use ring::digest::{SHA256, digest};
+use rivet_accounts::net::{pin, public};
 use std::io::{Read, Write};
-use std::net::{IpAddr, ToSocketAddrs};
+use std::net::IpAddr;
 use std::path::{Path as FsPath, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -150,84 +151,12 @@ pub(crate) fn kind(b: &[u8]) -> Option<(&'static str, &'static str)> {
     Some(KINDS[k])
 }
 
-/// Whether an address is on the public internet: not this machine, its network, a link-local,
-/// shared, reserved or documentation range, nor IPv6's ways of carrying one of those.
-pub(crate) fn public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(a) => {
-            let o = a.octets();
-            !(a.is_private()
-                || a.is_loopback()
-                || a.is_link_local()
-                || a.is_broadcast()
-                || a.is_documentation()
-                || a.is_unspecified()
-                || a.is_multicast()
-                || o[0] == 0
-                || o[0] >= 240
-                || (o[0] == 100 && (o[1] & 0xc0) == 64)
-                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
-                || (o[0] == 198 && (o[1] & 0xfe) == 18))
-        }
-        IpAddr::V6(a) => {
-            if let Some(v4) = a.to_ipv4_mapped() {
-                return public(IpAddr::V4(v4));
-            }
-            let s = a.segments();
-            !(a.is_loopback() || a.is_unspecified() || a.is_multicast() || s[0] == 0 || (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80 || (s[0] == 0x2001 && s[1] == 0xdb8) || (s[0] == 0x64 && s[1] == 0xff9b) || s[0] == 0x2002)
-        }
-    }
-}
-
-/// An http or https address's host (an IPv6 one without its brackets) and port. None for any other
-/// kind of address, or one with a name and password in it.
-fn host_port(url: &str) -> Option<(String, u16)> {
-    let (scheme, rest) = url.split_once("://")?;
-    let default = match scheme.to_ascii_lowercase().as_str() {
-        "http" => 80,
-        "https" => 443,
-        _ => return None,
-    };
-    let auth = rest.split(['/', '?', '#']).next()?;
-    if auth.contains('@') || auth.is_empty() || !auth.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:[]_".contains(&b)) {
-        return None;
-    }
-    let (host, port) = match auth.strip_prefix('[') {
-        Some(v6) => {
-            let (h, after) = v6.split_once(']')?;
-            (h, after.strip_prefix(':'))
-        }
-        None => match auth.split_once(':') {
-            Some((h, p)) => (h, Some(p)),
-            None => (auth, None),
-        },
-    };
-    let port = match port {
-        Some(p) => p.parse().ok()?,
-        None => default,
-    };
-    (!host.is_empty()).then(|| (host.to_ascii_lowercase(), port))
-}
-
 /// One address's body, up to `max` bytes, with the address it ended at after redirects. Every
 /// address on the way must pass `allow`, and curl connects to the one checked.
 pub(crate) fn download(url: &str, max: usize, allow: fn(IpAddr) -> bool) -> Option<(Vec<u8>, String)> {
     let mut url = url.to_string();
     for _ in 0..=HOPS {
-        let (host, port) = host_port(&url)?;
-        let ips: Vec<IpAddr> = (host.as_str(), port).to_socket_addrs().ok()?.map(|a| a.ip()).collect();
-        if ips.is_empty() || !ips.iter().all(|ip| allow(*ip)) {
-            return None;
-        }
-        let pin = if host.parse::<IpAddr>().is_ok() {
-            String::new()
-        } else {
-            let ip = match ips[0] {
-                IpAddr::V6(a) => format!("[{a}]"),
-                a => a.to_string(),
-            };
-            format!("resolve = \"{host}:{port}:{ip}\"\n")
-        };
+        let pin = pin(&url, allow).ok()?;
         let quoted = format!("\"{}\"", url.replace('\\', "\\\\").replace('"', "\\\"").replace(['\n', '\r'], ""));
         let cfg = format!("url = {quoted}\n{pin}silent\nproto = \"=http,https\"\nmax-time = {SECONDS}\nconnect-timeout = 4\nmax-filesize = {max}\nuser-agent = \"Mozilla/5.0 (X11; Linux x86_64) RivetCloud/{}\"\nwrite-out = \"\\n%{{http_code}} %{{redirect_url}}\"\n", env!("CARGO_PKG_VERSION"));
         let mut child = Command::new("curl").args(["-K", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
@@ -274,6 +203,7 @@ pub(crate) fn find(address: &str, site: bool, allow: fn(IpAddr) -> bool) -> Opti
 mod tests {
     use super::*;
     use crate::http::tests::{bearer, call, start_in};
+    use rivet_accounts::net::host_port;
     use serde_json::json;
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;

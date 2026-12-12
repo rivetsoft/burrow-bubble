@@ -149,7 +149,7 @@ const seen = (token) => call("POST", "/api/v1/settings/rivet-cloud-web/changes",
 async function main() {
   let code = null;
   for (let i = 0; i < 100 && !code; i++) {
-    code = (log.match(/enter ([0-9]{3}-[0-9]{3})/i) || [])[1];
+    code = (log.match(/paste (\S+) to become/i) || [])[1];
     if (!code) await sleep(200);
   }
   if (!code) throw new Error("the server gave no setup code:\n" + log);

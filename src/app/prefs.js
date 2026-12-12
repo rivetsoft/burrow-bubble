@@ -570,12 +570,19 @@ PAGES.shares = async (box) => {
     box.addEventListener("change", () => act(() => api("PATCH", "/api/v1/shares/" + s.id, { [what]: box.checked })));
     return h("label", { class: "check", title: what === "memory" ? "They read the room's memory" : "They see the room's cards, and add some when they can write" }, [box, what === "memory" ? "Memory" : "Board"]);
   });
+  // Whether the Rivets use their tools when they answer someone a room is shared with. It's the
+  // room's, so it changes every share of the room at once.
+  const toolsBox = (s) => {
+    const box = h("input", { type: "checkbox", checked: !!s.tools });
+    box.addEventListener("change", () => act(() => api("PUT", "/api/v1/room-tools/" + encodeURIComponent(s.thing), { tools: box.checked })));
+    return h("label", { class: "check", title: "Rivets use their tools, calendars, computer and own memory when they answer guests" }, [box, "Tools"]);
+  };
   for (const s of got.mine) {
     const other = s.access === "read" ? "edit" : "read";
     const widen = s.kind === "room" ? "Let Them Write" : "Let Them Change It";
     const limit = s.per_day ? " · " + s.per_day + (s.per_day === 1 ? " message" : " messages") + " a day from others" : "";
     const acts = [btn(other === "edit" ? widen : "Make It Read Only", "ghost", () => act(() => api("PATCH", "/api/v1/shares/" + s.id, { access: other }))), btn("Stop Sharing", "ghost", () => act(() => api("DELETE", "/api/v1/shares/" + s.id)))];
-    rows.push(row(shareIcon(s), shareName(s), null, "Shared with " + s.person.name + " · they " + ACCESS_WORDS[s.kind][s.access] + limit, s.kind === "room" ? shows(s).concat(acts) : acts));
+    rows.push(row(shareIcon(s), shareName(s), null, "Shared with " + s.person.name + " · they " + ACCESS_WORDS[s.kind][s.access] + limit, s.kind === "room" ? shows(s).concat([toolsBox(s)], acts) : acts));
   }
   // Notes shared by link: anyone with the link reads them, so each says which and offers to stop.
   const links = guest() ? null : await api("GET", "/api/v1/note-links").catch(() => null);
@@ -614,6 +621,10 @@ PAGES.shares = async (box) => {
     const memory = h("input", { type: "checkbox" });
     const board = h("input", { type: "checkbox" });
     const also = h("div", { class: "also" }, [h("span", { class: "muted small", text: "They also see" }), h("label", { class: "check" }, [memory, "The room's memory, to read"]), h("label", { class: "check" }, [board, "The room's cards on the board, and add cards when they can write"])]);
+    // Off, the Rivets only chat with them. The room's setting, so it shows what's set already.
+    const useTools = h("input", { type: "checkbox" });
+    const toolsOf = () => !!(got.mine.find((s) => s.kind === "room" && s.thing === room.value) || {}).tools;
+    const toolsRow = h("label", { class: "check" }, [useTools, "Rivets use their tools, calendars, computer and own memory when they answer guests"]);
     // The room's limit covers everyone it's shared with, so it shows what's set already.
     const perDay = input({ type: "number", min: "1", max: "10000", placeholder: "No limit" });
     const limitOf = () => (got.mine.find((s) => s.kind === "room" && s.thing === room.value && s.per_day) || {}).per_day;
@@ -621,15 +632,17 @@ PAGES.shares = async (box) => {
       const chosen = rooms.find((r) => r.id === room.value) || {};
       pays.textContent = "Rivets in this room answer on your " + (roomProviders(chosen, riveting.rivets || []) || "provider") + " sign-ins, so everyone you share it with uses your subscription when they write here.";
       perDay.value = limitOf() || "";
+      useTools.checked = toolsOf();
     };
     room.addEventListener("change", say);
     say();
     const share = async () => {
       const n = parseInt(perDay.value, 10) || null;
       if (n !== (limitOf() || null)) await api("PUT", "/api/v1/room-limits/" + encodeURIComponent(room.value), { per_day: n });
+      if (useTools.checked !== toolsOf()) await api("PUT", "/api/v1/room-tools/" + encodeURIComponent(room.value), { tools: useTools.checked });
       return send({ kind: "room", thing: room.value, access: access.value, memory: memory.checked, board: board.checked });
     };
-    put(box, form("Share a room", "They see this room and nothing else of yours: not your other chats, your Rivets' own memory or your provider sign-ins.", [h("div", { class: "two" }, [field("Room", room), field("They can", access)]), also, pays, field("Most messages a day from everyone it's shared with", perDay), field("With", with_), fresh], "Share", share));
+    put(box, form("Share a room", "They see this room and nothing else of yours: not your other chats, your Rivets' own memory or your provider sign-ins.", [h("div", { class: "two" }, [field("Room", room), field("They can", access)]), also, toolsRow, pays, field("Most messages a day from everyone it's shared with", perDay), field("With", with_), fresh], "Share", share));
   }
   if (P.form === "sh") {
     const vault = h("select", { class: "input" }, vaults.map((v) => new Option(v.name, v.name)));
@@ -698,7 +711,7 @@ PAGES.providers = async (box) => {
   const got = await api("GET", "/api/v1/riveting/engines");
   PROVIDERS = got.engines;
   put(box, intro("", "Your Rivets answer through Claude, Codex, Grok or OpenCode on this server. Install one and sign in to it before you move your Rivets here."));
-  if (got.walled_off === false) put(box, h("div", { class: "card pad stack", role: "status" }, [chip("Not walled off", "warn"), h("p", { text: "Providers on this server can read every file on it, other people's included, because the server can't wall them off. Its owner can fix this by running it on Linux 5.13 or later with Landlock turned on." })]));
+  if (got.walled_off === false) put(box, h("div", { class: "card pad stack", role: "status" }, [chip("Not walled off", "warn"), h("p", { text: got.start_unwalled === false ? "Providers don't start on this server, because it can't wall them off from other people's files. Its owner can fix this by running it on Linux 5.13 or later with Landlock turned on." : "Providers on this server can read every file on it, other people's included, because the server can't wall them off. Its owner can fix this by running it on Linux 5.13 or later with Landlock turned on." })]));
   put(box, list(PROVIDERS.map((p) => {
     const asked = SIGNING[p.id];
     const busy = p.signing_in || asked;
@@ -1292,6 +1305,15 @@ function boatKeyForm(replacing) {
   ], "Save Key", () => api("PUT", "/api/v1/computers/boat-key", { key: key.value }));
 }
 
+// The line under This server, with what the check of its computers' network found.
+function serverNote(server, shares) {
+  const net = server.network;
+  if (!net || net.state === "closed") return shares;
+  if (net.state === "checking") return "Checking that computers here can't reach this server's private network.";
+  const why = net.state === "open" ? "computers here can reach this server's private network (" + net.reached.join(", ") + ")" : "this server couldn't check what its computers can reach";
+  return net.allowed ? shares + " Note: " + why + "." : "Off: " + why + ". Burrow Bubble's README says how to close it.";
+}
+
 PAGES.computers = async (box) => {
   const c = await api("GET", "/api/v1/computers");
   const b = c.boat || {}, server = c.server || {}, incus = c.incus || {};
@@ -1299,7 +1321,7 @@ PAGES.computers = async (box) => {
   const use = (where, label) => btn(label, "", () => act(() => api("PUT", "/api/v1/computers", { where })));
   put(box, intro("", "Each Rivet with its computer on gets a Linux computer of its own. Choose where they run."));
   put(box, heading("Where they run", 0), list([
-    row("computer", "This server", c.where === "server" ? chip("In use") : null, server.available ? "Shares this server's memory and processors: " + server.most + " at a time, up to " + gb(server.memory_mb) + " GB each." : "Needs a rootless Podman socket on this server, as Burrow Bubble's README says.", server.available && c.where !== "server" ? use("server", "Use This Server") : null),
+    row("computer", "This server", c.where === "server" ? chip("In use") : null, server.available ? serverNote(server, "Shares this server's memory and processors: " + server.most + " at a time, up to " + gb(server.memory_mb) + " GB each.") : "Needs a rootless Podman socket on this server, as Burrow Bubble's README says.", server.available && (!server.network || server.network.allowed) && c.where !== "server" ? use("server", "Use This Server") : null),
     incus.available ? row("server", "Incus", c.where === "incus" ? chip("In use") : null, (incus.vm ? "A virtual machine" : "A container") + " of its own for each Rivet, in your own Incus: " + incus.most + " at a time, up to " + gb(incus.memory_mb) + " GB each.", c.where !== "incus" ? use("incus", "Use Incus") : null) : null,
     row("globe", "Boat", [chip("Recommended", "accent"), c.where === "boat" ? chip("In use") : null], "A machine of its own for each Rivet, with " + gb(b.memory_mb || 4096) + " GB and " + (b.cpus || 2) + " processors, in your own Boat account.", b.opens && c.where !== "boat" ? use("boat", "Use Boat") : null),
   ].filter(Boolean)));

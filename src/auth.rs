@@ -4,6 +4,11 @@
 //! enters it becomes the owner, and that browser or computer becomes their first device. Every
 //! other device pairs with a short code, or a link, made on a device that's already paired. A
 //! device keeps a random token; the server keeps only its SHA-256 digest.
+//!
+//! Wrong codes lock out the address they came from for a while, and a typed code that's short
+//! enough to guess (pairing, invites, a six-digit setup code) locks for everyone once a crowd of
+//! addresses has tried too many. A secret too long to guess (a link's, a long setup code, an app
+//! password) never meets that ceiling, so no stranger can keep the right one from working.
 
 use crate::store;
 use ring::digest::{SHA256, digest};
@@ -30,6 +35,31 @@ const CEILING: u32 = 100;
 const CLIENTS: usize = 4096;
 /// The longest name a person or device may have, in characters.
 const NAME_MAX: usize = 60;
+/// The fewest letters and digits a setup token of the owner's own may have.
+pub const SETUP_TOKEN_MIN: usize = 20;
+
+/// How the owner's setup code is made: 24 letters (the default), six digits as before
+/// (BURROW_BUBBLE_SHORT_SETUP_CODE=1), or the owner's own token (BURROW_BUBBLE_SETUP_TOKEN),
+/// which never expires.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SetupCode {
+    Long,
+    Short,
+    Given(String),
+}
+
+impl SetupCode {
+    /// From the two settings: a token wins, then the short code, else the long one.
+    pub fn from_settings(token: Option<&str>, short: Option<&str>) -> Result<SetupCode, String> {
+        if let Some(token) = token.map(str::trim).filter(|t| !t.is_empty()) {
+            if plain_code(token).len() < SETUP_TOKEN_MIN {
+                return Err(format!("BURROW_BUBBLE_SETUP_TOKEN needs at least {SETUP_TOKEN_MIN} letters and digits."));
+            }
+            return Ok(SetupCode::Given(token.to_string()));
+        }
+        Ok(if short.map(str::trim).is_some_and(|s| s == "1") { SetupCode::Short } else { SetupCode::Long })
+    }
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
@@ -202,14 +232,22 @@ impl Lockout {
         if let Some(minutes) = self.all.wait(now) {
             return Err(Error::TooMany(format!("Too many wrong codes have been tried on this server. Try again in {minutes} minutes.")));
         }
+        self.check_address(client, now)
+    }
+    /// The lock on one address only, for a secret too long to guess, which the ceiling never holds back.
+    pub(crate) fn check_address(&mut self, client: &str, now: i64) -> Result<(), Error> {
         self.clients.get_mut(client).map_or(Ok(()), |m| m.check(now))
     }
     pub(crate) fn miss(&mut self, client: &str, now: i64) -> Option<Locked> {
+        let one = self.miss_address(client, now);
+        if self.all.miss(now, CEILING) { Some(Locked::All) } else { one }
+    }
+    /// A wrong secret too long to guess: it counts against its address, never toward the ceiling.
+    pub(crate) fn miss_address(&mut self, client: &str, now: i64) -> Option<Locked> {
         if self.clients.len() >= CLIENTS {
             self.clients.retain(|_, m| !m.spent(now));
         }
-        let one = self.clients.entry(client.to_string()).or_default().miss(now, MISSES);
-        if self.all.miss(now, CEILING) { Some(Locked::All) } else { one.then_some(Locked::Client) }
+        self.clients.entry(client.to_string()).or_default().miss(now, MISSES).then_some(Locked::Client)
     }
     /// The right code: that address starts over. The server-wide count stays.
     pub(crate) fn clear(&mut self, client: &str) {
@@ -224,6 +262,7 @@ pub struct Cloud {
     /// The setup code and when it stops working, while the server has no owner. Kept only in
     /// memory: a restart prints a new one.
     setup: Option<(String, i64)>,
+    setup_how: SetupCode,
     setup_misses: Lockout,
     pair_misses: Lockout,
     /// Wrong invite codes, which lock invites the way wrong pairing codes lock pairing.
@@ -231,9 +270,9 @@ pub struct Cloud {
     /// How many proxies stand in front of the server (BURROW_BUBBLE_TRUSTED_PROXIES), so the
     /// client's address is read from X-Forwarded-For. With none, the header is ignored.
     pub proxies: usize,
-    /// Wrong app passwords, per user name, so one client with an old password can't lock
-    /// out everyone else.
-    password_misses: std::collections::HashMap<String, Misses>,
+    /// Wrong app passwords, per client address, so a stranger who knows a person's name can't
+    /// lock out their calendar and contacts apps.
+    password_misses: Lockout,
     /// Told whenever shares end, so event streams through a share can close at once.
     pub(crate) shares_ended: tokio::sync::watch::Sender<()>,
     /// Told each time a file in a vault changes: the instance, the vault and its new version.
@@ -251,6 +290,7 @@ impl Cloud {
             db,
             random: SystemRandom::new(),
             setup: None,
+            setup_how: SetupCode::Long,
             setup_misses: Lockout::default(),
             pair_misses: Lockout::default(),
             invite_misses: Lockout::default(),
@@ -275,19 +315,38 @@ impl Cloud {
         self.setup.as_ref().map(|(c, _)| c.as_str())
     }
 
+    /// Chooses how the setup code is made, from the server's settings, with a new code made
+    /// that way while there's no owner.
+    pub fn choose_setup(&mut self, how: SetupCode, now: i64) -> Result<(), Error> {
+        self.setup_how = how;
+        if !self.has_owner()? {
+            self.new_setup_code(now, false);
+        }
+        Ok(())
+    }
+
     /// A new setup code. The server prints the first one once it's listening.
     fn new_setup_code(&mut self, now: i64, announce: bool) {
-        let n = self.number(1_000_000);
-        self.setup = Some((format!("{:03}-{:03}", n / 1000, n % 1000), now + SETUP_LIFE));
+        self.setup = Some(match &self.setup_how {
+            SetupCode::Long => (self.letters(24), now + SETUP_LIFE),
+            SetupCode::Short => {
+                let n = self.number(1_000_000);
+                (format!("{:03}-{:03}", n / 1000, n % 1000), now + SETUP_LIFE)
+            }
+            SetupCode::Given(token) => (token.clone(), i64::MAX),
+        });
         if announce {
             self.announce_setup();
         }
     }
 
-    /// Prints the setup code to the log, which is where the owner finds it.
+    /// Prints the setup code to the log, which is where the owner finds it. A token of the
+    /// owner's own isn't printed: they have it.
     pub fn announce_setup(&self) {
-        if let Some(code) = self.setup_code() {
-            eprintln!("Burrow Bubble is ready to set up. Open this server's address and enter {code} to become its owner. The code works for 30 minutes.");
+        match (&self.setup_how, self.setup_code()) {
+            (_, None) => {}
+            (SetupCode::Given(_), Some(_)) => eprintln!("Burrow Bubble is ready to set up. Open this server's address and enter your BURROW_BUBBLE_SETUP_TOKEN to become its owner."),
+            (_, Some(code)) => eprintln!("Burrow Bubble is ready to set up. Open this server's address and paste {code} to become its owner. The code works for 30 minutes."),
         }
     }
 
@@ -296,14 +355,20 @@ impl Cloud {
         if self.has_owner()? {
             return Err(Error::Conflict("This server already has an owner. Pair this device from one of theirs.".into()));
         }
-        self.setup_misses.check(client, now)?;
+        // Only a six-digit code can be guessed, so only it is held back by the ceiling.
+        let short = self.setup_how == SetupCode::Short;
+        if short {
+            self.setup_misses.check(client, now)?
+        } else {
+            self.setup_misses.check_address(client, now)?
+        }
         let (want, until) = self.setup.clone().ok_or_else(|| Error::Internal("no setup code".into()))?;
         if now >= until {
             self.new_setup_code(now, true);
             return Err(Error::Forbidden("That setup code has expired. There's a new one in the server's log.".into()));
         }
-        if digits(code) != digits(&want) {
-            let locked = self.setup_misses.miss(client, now);
+        if hash(&plain_code(code)) != hash(&plain_code(&want)) {
+            let locked = if short { self.setup_misses.miss(client, now) } else { self.setup_misses.miss_address(client, now) };
             self.audit_lockout(locked, "setup", client, now);
             return Err(Error::Forbidden("That isn't the setup code. Check the server's log for the current one.".into()));
         }
@@ -376,14 +441,22 @@ impl Cloud {
         Ok(Pairing { code, secret, expires })
     }
 
-    /// Pairs a new device with a code or the secret from a pairing link. Either works once.
+    /// Pairs a new device with a code or the secret from a pairing link. Either works once. A
+    /// link's secret is too long to guess, so it's looked up before any lock: wrong codes from
+    /// a crowd of addresses can't keep a link from working.
     pub fn pair(&mut self, code_or_secret: &str, device_name: &str, client: &str, now: i64) -> Result<Joined, Error> {
-        self.pair_misses.check(client, now)?;
         let given = code_or_secret.trim();
-        let key = if given.len() == 64 { hash(given) } else { hash(&digits(given)) };
-        let found: Option<(String, String, String)> = self.db.query_row("SELECT id, person, kind FROM pairings WHERE (secret = ?1 OR code = ?1) AND expires > ?2", params![key, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+        let link = given.len() == 64;
+        if !link {
+            self.pair_misses.check(client, now)?;
+        }
+        let found: Option<(String, String, String)> = if link {
+            self.db.query_row("SELECT id, person, kind FROM pairings WHERE secret = ?1 AND expires > ?2", params![hash(given), now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?
+        } else {
+            self.db.query_row("SELECT id, person, kind FROM pairings WHERE code = ?1 AND expires > ?2", params![hash(&digits(given)), now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?
+        };
         let Some((pairing, person, kind)) = found else {
-            let locked = self.pair_misses.miss(client, now);
+            let locked = if link { self.pair_misses.miss_address(client, now) } else { self.pair_misses.miss(client, now) };
             self.audit_lockout(locked, "pairing", client, now);
             return Err(Error::Forbidden("That code doesn't match a pairing, or it has expired. Make a new one on a paired device.".into()));
         };
@@ -552,8 +625,7 @@ impl Cloud {
             return Err(Error::Forbidden("A phone can't make app passwords. Make them from a computer.".into()));
         }
         let name = clean_name(name, "The app's name")?;
-        let letters: Vec<char> = (0..24).map(|_| (b'a' + self.number(26) as u8) as char).collect();
-        let password = letters.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join("-");
+        let password = self.letters(24);
         let id = self.id();
         self.db.execute("INSERT INTO app_passwords (id, person, name, digest, created) VALUES (?1, ?2, ?3, ?4, ?5)", params![id, by.person, name, hash(&password), now])?;
         self.audit(now, Some(&by.person), Some(&by.device), "made an app password", &name);
@@ -580,22 +652,23 @@ impl Cloud {
     }
 
     /// The name and instance of the person a user name and app password sign in as, for /dav
-    /// only. The user name is the person's name, in any case.
-    pub fn app_password_login(&mut self, user: &str, password: &str, now: i64) -> Result<(String, String, Option<String>), Error> {
+    /// only. The user name is the person's name, in any case. An app password is too long to
+    /// guess, so the right one always works; wrong ones lock out the address they came from.
+    pub fn app_password_login(&mut self, user: &str, password: &str, client: &str, now: i64) -> Result<(String, String, Option<String>), Error> {
         let key = user.trim().to_lowercase();
-        self.password_misses.entry(key.clone()).or_default().check(now)?;
         let found: Option<(String, Option<String>, String, String)> = self.db.query_row("SELECT a.id, p.instance, p.name, p.id FROM app_passwords a JOIN people p ON p.id = a.person WHERE a.digest = ?1", [hash(password.trim())], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
-        match found {
-            Some((id, instance, name, person)) if name.to_lowercase() == key => {
-                self.password_misses.remove(&key);
-                self.db.execute("UPDATE app_passwords SET last_used = ?1 WHERE id = ?2", params![now, id])?;
-                Ok((person, name, instance))
-            }
-            _ => {
-                self.password_misses.entry(key).or_default().miss(now, MISSES);
-                Err(Error::Unauthorized)
-            }
+        if let Some((id, instance, name, person)) = found
+            && name.to_lowercase() == key
+        {
+            self.password_misses.clear(client);
+            self.db.execute("UPDATE app_passwords SET last_used = ?1 WHERE id = ?2", params![now, id])?;
+            return Ok((person, name, instance));
         }
+        self.password_misses.check_address(client, now)?;
+        if self.password_misses.miss_address(client, now).is_some() {
+            self.audit(now, None, None, &format!("locked app passwords for an address after {MISSES} wrong ones"), client);
+        }
+        Err(Error::Unauthorized)
     }
 
     /// Makes a link that opens the person's start page read only, for a browser that isn't paired
@@ -668,6 +741,12 @@ impl Cloud {
         hex(&self.bytes::<32>())
     }
 
+    /// Random letters in groups of four, easy to type: "abcd-efgh-…".
+    fn letters(&self, n: usize) -> String {
+        let letters: Vec<char> = (0..n).map(|_| (b'a' + self.number(26) as u8) as char).collect();
+        letters.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join("-")
+    }
+
     /// 16 random bytes as hex: an id for a person, instance, device or pairing.
     pub(crate) fn id(&self) -> String {
         hex(&self.bytes::<16>())
@@ -701,6 +780,11 @@ pub(crate) fn hash(s: &str) -> String {
 /// Only the digits of a code, so "482-913", "482 913" and "482913" are the same.
 fn digits(s: &str) -> String {
     s.chars().filter(char::is_ascii_digit).collect()
+}
+
+/// A setup code's letters and digits in lower case, so dashes, spaces and capitals don't matter.
+fn plain_code(s: &str) -> String {
+    s.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
 }
 
 pub(crate) fn clean_name(name: &str, what: &str) -> Result<String, Error> {
@@ -741,8 +825,8 @@ mod tests {
         let (mut c, _s) = cloud("setup");
         assert!(!c.has_owner().unwrap());
         let code = c.setup_code().unwrap().to_string();
-        assert_eq!(code.len(), 7);
-        let joined = c.set_up(&code.replace('-', " "), " Aaron ", "Latitude", "203.0.113.5", 1000).unwrap();
+        assert_eq!(code.len(), 29, "24 letters in groups of four");
+        let joined = c.set_up(&code.replace('-', " ").to_uppercase(), " Aaron ", "Latitude", "203.0.113.5", 1000).unwrap();
         assert_eq!(joined.token.len(), 64);
         let s = c.session(&joined.token, 1001).unwrap();
         assert_eq!((s.person_name.as_str(), s.role.as_str(), s.scope), ("Aaron", "owner", Scope::Full));
@@ -858,6 +942,82 @@ mod tests {
         assert_eq!(lockouts(&c), ["locked pairing for everyone after 100 wrong codes in 15 minutes: 198.51.100.49"]);
         let later = c.start_pairing(&me, Kind::Phone, 1001 + LOCKOUT).unwrap();
         assert!(c.pair(&later.code, "Pixel", "203.0.113.5", 1001 + LOCKOUT).is_ok(), "the lock ends");
+    }
+
+    #[test]
+    fn wrong_setup_codes_from_a_crowd_never_lock_the_long_code_for_everyone() {
+        let (mut c, _s) = cloud("setup-crowd");
+        let code = c.setup_code().unwrap().to_string();
+        for i in 0..CEILING * 2 {
+            assert!(matches!(c.set_up("aaaa-aaaa-aaaa-aaaa-aaaa-aaaa", "A", "B", &format!("198.51.100.{}", i % 200), 1000), Err(Error::Forbidden(_) | Error::TooMany(_))));
+        }
+        assert!(c.set_up(&code, "Aaron", "Latitude", "203.0.113.5", 1001).is_ok());
+    }
+
+    #[test]
+    fn the_six_digit_setup_code_is_kept_behind_a_setting_with_its_ceiling() {
+        let (mut c, _s) = cloud("setup-short");
+        c.choose_setup(SetupCode::from_settings(None, Some("1")).unwrap(), 1000).unwrap();
+        let code = c.setup_code().unwrap().to_string();
+        assert!(code.len() == 7 && code.chars().all(|ch| ch.is_ascii_digit() || ch == '-'));
+        let wrong = if code == "000-000" { "111-111" } else { "000-000" };
+        for i in 0..CEILING {
+            assert!(matches!(c.set_up(wrong, "A", "B", &format!("198.51.100.{}", i % 50), 1000), Err(Error::Forbidden(_))));
+        }
+        assert!(matches!(c.set_up(&code, "Aaron", "Latitude", "203.0.113.5", 1001), Err(Error::TooMany(m)) if m.contains("on this server")));
+        assert!(c.set_up(&code, "Aaron", "Latitude", "203.0.113.5", 1000 + LOCKOUT).is_ok());
+    }
+
+    #[test]
+    fn a_setup_token_of_the_owners_own_works_and_never_expires() {
+        assert!(SetupCode::from_settings(Some("too-short"), None).is_err());
+        assert_eq!(SetupCode::from_settings(Some("  "), None), Ok(SetupCode::Long), "an empty one is no token");
+        let (mut c, _s) = cloud("setup-token");
+        let token = "Correct-Horse-Battery-Staple-42";
+        c.choose_setup(SetupCode::from_settings(Some(token), Some("1")).unwrap(), 1000).unwrap();
+        assert!(matches!(c.set_up("correct horse battery staple", "A", "B", "203.0.113.5", 1000 + SETUP_LIFE * 10), Err(Error::Forbidden(m)) if m.contains("isn't")));
+        assert!(c.set_up("correct horse battery staple 42", "Aaron", "Latitude", "203.0.113.5", 1000 + SETUP_LIFE * 10).is_ok());
+    }
+
+    #[test]
+    fn a_pairing_link_works_while_wrong_codes_have_locked_pairing_for_everyone() {
+        let (mut c, _s) = cloud("pair-link-ceiling");
+        let me = owner(&mut c).session;
+        let p = c.start_pairing(&me, Kind::Phone, 1000).unwrap();
+        let wrong = if p.code == "000000" { "111111" } else { "000000" };
+        for i in 0..CEILING {
+            let _ = c.pair(wrong, "Pixel", &format!("198.51.100.{}", i % 50), 1001);
+        }
+        assert!(matches!(c.pair(&p.code, "Pixel", "203.0.113.5", 1002), Err(Error::TooMany(_))), "a typed code waits");
+        // Wrong link secrets count against their own address only.
+        for _ in 0..MISSES {
+            assert!(matches!(c.pair(&"0".repeat(64), "Pixel", "198.51.100.1", 1002), Err(Error::Forbidden(_))));
+        }
+        assert!(c.pair(&p.secret, "Pixel", "198.51.100.1", 1002).is_ok(), "the link works even from a locked address");
+    }
+
+    #[test]
+    fn wrong_app_passwords_lock_out_their_address_and_never_the_right_password() {
+        let (mut c, _s) = cloud("app-passwords");
+        let me = owner(&mut c).session;
+        let (_, password) = c.make_app_password(&me, "Phone", 1000).unwrap();
+        for _ in 0..MISSES {
+            assert_eq!(c.app_password_login("Aaron", "wrong", "198.51.100.7", 1001), Err(Error::Unauthorized));
+        }
+        assert!(matches!(c.app_password_login("Aaron", "wrong", "198.51.100.7", 1001), Err(Error::TooMany(_))), "the stranger waits");
+        assert!(c.app_password_login("aaron", &password, "203.0.113.5", 1002).is_ok(), "the person's own apps still sign in");
+        assert!(c.app_password_login("Aaron", &password, "198.51.100.7", 1002).is_ok(), "even from the locked address");
+        assert_eq!(c.app_password_login("Someone", &password, "203.0.113.5", 1002), Err(Error::Unauthorized), "the password is only its person's");
+    }
+
+    #[test]
+    fn app_password_misses_are_kept_for_a_limited_number_of_addresses() {
+        let (mut c, _s) = cloud("app-password-map");
+        for i in 0..CLIENTS + 10 {
+            let _ = c.app_password_login(&format!("user{i}"), "wrong", &format!("10.0.{}.{}", i / 256, i % 256), 1000);
+        }
+        let _ = c.app_password_login("late", "wrong", "203.0.113.5", 1000 + LOCKOUT);
+        assert!(c.password_misses.clients.len() < CLIENTS, "spent addresses are dropped");
     }
 
     #[test]

@@ -1,0 +1,1 @@
+- WebDAV requests, calendars and contacts nested deeper than any real one are cut short.

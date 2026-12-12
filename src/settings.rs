@@ -119,6 +119,9 @@ async fn sync_with(State(app): State<App>, headers: HeaderMap, Path(name): Path<
     }
     let since = body.get("since").and_then(Value::as_i64).unwrap_or(0);
     let cloud = lock_cloud(&app.cloud);
+    if !changes.is_empty() {
+        cloud.has_room_for(&instance, changes.iter().map(|(k, v, c)| (k.len() + v.len() + c.len()) as u64).sum())?;
+    }
     let db = cloud.db();
     let tx = db.unchecked_transaction()?;
     let mut next = version(db, &instance, &name)? + 1;

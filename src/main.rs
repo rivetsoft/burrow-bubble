@@ -34,6 +34,7 @@ mod push;
 mod riveting;
 mod routines;
 mod screen;
+mod secrets;
 mod services;
 mod settings;
 mod shares;
@@ -57,7 +58,8 @@ Usage:
   burrow-bubble --version
 
 serve     Runs the server. The first time, it prints a setup code to its log: open the
-          server's address and enter it to become the owner.
+          server's address and enter it to become the owner. The code is 24 letters and
+          works for 30 minutes.
 health    Exits 0 when the server on this machine answers, 1 when it doesn't.
 reset-owner-pairing
           Prints a code that pairs a new computer as the owner's, for when the owner
@@ -75,8 +77,18 @@ reset-owner-pairing
           from; with a proxy in front, set 1 so that address is read from X-Forwarded-For.
           Never set it without a proxy, or a client could claim any address.
 
+BURROW_BUBBLE_SETUP_TOKEN
+          A setup code of your own, at least 20 letters and digits, used instead of the one
+          printed to the log. It works until the server has an owner.
+BURROW_BUBBLE_SHORT_SETUP_CODE
+          1 prints a six-digit setup code instead, as earlier versions did: easier to type,
+          and easier to guess.
 BURROW_BUBBLE_ATTACHMENT_MB
           The biggest file a message to a Rivet may carry, in MB (by default 25).
+BURROW_BUBBLE_REQUIRE_CONFINEMENT
+          Whether Rivets' providers start where the server can't wall them off from the rest
+          of its data (Linux 5.13 or later with Landlock). 1: never. 0: always. Unset: only
+          while the server holds one person's data.
 BURROW_BUBBLE_SECRET_KEY
           A long random secret the server seals integration keys with. Without it the server
           keeps no keys. Keep it out of the data folder, and keep it: changing it loses the keys.
@@ -84,10 +96,17 @@ BURROW_BUBBLE_COMPUTERS_SOCKET
           The rootless Podman socket of the machine the server runs on, so Rivets can have
           computers of their own there. Without it no Rivet has a computer. Never give it a
           Docker socket or a Podman that runs as root. compose.computers.yaml sets it.
+BURROW_BUBBLE_COMPUTERS_OPEN_NETWORK
+          1 to give out computers on this server even when they reach its private network
+          (local addresses, other containers, a cloud's metadata address). The server checks
+          at start; the README's firewall rule closes it.
 BURROW_BUBBLE_COMPUTERS_RUNNING
           How many computers run at once (by default 2). The next one waits for one to stop.
 BURROW_BUBBLE_COMPUTER_MEMORY_MB, BURROW_BUBBLE_COMPUTER_CPUS
           The most memory and processors one computer gets (by default 2048 and 2).
+BURROW_BUBBLE_COMPUTER_DISK_GB
+          The biggest home folder one computer keeps, in GB (by default 20). One that grows
+          past it is stopped. 4096 lets each Rivet's own size stand, as before.
 BURROW_BUBBLE_INCUS_TOKEN
           A trust token from your Incus, made for one restricted project, so Rivets can have
           computers there. Used once to join it; a certificate with more power is refused.
@@ -97,10 +116,17 @@ BURROW_BUBBLE_INCUS_RUNNING, BURROW_BUBBLE_INCUS_IMAGE, BURROW_BUBBLE_INCUS_PROJ
 BURROW_BUBBLE_ACTIVEPIECES_URL
           Where Activepieces runs beside the server, as an https address, so the Rivets can use
           its apps. compose.activepieces.yaml sets it.
+BURROW_BUBBLE_CALDAV_PRIVATE
+          1 lets CalDAV accounts the server syncs be on private addresses, such as a Radicale
+          on your own network. Without it the server reaches only public ones for them.
+BURROW_BUBBLE_INTEGRATIONS_PRIVATE
+          1 lets an integration's MCP server be on this machine or your own network, by
+          address (localhost, 192.168.1.5). Without it they're refused.
 ";
 
 fn main() {
     let old = carry_old_env();
+    secrets::take();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !old.is_empty() && args.first().is_some_and(|a| a == "serve") {
         eprintln!("Burrow Bubble was called Rivet Cloud. These settings still use the old names and work for now: {}. Rename each to start with BURROW_BUBBLE_ instead.", old.join(", "));
@@ -172,9 +198,11 @@ fn trusted_proxies(flag: Option<String>) -> Result<usize, String> {
 fn serve(data: PathBuf, listen: &str, proxies: usize) -> Result<(), String> {
     let mut cloud = auth::Cloud::open(data.clone(), http::now())?;
     cloud.proxies = proxies;
+    let setup = auth::SetupCode::from_settings(std::env::var("BURROW_BUBBLE_SETUP_TOKEN").ok().as_deref(), std::env::var("BURROW_BUBBLE_SHORT_SETUP_CODE").ok().as_deref())?;
+    cloud.choose_setup(setup, http::now()).map_err(|e| format!("{e:?}"))?;
     let shared = Arc::new(Mutex::new(cloud));
     let push = push::Push::open(data.clone(), shared.clone())?;
-    let computers = computers::Computers::from_env(&data);
+    let computers = computers::Computers::from_env(&data, listen);
     if let Some(computers) = &computers {
         let limits = shared.clone();
         computers.hours_from(move |person| limits.lock().unwrap_or_else(|e| e.into_inner()).limits_of(person).ok().and_then(|l| l.computer_hours));
@@ -204,8 +232,12 @@ fn serve(data: PathBuf, listen: &str, proxies: usize) -> Result<(), String> {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
             loop {
                 tick.tick().await;
-                let data = syncing.lock().unwrap_or_else(|e| e.into_inner()).data.clone();
-                tokio::task::spawn_blocking(move || cal_accounts::sync_due(&data, http::now())).await.ok();
+                let (data, frozen) = {
+                    let cloud = syncing.lock().unwrap_or_else(|e| e.into_inner());
+                    (cloud.data.clone(), cloud.frozen_instances())
+                };
+                let Ok(frozen) = frozen else { continue };
+                tokio::task::spawn_blocking(move || cal_accounts::sync_due(&data, &frozen, http::now())).await.ok();
             }
         });
         // What removed people left is deleted after 30 days, and old audit lines after 90.

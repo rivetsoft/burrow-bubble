@@ -281,6 +281,13 @@ pub const MIGRATIONS: &[&str] = &[
         expires INTEGER,
         UNIQUE (instance, vault, path)
     );",
+    // 17: the shared rooms whose owner lets the Rivets use their tools, calendars, computer and
+    // own memory when someone the room is shared with writes in it. Absent: chat only.
+    "CREATE TABLE room_tools (
+        instance TEXT NOT NULL,
+        room TEXT NOT NULL,
+        PRIMARY KEY (instance, room)
+    );",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {

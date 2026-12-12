@@ -4,10 +4,12 @@
 //! - The records are the desktop's file, in the instance's Riveting folder
 //!   (`instances/<id>/riveting/integrations`). No key is ever in it.
 //! - Each key is sealed with AES-256-GCM under a key made from `BURROW_BUBBLE_SECRET_KEY`, which is
-//!   in the server's environment and never on the volume, and kept in
-//!   `instances/<id>/integration-keys`, beside Riveting's folder rather than in it, so Bring Them
-//!   Back never carries it. Without that variable the server keeps no keys, and says so.
-//! - A Rivet's provider starts `burrow-bubble integration-mcp`, which runs with no environment and
+//!   read from the server's environment once at start and then taken out of it (`secrets`), and
+//!   is never on the volume. They're kept in `instances/<id>/integration-keys`, beside Riveting's
+//!   folder rather than in it, so Bring Them Back never carries them. Without that variable the
+//!   server keeps no keys, and says so.
+//! - A Rivet's provider starts `burrow-bubble integration-mcp`, which gets only the provider's
+//!   narrowed environment (`rivet-engine` passes on no secret of the server's) and holds no key: it
 //!   asks the instance over its socket (`instances/<id>/asks.sock`) for a key when a call needs
 //!   one, and before a change. The ask becomes an `integration_ask` event every device hears until
 //!   it's answered at `/api/v1/integrations/asks/{id}`.
@@ -50,6 +52,33 @@ const KEY_CHANGED: &str = "This server's BURROW_BUBBLE_SECRET_KEY has changed si
 pub const ACTIVEPIECES_ENV: &str = "BURROW_BUBBLE_ACTIVEPIECES_URL";
 
 /// Activepieces' address, when this server has one.
+/// Set to 1 to let integrations' MCP servers be on this machine or a private network, by address.
+const PRIVATE_ENV: &str = "BURROW_BUBBLE_INTEGRATIONS_PRIVATE";
+
+/// Why an MCP server's address can't be used from the server, or None when it can: https, and
+/// not this machine or a private network written as such (`localhost`, a private or link-local
+/// address) unless `private`.
+fn address_problem(address: &str, private: bool) -> Option<&'static str> {
+    if !address.starts_with("https://") {
+        return Some("The address starts with https://.");
+    }
+    let Some((host, _)) = rivet_accounts::net::host_port(address) else { return Some("That isn't an address the server can reach.") };
+    let local = host == "localhost" || host.ends_with(".localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| !rivet_accounts::net::public(ip));
+    (local && !private).then_some("The server reaches MCP servers on the internet only. Its owner can allow ones on this network.")
+}
+
+fn private_allowed() -> bool {
+    std::env::var(PRIVATE_ENV).is_ok_and(|v| v.trim() == "1")
+}
+
+/// How the server reaches an MCP server's sign-in: the public internet only, unless the owner
+/// allows this network for integrations. Activepieces, which runs beside the server, is reached
+/// where the owner put it.
+fn sign_in_fetch(method: &str, url: &str, headers: &[(&str, &str)], body: Option<&str>) -> Result<rivet_accounts::http::Resp, String> {
+    let beside = activepieces_url().is_some_and(|ap| rivet_accounts::net::origin(&ap).is_some_and(|o| rivet_accounts::net::origin(url).as_deref() == Some(o.as_str())));
+    if private_allowed() || beside { signin::web(method, url, headers, body) } else { signin::web_public(method, url, headers, body) }
+}
+
 pub fn activepieces_url() -> Option<String> {
     activepieces::address(&std::env::var(ACTIVEPIECES_ENV).unwrap_or_default())
 }
@@ -78,16 +107,16 @@ pub struct Sealer([u8; 32]);
 impl Sealer {
     /// From `BURROW_BUBBLE_SECRET_KEY`, when it's set to something long enough to be a secret.
     pub fn from_env() -> Option<Sealer> {
-        std::env::var(KEY_ENV).ok().map(|k| k.trim().to_string()).filter(|k| k.len() >= 16).map(|k| Sealer::new(&k))
+        crate::secrets::secret_key().map(str::trim).filter(|k| k.len() >= 16).map(Sealer::new)
     }
 
     /// Why integration keys are off, for the log at start; None when they're on. The server
     /// never makes a key of its own, which would change from one start to the next.
     pub fn off_reason() -> Option<&'static str> {
-        match std::env::var(KEY_ENV).map(|k| k.trim().len()) {
-            Ok(n) if n >= 16 => None,
-            Ok(0) | Err(_) => Some("BURROW_BUBBLE_SECRET_KEY isn't set, so integration keys are off: integrations that need a key can't be added until it is. Set it to a long random string, and keep it the same."),
-            Ok(_) => Some("BURROW_BUBBLE_SECRET_KEY is shorter than 16 characters, so integration keys are off until it's longer."),
+        match crate::secrets::secret_key().map_or(0, |k| k.trim().len()) {
+            n if n >= 16 => None,
+            0 => Some("BURROW_BUBBLE_SECRET_KEY isn't set, so integration keys are off: integrations that need a key can't be added until it is. Set it to a long random string, and keep it the same."),
+            _ => Some("BURROW_BUBBLE_SECRET_KEY is shorter than 16 characters, so integration keys are off until it's longer."),
         }
     }
 
@@ -196,6 +225,41 @@ pub struct Paths {
     socket: PathBuf,
     keys: PathBuf,
     sealer: Option<Sealer>,
+    passes: Passes,
+}
+
+/// Each Rivet's pass at the instance's socket, by Rivet, made once a server run. A tool server
+/// shows its Rivet's, read from a file in that Rivet's own engine folder, and is answered as
+/// that Rivet whatever it claims.
+#[derive(Clone, Default)]
+pub struct Passes(Arc<Mutex<BTreeMap<String, String>>>);
+
+impl Passes {
+    pub(crate) fn of(&self, rivet: &str) -> String {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        all.entry(rivet.to_string())
+            .or_insert_with(|| {
+                let mut b = [0u8; 32];
+                SystemRandom::new().fill(&mut b).expect("the system's random numbers");
+                b.iter().map(|x| format!("{x:02x}")).collect()
+            })
+            .clone()
+    }
+
+    fn rivet(&self, pass: &str) -> Option<String> {
+        let all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let same = |a: &[u8], b: &[u8]| a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0;
+        all.iter().find(|(_, p)| same(p.as_bytes(), pass.as_bytes())).map(|(r, _)| r.clone())
+    }
+}
+
+/// Whether the Rivet's tool server may have the key of the integration `id`: its own
+/// integrations', 1Password's when one of them reads its key from there, and the person's own
+/// Composio's when one of them is an app connected under it.
+fn key_for(list: &[Integration], rivet: &str, id: &str) -> bool {
+    let Some(i) = list.iter().find(|i| i.id == id) else { return false };
+    let mine: Vec<&Integration> = list.iter().filter(|i| i.for_rivet(rivet)).collect();
+    mine.iter().any(|m| m.id == id) || (i.source == onepassword::SOURCE && mine.iter().any(|m| !m.key_ref.is_empty())) || (i.source == composio::SOURCE && !i.account.is_empty() && mine.iter().any(|m| m.source == composio::APP_SOURCE))
 }
 
 /// The sources a Rivet on the server can use: an MCP server at an address, 1Password, Composio
@@ -228,6 +292,7 @@ pub struct Held {
     pub socket: PathBuf,
     sealer: Option<Sealer>,
     _listener: Option<Listener>,
+    passes: Passes,
     asks: Option<std::sync::mpsc::Receiver<Pending>>,
     /// Asks waiting for the person, by the id their event carries.
     pending: HashMap<String, Pending>,
@@ -239,17 +304,22 @@ impl Held {
     /// answered for here ([crate::composio::Here::answers]); its key is never answered.
     pub fn open(dir: &Path, data: &Path, sealer: Option<Sealer>, composio: Option<&Arc<crate::composio::Here>>, wake: impl Fn() + Send + Sync + 'static) -> Held {
         let (records, keys, socket) = (data.join("integrations"), dir.join("integration-keys"), dir.join("asks.sock"));
+        let passes = Passes::default();
         let answers: rivet_integrations::ask::Keys = {
-            let (keys, sealer) = (keys.clone(), sealer.clone());
-            Arc::new(move |id: &str| fresh_key(&keys, sealer.as_ref()?, id, &signin::web))
+            let (keys, sealer, records) = (keys.clone(), sealer.clone(), records.clone());
+            Arc::new(move |rivet: &str, id: &str| key_for(&record::load(&records), rivet, id).then(|| fresh_key(&keys, sealer.as_ref()?, id, &sign_in_fetch)).flatten())
+        };
+        let known: rivet_integrations::ask::Passes = {
+            let passes = passes.clone();
+            Arc::new(move |p: &str| passes.rivet(p))
         };
         let apps = composio.map(|c| c.answers(dir, &records));
         if let Some(why) = key_problem(&keys, sealer.as_ref()) {
             eprintln!("Burrow Bubble: {}: {why}", dir.display());
         }
-        let mut listener = Listener::bind_serving(&socket, wake, Some(answers), apps).map_err(|e| eprintln!("Burrow Bubble: integrations can't ask before a change: {e}")).ok();
+        let mut listener = Listener::bind_serving(&socket, wake, Some(answers), apps, Some(known)).map_err(|e| eprintln!("Burrow Bubble: integrations can't ask before a change: {e}")).ok();
         let asks = listener.as_mut().map(|l| std::mem::replace(&mut l.asks, std::sync::mpsc::channel().1));
-        Held { dir: dir.to_path_buf(), records, keys, socket, sealer, _listener: listener, asks, pending: HashMap::new() }
+        Held { dir: dir.to_path_buf(), records, keys, socket, sealer, _listener: listener, passes, asks, pending: HashMap::new() }
     }
 
     pub fn list(&self) -> Vec<Integration> {
@@ -301,9 +371,15 @@ impl Held {
         write_sealed(&self.keys, &BTreeMap::new()).map_err(|e| Error::Internal(format!("forgetting the keys: {e}")))
     }
 
+    /// The door to the instance's socket as the Rivet's tool server knocks: with its pass.
+    #[cfg(test)]
+    pub(crate) fn door(&self, rivet: &str) -> rivet_integrations::ask::Door {
+        rivet_integrations::ask::Door::new(self.socket.clone(), Some(self.passes.of(rivet)))
+    }
+
     /// Where the records, the socket and the keys are, for the instance's jobs.
     pub fn paths(&self) -> Paths {
-        Paths { records: self.records.clone(), socket: self.socket.clone(), keys: self.keys.clone(), sealer: self.sealer.clone() }
+        Paths { records: self.records.clone(), socket: self.socket.clone(), keys: self.keys.clone(), sealer: self.sealer.clone(), passes: self.passes.clone() }
     }
 
     /// Asks that arrived since the last look, as events, each with an id to answer it by.
@@ -339,8 +415,9 @@ impl Paths {
 }
 
 /// The tool server for a Rivet's provider, when it has an integration that runs here:
-/// `burrow-bubble integration-mcp RIVET SOCKET RECORDS STAMP`, and what the Rivet is told about it.
-pub fn for_rivet(paths: &Paths, rivet: &str) -> (Option<rivet_engine::Tools>, String) {
+/// `burrow-bubble integration-mcp RIVET SOCKET RECORDS STAMP PASS`, and what the Rivet is told
+/// about it. PASS is a file in the Rivet's engine folder `home` holding its pass at the socket.
+pub fn for_rivet(paths: &Paths, rivet: &str, home: &Path) -> (Option<rivet_engine::Tools>, String) {
     let (records, socket) = (&paths.records, &paths.socket);
     let list: Vec<Integration> = record::load(records).into_iter().filter(runs_here).collect();
     let mut line = rivet_integrations::system_line(&list, rivet);
@@ -350,22 +427,39 @@ pub fn for_rivet(paths: &Paths, rivet: &str) -> (Option<rivet_engine::Tools>, St
     if !list.iter().any(|i| i.for_rivet(rivet)) {
         return (None, line);
     }
+    let pass = home.join(PASS_FILE);
+    if let Err(e) = crate::store::make_private_dir(home).and_then(|_| write_private(&pass, paths.passes.of(rivet).as_bytes()).map_err(|e| e.to_string())) {
+        eprintln!("Burrow Bubble: {rivet}'s integrations can't start: {e}");
+        return (None, line);
+    }
     let tools = std::env::current_exe().ok().map(|program| {
-        let args = vec!["integration-mcp".into(), rivet.to_string(), socket.display().to_string(), records.display().to_string(), record::stamp(&list, rivet)];
+        let args = vec!["integration-mcp".into(), rivet.to_string(), socket.display().to_string(), records.display().to_string(), record::stamp(&list, rivet), pass.display().to_string()];
         rivet_engine::Tools { name: rivet_integrations::NAME.into(), program, args }
     });
     (tools, line)
 }
 
-/// `burrow-bubble integration-mcp RIVET SOCKET RECORDS [STAMP]`: the tool server a Rivet's
+/// Where a Rivet's pass at the instance's socket is kept, in its engine folder.
+const PASS_FILE: &str = "integration-pass";
+
+/// Writes a file only this server's user can read.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?.write_all(bytes)
+}
+
+/// `burrow-bubble integration-mcp RIVET SOCKET RECORDS [STAMP] [PASS]`: the tool server a Rivet's
 /// provider starts. Keys and asks go over the instance's socket, and so do the apps connected
 /// under the server's Composio key, whose session and key stay in the server; STAMP only makes
-/// the provider start again when the integrations change.
+/// the provider start again when the integrations change, and PASS is the file with the pass
+/// the socket answers it by.
 pub fn serve_tools(args: &[String]) -> Result<(), String> {
     let (Some(rivet), Some(socket), Some(records)) = (args.first(), args.get(1), args.get(2)) else {
         return Err("integration-mcp needs a Rivet, the instance's socket and its integrations file.".into());
     };
-    let socket = PathBuf::from(socket);
+    let pass = args.get(4).and_then(|f| std::fs::read_to_string(f).ok()).map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    let socket = rivet_integrations::ask::Door::new(PathBuf::from(socket), pass);
     let all = served_here(record::load(Path::new(records)));
     let secrets = Box::new(rivet_integrations::secrets::Socket(socket.clone()));
     let via = rivet_integrations::serve::apps_over(socket.clone(), rivet);
@@ -456,8 +550,10 @@ async fn add(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>
     if name.is_empty() {
         return Err(Error::BadRequest("Give it a name.".into()));
     }
-    if e.engine == "mcp" && !address.starts_with("https://") {
-        return Err(Error::BadRequest("The address starts with https://.".into()));
+    if e.engine == "mcp"
+        && let Some(why) = address_problem(&address, private_allowed())
+    {
+        return Err(Error::BadRequest(why.into()));
     }
     let added = i
         .call(move |p, _| {
@@ -574,7 +670,14 @@ async fn import(State(app): State<App>, headers: HeaderMap, Json(body): Json<Val
                     continue;
                 }
                 // Apps connected through a computer's own Composio are that project's, not the server's.
-                if !runs_here(&x) || x.source == composio::APP_SOURCE {
+                // An MCP server is held to what adding one here allows, and Activepieces is the
+                // server's own.
+                let reachable = match x.source.as_str() {
+                    "mcp" => address_problem(&x.address, private_allowed()).is_none(),
+                    activepieces::SOURCE => activepieces_url().is_some_and(|url| x.address == activepieces::mcp_address(&url)),
+                    _ => true,
+                };
+                if !runs_here(&x) || x.source == composio::APP_SOURCE || !reachable {
                     skipped.push(x.name.clone());
                     continue;
                 }
@@ -649,8 +752,8 @@ async fn sign_in(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPat
     let challenge = b64url(ring::digest::digest(&ring::digest::SHA256, verifier.as_bytes()).as_ref());
     let (name, address, back) = (x.name.clone(), x.address.clone(), redirect.clone());
     let (server, client) = tokio::task::spawn_blocking(move || {
-        let server = signin::discover(&name, &address, &signin::web)?;
-        let client = signin::register(&name, &server, &back, &signin::web)?;
+        let server = signin::discover(&name, &address, &sign_in_fetch)?;
+        let client = signin::register(&name, &server, &back, &sign_in_fetch)?;
         Ok::<_, String>((server, client))
     })
     .await
@@ -669,21 +772,26 @@ async fn sign_in(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPat
 /// page, with what went wrong when something did.
 async fn signed_in(axum::extract::RawQuery(raw): axum::extract::RawQuery) -> axum::response::Redirect {
     let q: HashMap<String, String> = ["state", "code", "error", "error_description"].into_iter().filter_map(|k| Some((k.to_string(), crate::riveting::decoded(&raw, k)?))).collect();
-    let back = |said: &str| axum::response::Redirect::to(&format!("/#integrations{}", if said.is_empty() { String::new() } else { format!("={}", rivet_accounts::oauth::encode(said)) }));
+    // The page is told what happened by a word it has its own sentence for, never by text in
+    // the address, which anyone could make a link with; the details go to the log.
+    let back = |said: &str| axum::response::Redirect::to(&format!("/#integrations{}", if said.is_empty() { String::new() } else { format!("={said}") }));
+    let failed = |why: &str| {
+        eprintln!("Burrow Bubble: an integration's sign-in didn't finish: {}", why.lines().next().unwrap_or_default());
+        back("failed")
+    };
     let state = q.get("state").cloned().unwrap_or_default();
     let started = STARTED.lock().unwrap_or_else(|e| e.into_inner()).remove(&state).filter(|s| crate::http::now() - s.at < SIGN_IN_WAIT);
-    let Some(s) = started else { return back("That sign-in ran out or was already used. Sign in again.") };
+    let Some(s) = started else { return back("expired") };
     if let Some(e) = q.get("error") {
-        let why = q.get("error_description").unwrap_or(e);
-        return back(&format!("{} didn't sign in: {}", s.name, why.lines().next().unwrap_or(e)));
+        return failed(&format!("{}: {}", s.name, q.get("error_description").unwrap_or(e)));
     }
     let code = q.get("code").cloned().unwrap_or_default();
     let Started { instance, id, name, server, client, redirect, verifier, .. } = s;
-    let got = tokio::task::spawn_blocking(move || signin::exchange(&name, &server, (&client.0, &client.1), &redirect, &code, &verifier, &signin::web)).await;
+    let got = tokio::task::spawn_blocking(move || signin::exchange(&name, &server, (&client.0, &client.1), &redirect, &code, &verifier, &sign_in_fetch)).await;
     let grant = match got {
         Ok(Ok(g)) => g,
-        Ok(Err(e)) => return back(&e),
-        Err(e) => return back(&e.to_string()),
+        Ok(Err(e)) => return failed(&e),
+        Err(e) => return failed(&e.to_string()),
     };
     let kept = instance
         .call(move |p, _| {
@@ -695,9 +803,9 @@ async fn signed_in(axum::extract::RawQuery(raw): axum::extract::RawQuery) -> axu
         .await;
     match kept {
         Ok(_) => back(""),
-        Err(Error::NotFound) => back("That integration was removed while you signed in."),
-        Err(Error::Conflict(m) | Error::BadRequest(m) | Error::Internal(m)) => back(&m),
-        Err(_) => back("The sign-in couldn't be kept. Try again."),
+        Err(Error::NotFound) => back("removed"),
+        Err(Error::Conflict(m) | Error::BadRequest(m) | Error::Internal(m)) => failed(&m),
+        Err(_) => back("failed"),
     }
 }
 
@@ -717,6 +825,27 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_comes_back_to_the_page_with_a_word_never_with_words_from_the_address() {
+        let (addr, _, _) = crate::http::tests::start_in("integrations-back");
+        let (status, head, _) = crate::http::tests::call(&addr, "GET", "/api/v1/integrations/signed-in?state=made-up&error=x&error_description=Your%20account%20is%20locked.%20Call%20us", &[], None);
+        assert_eq!(status, 303);
+        assert!(head.contains("location: /#integrations=expired\r") && !head.contains("locked"), "{head}");
+    }
+
+    #[test]
+    fn an_mcp_server_on_this_machine_or_network_is_refused_unless_the_owner_allows_it() {
+        assert_eq!(address_problem("https://mcp.linear.app/mcp", false), None);
+        for bad in ["http://mcp.linear.app/mcp", "file:///etc/passwd"] {
+            assert_eq!(address_problem(bad, true), Some("The address starts with https://."), "{bad}");
+        }
+        for here in ["https://localhost:8080/mcp", "https://127.0.0.1/mcp", "https://[::1]/mcp", "https://169.254.169.254/latest", "https://192.168.1.5/mcp", "https://10.0.0.2/mcp", "https://api.localhost/mcp"] {
+            assert!(address_problem(here, false).is_some(), "{here}");
+            assert_eq!(address_problem(here, true), None, "the owner can allow {here}");
+        }
+        assert!(address_problem("https://user@example.org/mcp", true).is_some(), "no name and password in it");
+    }
+
+    #[test]
     fn keys_reach_the_tool_server_over_the_socket_and_nowhere_else() {
         let dir = std::env::temp_dir().join(format!("burrow-bubble-integrations-{}", std::process::id()));
         let data = dir.join("riveting");
@@ -724,20 +853,34 @@ mod tests {
         let h = Held::open(&dir, &data, Some(Sealer::new("a server secret that is long enough")), None, || {});
         let gh = Integration { id: "github".into(), name: "GitHub".into(), entry: "github".into(), source: "mcp".into(), address: "https://example.org/mcp".into(), ..Default::default() };
         let linear = Integration { id: "linear".into(), name: "Linear".into(), entry: "linear".into(), source: "mcp".into(), address: "https://mcp.linear.app/mcp".into(), ..Default::default() };
-        h.save(&[gh, linear]).unwrap();
+        let stripe = Integration { id: "stripe".into(), name: "Stripe".into(), entry: "stripe".into(), source: "mcp".into(), address: "https://example.org/stripe".into(), who: Who::Rivets, rivets: vec!["ada".into()], ..Default::default() };
+        h.save(&[gh, linear, stripe]).unwrap();
         h.set_key("github", "ghp_sample-not-a-key").unwrap();
+        h.set_key("stripe", "sk_sample-not-a-key").unwrap();
         assert!(!std::fs::read_to_string(dir.join("integration-keys")).unwrap().contains("ghp_sample"));
-        assert_eq!(rivet_integrations::ask::key(&h.socket, "github").as_deref(), Some("ghp_sample-not-a-key"));
-        assert_eq!(rivet_integrations::ask::key(&h.socket, "linear"), None);
+        let key = |door: &rivet_integrations::ask::Door, id: &str| rivet_integrations::ask::key_at(door, id);
+        assert_eq!(key(&h.door("nova"), "github").as_deref(), Some("ghp_sample-not-a-key"));
+        assert_eq!(key(&h.door("nova"), "linear"), None);
+        assert_eq!(key(&h.door("nova"), "stripe"), None, "Stripe is Ada's, so Nova's tool server never gets its key");
+        assert_eq!(key(&h.door("ada"), "stripe").as_deref(), Some("sk_sample-not-a-key"));
+        assert_eq!(rivet_integrations::ask::key(&h.socket, "github"), None, "a caller with no pass gets nothing");
+        assert_eq!(key(&rivet_integrations::ask::Door::new(h.socket.clone(), Some("0".repeat(64))), "github"), None, "nor one with a pass the server didn't give out");
         assert!(!std::fs::read_to_string(data.join("integrations")).unwrap().contains("ghp_sample"), "the records have no key");
-        let (t, line) = for_rivet(&h.paths(), "nova");
-        assert_eq!(t.unwrap().args[0], "integration-mcp");
+        let home = dir.join("engines/nova");
+        let (t, line) = for_rivet(&h.paths(), "nova", &home);
+        let args = t.unwrap().args;
+        assert_eq!(args[0], "integration-mcp");
+        let pass = std::fs::read_to_string(&args[5]).unwrap();
+        assert!(args[5].starts_with(home.to_str().unwrap()) && !args.contains(&pass), "the pass is in Nova's own engine folder, never in the arguments");
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&args[5]).unwrap().permissions()) & 0o777, 0o600);
+        assert_eq!(key(&rivet_integrations::ask::Door::new(h.socket.clone(), Some(pass)), "github").as_deref(), Some("ghp_sample-not-a-key"), "and opens Nova's keys");
         assert!(line.contains("through their tools: GitHub."), "Linear signs in, so it's a computer's for now: {line}");
         let listed = listing(&h, Value::Null);
         assert_eq!(listed["added"][0]["key"], true);
         assert!(!listed.to_string().contains("ghp_sample"), "a key is never sent back");
         h.set_key("github", "").unwrap();
-        assert_eq!(rivet_integrations::ask::key(&h.socket, "github"), None);
+        h.set_key("stripe", "").unwrap();
+        assert_eq!(key(&h.door("nova"), "github"), None);
         assert_eq!(std::fs::read_to_string(dir.join("integration-keys")).unwrap(), "", "with no keys left, nothing is kept");
         drop(h);
         std::fs::remove_dir_all(dir).unwrap();
@@ -757,7 +900,7 @@ mod tests {
         let h = Held::open(&dir, &data, Some(Sealer::new("a second server secret")), None, || {});
         assert_eq!(h.problem(), Some(KEY_CHANGED));
         assert_eq!(listing(&h, Value::Null)["key_problem"], KEY_CHANGED);
-        assert!(for_rivet(&h.paths(), "nova").1.contains("BURROW_BUBBLE_SECRET_KEY has changed"), "the Rivet can tell the person why a tool failed");
+        assert!(for_rivet(&h.paths(), "nova", &dir.join("engines/nova")).1.contains("BURROW_BUBBLE_SECRET_KEY has changed"), "the Rivet can tell the person why a tool failed");
         assert!(matches!(h.set_key("github", "x"), Err(Error::Conflict(m)) if m == KEY_CHANGED), "a new key isn't mixed in with ones that can't be opened");
         drop(h);
 
@@ -769,7 +912,7 @@ mod tests {
         h.forget_keys().unwrap();
         assert_eq!(h.problem(), None);
         h.set_key("github", "ghp_sample-not-a-key").unwrap();
-        assert_eq!(rivet_integrations::ask::key(&h.socket, "github").as_deref(), Some("ghp_sample-not-a-key"));
+        assert_eq!(rivet_integrations::ask::key_at(&h.door("nova"), "github").as_deref(), Some("ghp_sample-not-a-key"));
         drop(h);
         std::fs::remove_dir_all(dir).unwrap();
     }

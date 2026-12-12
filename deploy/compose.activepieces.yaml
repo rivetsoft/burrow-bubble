@@ -18,7 +18,8 @@ services:
       # The biggest file a message to a Rivet may carry, in MB.
       - BURROW_BUBBLE_ATTACHMENT_MB=${BURROW_BUBBLE_ATTACHMENT_MB:-${RIVET_CLOUD_ATTACHMENT_MB:-25}}
       # Coolify's proxy stands in front, so a client's address is read from X-Forwarded-For.
-      # Wrong pairing codes lock out that address, not everyone.
+      # Wrong pairing codes lock out that address, not everyone. The server trusts that header
+      # from this many proxies, so with its port reached directly, no proxy in front, set it to 0.
       - BURROW_BUBBLE_TRUSTED_PROXIES=${BURROW_BUBBLE_TRUSTED_PROXIES:-${RIVET_CLOUD_TRUSTED_PROXIES:-1}}
       # The key integration keys are encrypted with, kept out of the volume. Coolify makes one
       # and keeps it; without Coolify, set BURROW_BUBBLE_SECRET_KEY to a long random string and
@@ -36,6 +37,11 @@ services:
       - BURROW_BUBBLE_ACTIVEPIECES_URL=${ACTIVEPIECES_URL:-${SERVICE_URL_ACTIVEPIECES:-}}
     volumes:
       - rivet-cloud-data:/data
+    # It runs as its own user and needs no Linux capabilities, nor anything that gains privileges.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     # A ceiling, so the server can never take a host's memory or processors from what else runs
     # there. The Rivets' engines run inside it, each claude, codex or grok taking a few hundred
     # MB while it's open, so 2G fits a few Rivets at once. Set BURROW_BUBBLE_MEMORY and

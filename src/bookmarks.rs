@@ -34,9 +34,6 @@ const MAX_CHANGES: usize = 20_000;
 const MAX_VALUE: usize = 4096;
 /// How far ahead of the server's clock a device's may be, in milliseconds.
 const AHEAD: u64 = 60_000;
-/// The start page's own policy: its style and script are inline, and nothing loads from
-/// elsewhere. Only the search box leaves, for the search engine.
-const POLICY: &str = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action *; frame-ancestors 'none'";
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -97,7 +94,7 @@ fn latest_clock(db: &Connection, instance: &str) -> Result<String, Error> {
 fn change_of(v: &Value, now_ms: u64) -> Option<Change> {
     let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     let (record, field, value, clock) = (text("record")?, text("field")?, text("value")?, text("clock")?);
-    if !sync::allowed(&record, &field) || value.len() > MAX_VALUE || value.contains(['\n', '\r']) {
+    if !sync::allowed(&record, &field) || value.len() > MAX_VALUE || value.chars().any(char::is_control) {
         return None;
     }
     let mut c = Clock::parse(&clock).filter(|c| !c.device.is_empty() && c.device.len() <= 64)?;
@@ -146,6 +143,19 @@ pub(crate) fn take(cloud: &Cloud, instance: &str, changes: &[Change]) -> Result<
     Ok(taken)
 }
 
+/// What a sync's changes add, in bytes, as the person's storage counts them: only those the
+/// server will take, so a device sending what's already here isn't refused when the person is full.
+fn incoming(db: &Connection, instance: &str, changes: &[Change]) -> u64 {
+    changes
+        .iter()
+        .filter(|c| {
+            let current: Option<String> = db.query_row("SELECT clock FROM bookmark_fields WHERE instance = ?1 AND record = ?2 AND field = ?3", params![instance, c.record, c.field], |r| r.get(0)).ok();
+            !current.is_some_and(|cur| c.clock <= cur)
+        })
+        .map(|c| (c.record.len() + c.field.len() + c.value.len() + c.clock.len()) as u64)
+        .sum()
+}
+
 /// Takes a device's changes and answers with every field changed since its last sync.
 async fn sync_with(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
     let who = session(&app.cloud, &headers)?;
@@ -153,6 +163,10 @@ async fn sync_with(State(app): State<App>, headers: HeaderMap, Json(body): Json<
     let changes = changes_in(&body)?;
     let since = body.get("since").and_then(Value::as_i64).unwrap_or(0);
     let cloud = lock_cloud(&app.cloud);
+    let adds = incoming(cloud.db(), &instance, &changes);
+    if adds > 0 {
+        cloud.has_room_for(&instance, adds)?;
+    }
     let taken = take(&cloud, &instance, &changes)?;
     let db = cloud.db();
     let mut stmt = db.prepare("SELECT record, field, value, clock FROM bookmark_fields WHERE instance = ?1 AND version > ?2 ORDER BY version")?;
@@ -189,7 +203,7 @@ async fn shared_sync(State(app): State<App>, headers: HeaderMap, Path(share): Pa
                 return Err(Error::Forbidden("Only the links in the group shared with you can be changed here.".into()));
             }
         }
-        cloud.has_room(&g.instance).map_err(|_| Error::Forbidden(format!("{}'s Burrow Bubble is full, so nothing more fits in what they share. Ask them to make room.", g.by)))?;
+        cloud.has_room_for(&g.instance, incoming(cloud.db(), &g.instance, &changes)).map_err(|_| Error::Forbidden(format!("{}'s Burrow Bubble is full, so nothing more fits in what they share. Ask them to make room.", g.by)))?;
         taken = take(&cloud, &g.instance, &changes)?;
     }
     let db = cloud.db();
@@ -232,7 +246,7 @@ fn page(book: &Book, stamp: &str, stamp_url: &str, uri: &Uri) -> Response {
     let none = |_: usize, _: usize, _: &rivet_marks::Link| None;
     let o = rivet_marks::page::Options { title: "Start", search: "https://duckduckgo.com/?q=%s", new_tab: false, favorites_first: false, stamp, stamp_url, favicon: "/app/icon.svg", icon: &none };
     let html = rivet_marks::page::page(book, &look, &o);
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, POLICY), (header::REFERRER_POLICY, "no-referrer"), (header::X_FRAME_OPTIONS, "DENY")], html).into_response()
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, rivet_marks::page::policy()), (header::REFERRER_POLICY, "no-referrer"), (header::X_FRAME_OPTIONS, "DENY")], html).into_response()
 }
 
 fn stamp_text(stamp: String) -> Response {
@@ -436,6 +450,8 @@ mod tests {
             json!({ "record": "../x", "field": "name", "value": "x", "clock": "0000000000001.0000.a" }),
             json!({ "record": "l:x", "field": "name", "value": "x", "clock": "soon" }),
             json!({ "record": "l:x", "field": "name", "value": "two\nlines", "clock": "0000000000001.0000.a" }),
+            json!({ "record": "l:x", "field": "url", "value": "java\tscript:alert(1)", "clock": "0000000000001.0000.a" }),
+            json!({ "record": "l:x", "field": "url", "value": "\u{1}javascript:alert(1)", "clock": "0000000000001.0000.a" }),
         ] {
             assert_eq!(call(&addr, "POST", "/api/v1/bookmarks/changes", &[("Authorization", &auth)], Some(json!({ "since": 0, "changes": [bad] }))).0, 400);
         }
@@ -455,8 +471,9 @@ mod tests {
         let (status, head, html) = get(&addr, "/start", Some(&auth));
         assert_eq!(status, 200);
         assert!(head.to_ascii_lowercase().contains("content-security-policy: default-src 'none'"));
-        assert!(html.contains("Mail") && html.contains("&lt;b&gt;Docs&lt;/b&gt;") && !html.contains("<b>Docs") && html.contains("href=\"#\""), "{html}");
-        assert!(html.contains("STAMP_URL=\"/start/stamp\"") && !html.contains("src=\"http"));
+        assert!(head.contains("script-src 'sha256-") && !head.contains("script-src 'unsafe-inline'"), "{head}");
+        assert!(html.contains("Mail") && html.contains("&lt;b&gt;Docs&lt;/b&gt;") && !html.contains("<b>Docs") && html.contains("href=\"#\"") && !html.contains("href=\"javascript"), "{html}");
+        assert!(html.contains("data-stamp-url=\"/start/stamp\"") && !html.contains("src=\"http"));
         assert!(get(&addr, "/start?look=retro", Some(&auth)).2.contains("data-style=\"retro\""));
         let (status, head, _) = get(&addr, "/start", None);
         assert!(status == 303 && head.contains("location: /"), "{head}");
@@ -481,7 +498,7 @@ mod tests {
         let (_, _, listed) = call(&addr, "GET", "/api/v1/start-links", &[("Authorization", &auth)], None);
         assert!(!listed.to_string().contains(path.trim_start_matches("/start/")), "the link is shown once");
         let (status, _, html) = get(&addr, &path, None);
-        assert!(status == 200 && html.contains("Mail") && html.contains(&format!("STAMP_URL=\"{path}/stamp\"")));
+        assert!(status == 200 && html.contains("Mail") && html.contains(&format!("data-stamp-url=\"{path}/stamp\"")));
         assert_eq!(get(&addr, &format!("{path}/stamp"), None).0, 200);
         assert_eq!(call(&addr, "POST", "/api/v1/bookmarks/changes", &[("Authorization", &format!("Bearer {}", path.trim_start_matches("/start/")))], Some(json!({ "changes": [] }))).0, 401, "a start link can't sync");
         assert_eq!(get(&addr, "/start/0000", None).0, 404);
@@ -622,9 +639,14 @@ mod tests {
         assert_eq!(s, 403);
         assert!(back["error"].as_str().unwrap().contains("Kim's Burrow Bubble is full"), "{back}");
 
-        // Aaron leaves it: gone at once, Kim's group as it was.
+        // Aaron leaves it: gone at once, Kim's group as it was. Kim makes room first, as her own
+        // sync adds fields too.
         assert_eq!(call(&addr, "DELETE", &format!("/api/v1/shares/{id}"), &[("Authorization", &aaron)], None).0, 204);
         assert_eq!(send(&addr, &aaron, &id, vec![]).0, 404);
+        for i in std::fs::read_dir(data.join("instances")).unwrap().flatten() {
+            std::fs::remove_file(i.path().join("filler")).unwrap();
+            crate::people::remeasure(&i.file_name().to_string_lossy());
+        }
         k.sync(&addr, &kim, NOW + 2000);
         assert_eq!(k.book.groups[0].links.len(), 3);
 

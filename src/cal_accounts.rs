@@ -20,7 +20,7 @@ use rivet_accounts::oauth::{self, Client, Provider, Service};
 use rivet_cal::Store;
 use rivet_cal::caldav::{self, Account};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +32,11 @@ const BACKOFF_START: i64 = 5 * 60;
 const BACKOFF_CAP: i64 = 6 * 60 * 60;
 /// A sign-in started in the browser is forgotten after this long.
 const PENDING_FOR: i64 = 10 * 60;
+
+/// Set to 1, CalDAV accounts may be on private addresses: a Radicale on the owner's own network.
+/// Off, the server reaches only public addresses for them, so an account can't point it at
+/// itself, the machine it runs on or anything else behind it.
+pub const PRIVATE_ENV: &str = "BURROW_BUBBLE_CALDAV_PRIVATE";
 
 const NO_KEY: &str = "This server has no BURROW_BUBBLE_SECRET_KEY of 16 characters or more, so it can't keep account sign-ins. Its owner can set one, then move the account again.";
 
@@ -148,9 +153,12 @@ fn sealer_of() -> Result<Sealer, Error> {
     Sealer::from_env().ok_or_else(|| Error::BadRequest(NO_KEY.into()))
 }
 
-fn instance_of(cloud: &crate::auth::Cloud, who: &crate::auth::Session) -> Result<(PathBuf, String), Error> {
+/// The person's instance folder and id. The server's lock is held only to read where the data
+/// is, so a slow account's sync never holds up anyone else.
+fn instance_of(app: &App, who: &crate::auth::Session) -> Result<(PathBuf, String), Error> {
     let id = who.instance.clone().ok_or(Error::NotFound)?;
-    Ok((store::instance_dir(&cloud.data, &id), id))
+    let data = http::lock_cloud(&app.cloud).data.clone();
+    Ok((store::instance_dir(&data, &id), id))
 }
 
 fn json_of(a: &Rec) -> Value {
@@ -169,8 +177,7 @@ fn json_of(a: &Rec) -> Value {
 
 async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
     let who = http::session(&app.cloud, &headers)?;
-    let cloud = http::lock_cloud(&app.cloud);
-    let (dir, _) = instance_of(&cloud, &who)?;
+    let (dir, _) = instance_of(&app, &who)?;
     let accounts: Vec<Value> = load(&dir).iter().map(json_of).collect();
     let web = oauth::web_sign_in_block(Provider::Google, "");
     Ok(Json(json!({ "accounts": accounts, "sign_in": { "web": web.is_none(), "reason": web.unwrap_or(""), "redirect": format!("{}/api/v1/calendar/accounts/signed-in", crate::agents::origin(&headers)) } })))
@@ -205,14 +212,24 @@ fn account_of(a: &Rec) -> Account {
     Account { id: a.id.clone(), url: a.url.clone(), user: a.user.clone(), name: a.name.clone(), provider: Provider::from_key(&a.kind), client: a.client.clone(), cloud: false }
 }
 
+/// Where the server's requests for calendar accounts may go: public addresses, or anywhere when
+/// the owner allows private ones.
+fn reach() -> fn(std::net::IpAddr) -> bool {
+    #[cfg(test)]
+    if tests::PRIVATE.with(std::cell::Cell::get) {
+        return rivet_accounts::net::anywhere;
+    }
+    if std::env::var(PRIVATE_ENV).is_ok_and(|v| v.trim() == "1") { rivet_accounts::net::anywhere } else { rivet_accounts::net::public }
+}
+
 fn login_of(a: &Rec, secret: &str, client_secret: &str, keep: impl FnOnce(&str)) -> Result<Login, String> {
     let Some(p) = Provider::from_key(&a.kind) else {
-        return Ok(Login { user: a.user.clone(), pass: secret.to_string(), token: String::new() });
+        return Ok(Login { user: a.user.clone(), pass: secret.to_string(), token: String::new(), reach: Some(reach()) });
     };
     let client =
         if a.client.is_empty() { p.builtin().ok_or_else(|| format!("This build has no {} client ID, so this account can't stay signed in here. Move it again from a build that has one, or use your own client.", p.name()))? } else { Client { id: a.client.clone(), secret: client_secret.to_string() } };
     let token = oauth::access_token(&format!("cloud:{}", a.id), p, &client, Service::Calendar, secret, keep)?;
-    Ok(Login { token, ..Default::default() })
+    Ok(Login { token, reach: Some(reach()), ..Default::default() })
 }
 
 fn calendars_dir(dir: &Path) -> PathBuf {
@@ -325,10 +342,19 @@ fn bring(rec: &mut Rec, dir: &Path, sealer: &Sealer, now: i64) -> Result<(), Str
 async fn adopt(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
     let who = http::session(&app.cloud, &headers)?;
     let sealer = sealer_of()?;
-    let cloud = http::lock_cloud(&app.cloud);
-    let (dir, _) = instance_of(&cloud, &who)?;
-    let kind = body.get("kind").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let rec = hold(&dir, &sealer, &Incoming { kind: &kind, name: body.get("name").and_then(Value::as_str).unwrap_or(""), user: body.get("user").and_then(Value::as_str).unwrap_or(""), url: body.get("url").and_then(Value::as_str).unwrap_or(""), client: body.get("client").and_then(Value::as_str).unwrap_or(""), secret: body.get("secret").and_then(Value::as_str).unwrap_or(""), client_secret: body.get("client_secret").and_then(Value::as_str).unwrap_or("") }, http::now()).map_err(Error::BadRequest)?;
+    let (dir, instance) = instance_of(&app, &who)?;
+    crate::people::room_for(&app.cloud, &instance, body.to_string().len() as u64)?;
+    // Finding the account's calendars and syncing them reaches its server, which can be slow, so
+    // it runs off the async workers and outside the server's lock.
+    let rec = tokio::task::spawn_blocking(move || {
+        let text = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let kind = text("kind").trim().to_string();
+        let (name, user, url, client, secret, client_secret) = (text("name"), text("user"), text("url"), text("client"), text("secret"), text("client_secret"));
+        hold(&dir, &sealer, &Incoming { kind: &kind, name: &name, user: &user, url: &url, client: &client, secret: &secret, client_secret: &client_secret }, http::now())
+    })
+    .await
+    .map_err(|e| Error::Internal(e.to_string()))?
+    .map_err(Error::BadRequest)?;
     Ok(Json(json_of(&rec)))
 }
 
@@ -341,16 +367,20 @@ async fn remove(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath
         return Err(Error::NotFound);
     }
     let who = http::session(&app.cloud, &headers)?;
-    let cloud = http::lock_cloud(&app.cloud);
-    let (dir, instance) = instance_of(&cloud, &who)?;
+    let (dir, instance) = instance_of(&app, &who)?;
     let list = load(&dir);
     if !list.iter().any(|a| a.id == id) {
         return Err(Error::NotFound);
     }
-    let trash = cloud.data.join("trash");
+    let trash = http::lock_cloud(&app.cloud).data.join("trash");
     store::make_private_dir(&trash).map_err(Error::Internal)?;
     let at = http::now();
-    for (n, folder) in linked(&dir, &id).iter().enumerate() {
+    let folders = linked(&dir, &id);
+    // Shares of the account's calendars end with them, so a calendar made later with the same
+    // name isn't shared by them.
+    let things: Vec<String> = folders.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
+    crate::dav::collections_gone(&app.cloud, &instance, "calendar", &things)?;
+    for (n, folder) in folders.iter().enumerate() {
         let _ = std::fs::rename(folder, trash.join(format!("{instance}-calendars-{id}-{n}-{at}")));
     }
     let list: Vec<Rec> = list.into_iter().filter(|a| a.id != id).collect();
@@ -502,18 +532,21 @@ impl Drop for SyncGuard {
     }
 }
 
-pub fn sync_due(data: &Path, now: i64) {
+pub fn sync_due(data: &Path, frozen: &HashSet<String>, now: i64) {
     if SYNCING.swap(true, Ordering::AcqRel) {
         return;
     }
     let _guard = SyncGuard;
     if let Some(sealer) = Sealer::from_env() {
-        for ent in std::fs::read_dir(data.join("instances")).into_iter().flatten().flatten() {
-            if accounts_path(&ent.path()).is_file() {
-                let _ = sync_instance(&ent.path(), &sealer, now);
-            }
+        for dir in with_accounts(data, frozen) {
+            let _ = sync_instance(&dir, &sealer, now);
         }
     }
+}
+
+/// The instances with calendar accounts, but those of people who were removed or left.
+fn with_accounts(data: &Path, frozen: &HashSet<String>) -> Vec<PathBuf> {
+    std::fs::read_dir(data.join("instances")).into_iter().flatten().flatten().filter(|e| !frozen.contains(&*e.file_name().to_string_lossy())).map(|e| e.path()).filter(|d| accounts_path(d).is_file()).collect()
 }
 
 /// Sync this instance's accounts now. The web Calendar's Sync Now calls it.
@@ -676,6 +709,49 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
+
+    thread_local! {
+        /// The stand-in servers here are on this machine, so these tests allow private addresses
+        /// unless one turns it off.
+        pub(super) static PRIVATE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    }
+
+    #[test]
+    fn a_frozen_instances_accounts_dont_sync() {
+        let data = std::env::temp_dir().join(format!("burrow-bubble-cal-frozen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        for (instance, accounts) in [("ada", true), ("kim", true), ("lee", false)] {
+            let dir = data.join("instances").join(instance);
+            std::fs::create_dir_all(&dir).unwrap();
+            if accounts {
+                std::fs::write(accounts_path(&dir), "[]").unwrap();
+            }
+        }
+        let mut all = with_accounts(&data, &HashSet::new());
+        all.sort();
+        assert_eq!(all, [data.join("instances/ada"), data.join("instances/kim")]);
+        assert_eq!(with_accounts(&data, &["kim".to_string()].into()), [data.join("instances/ada")]);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_caldav_account_cant_point_the_server_at_a_private_address() {
+        PRIVATE.with(|p| p.set(false));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-cal-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sealer = Sealer::new("a server secret that is long enough");
+        for url in [format!("http://{addr}/dav/"), format!("http://localhost:{}/dav/", addr.port()), "http://169.254.169.254/latest/meta-data/".into(), format!("gopher://{addr}/")] {
+            let rec = hold(&dir, &sealer, &Incoming { kind: "caldav", name: "Work", user: "sam", url: &url, client: "", secret: "pw", client_secret: "" }, 1_700_000_000).unwrap();
+            assert_eq!(rec.state, "error", "{url}");
+        }
+        assert!(listener.accept().is_err(), "nothing was asked of the private address");
+        assert!(load(&dir).iter().any(|a| a.detail.contains("private network")), "{:?}", load(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn backoff_grows_and_stops() {

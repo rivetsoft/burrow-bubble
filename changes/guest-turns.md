@@ -1,0 +1,1 @@
+- When someone you shared a room with writes in it, your Rivets answer with chat only: no integrations, calendars or computer, and none of their own memories, just the room's. To let them use their tools for that room's guests, tick Tools on the room's share in Preferences, Shares.

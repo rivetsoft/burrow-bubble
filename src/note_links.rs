@@ -174,12 +174,23 @@ impl Cloud {
         Ok(())
     }
 
-    /// The note a link opens, while it works.
+    /// The note a link opens, while it works: while the note is there and the person who shared
+    /// it is still on the server. Deleting a note or removing its person ends its link too; this
+    /// holds for links left from before they did.
     pub(crate) fn link_target(&self, token: &str, now: i64) -> Result<Option<Shared>, Error> {
         if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Ok(None);
         }
-        Ok(self.db().query_row("SELECT instance, vault, path FROM note_links WHERE token = ?1 AND (expires IS NULL OR expires > ?2)", params![token, now], |r| Ok(Shared { instance: r.get(0)?, vault: r.get(1)?, path: r.get(2)? })).optional()?)
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT l.instance, l.vault, l.path FROM note_links l JOIN people p ON p.id = l.by_person AND p.left_at IS NULL
+                 WHERE l.token = ?1 AND (l.expires IS NULL OR l.expires > ?2)
+                 AND EXISTS (SELECT 1 FROM note_files f WHERE f.instance = l.instance AND f.vault = l.vault AND f.path = l.path AND f.deleted = 0)",
+                params![token, now],
+                |r| Ok(Shared { instance: r.get(0)?, vault: r.get(1)?, path: r.get(2)? }),
+            )
+            .optional()?)
     }
 
     /// The notes of a vault shared by link now, by place, with each one's token.
@@ -188,6 +199,13 @@ impl Cloud {
         let rows = stmt.query_map(params![instance, vault, now], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
         Ok(rows)
     }
+}
+
+/// A note deleted from its vault: its link ends, so a note written later at the same place isn't
+/// shared by it.
+pub(crate) fn deleted(db: &rusqlite::Connection, instance: &str, vault: &str, path: &str) -> Result<(), Error> {
+    db.execute("DELETE FROM note_links WHERE instance = ?1 AND vault = ?2 AND path = ?3", params![instance, vault, path])?;
+    Ok(())
 }
 
 /// A note moved in its vault: its link goes with it.
@@ -558,9 +576,8 @@ impl Draw<'_> {
                 Inline::Text(t, st) => self.styled(&t, &st),
                 Inline::Tag(t) => self.out.push_str(&format!("<span class=\"tag\">#{}</span>", esc(&t))),
                 Inline::Link(label, url, st) => {
-                    let web = ["https://", "http://", "mailto:"].iter().any(|p| url.to_ascii_lowercase().starts_with(p));
-                    let href = if web {
-                        Some((url.clone(), true))
+                    let href = if let Some(web) = rivet_marks::page::safe_url(&url) {
+                        Some((web, true))
                     } else if let Some(name) = url.strip_prefix("[[").and_then(|u| u.strip_suffix("]]")) {
                         self.wiki(name).and_then(|p| self.note_page(&p)).map(|h| (h, false))
                     } else {
@@ -750,6 +767,31 @@ mod tests {
 
         assert_eq!(call(&addr, "DELETE", &format!("/api/v1/note-links/{}", link["id"].as_str().unwrap()), &ph, None).0, 204);
         assert_eq!(open(&addr, &page_path(&link)).0, 404);
+    }
+
+    #[test]
+    fn a_link_moves_with_its_note_and_ends_when_the_note_is_deleted() {
+        let (addr, code, _data) = start_in("note-links-deleted");
+        let aaron = owner(&addr, &code);
+        let auth = [("Authorization", aaron.as_str())];
+        call(&addr, "POST", "/api/v1/notes", &auth, Some(json!({ "name": "Notes" })));
+        put(&addr, &aaron, "Notes", "Today.md", b"# Today\n\nShared plans.\n");
+        let (_, _, link) = call(&addr, "POST", "/api/v1/note-links", &auth, Some(json!({ "vault": "Notes", "path": "Today.md" })));
+        assert_eq!(open(&addr, &page_path(&link)).0, 200);
+
+        // Moved: the link goes along.
+        assert_eq!(call(&addr, "POST", "/api/v1/notes/Notes/move", &auth, Some(json!({ "from": "Today.md", "to": "Plans.md" }))).0, 200);
+        let (s, _, body) = open(&addr, &page_path(&link));
+        assert!(s == 200 && String::from_utf8_lossy(&body).contains("Shared plans."));
+
+        // Deleted, then a private note written in its place: the old link shows nothing.
+        assert_eq!(call(&addr, "POST", "/api/v1/notes/Notes/remove", &auth, Some(json!({ "path": "Plans.md" }))).0, 200);
+        assert_eq!(open(&addr, &page_path(&link)).0, 404);
+        put(&addr, &aaron, "Notes", "Plans.md", b"# Private\n\nSecret words.\n");
+        let (s, _, body) = open(&addr, &page_path(&link));
+        assert!(s == 404 && !String::from_utf8_lossy(&body).contains("Secret"));
+        let (_, _, got) = call(&addr, "GET", "/api/v1/note-links", &auth, None);
+        assert_eq!(got["links"], json!([]));
     }
 
     #[test]

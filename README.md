@@ -42,15 +42,23 @@ carry on as they were:
 
 Here now:
 
-- **Setup.** On first start the server prints a setup code to its log. Open the server's address,
-  enter the code and your name, and that browser becomes your first device. The code works for 30
-  minutes; a new one is printed after it expires or when the server restarts. A guide then walks
-  you through pairing a computer and a phone.
+- **Setup.** On first start the server prints a setup code to its log: 24 letters in groups of
+  four, like `abcd-efgh-ijkl-mnop-qrst-uvwx`. Open the server's address, paste the code and enter
+  your name, and that browser becomes your first device. The code works for 30 minutes; a new one is
+  printed after it expires or when the server restarts. A guide then walks you through pairing a
+  computer and a phone. To choose the code yourself, set `BURROW_BUBBLE_SETUP_TOKEN` to at least 20
+  letters and digits; it works until the server has an owner, and isn't printed. For the six-digit
+  code earlier versions printed, set `BURROW_BUBBLE_SHORT_SETUP_CODE=1`: easier to type, and
+  easier to guess.
 - **Pairing.** On a paired computer, open Preferences, then Devices, and choose Pair a Device. You get a six-digit
   code and a link, good once for 2 minutes. Five wrong codes from one address within 15 minutes
   stop pairing from that address for 15 minutes, so a stranger at the pairing page can't lock you
-  out. A hundred wrong codes from anywhere in 15 minutes stop it for everyone, as a backstop. Setup
-  and invite codes work the same way, and each lockout is in the audit log with the address.
+  out. A hundred wrong codes from anywhere in 15 minutes stop typed codes for everyone, as a
+  backstop; the link still works, as its secret is too long to guess. Invite codes work the same
+  way, and so does the six-digit setup code. Each lockout is in the audit log with the address.
+- **App passwords.** A calendar or contacts app signs in to `/dav` with your name and an app
+  password. The right password always works; five wrong ones from one address stop that address
+  for 15 minutes.
 - **Devices.** Each device has its own token, and the server keeps only its digest. A phone can do
   less than a computer: it can't pair other devices or forget them. Forgetting a device ends its
   token at once. Your last computer can't be forgotten, because only a computer can pair others.
@@ -92,7 +100,10 @@ starts you with one calendar (Personal) and one address book (Contacts); apps ca
   that is set. Rivet's own Google and Microsoft sign-in comes back to the computer, not to the
   server, so a sign-in started on the web page works only with your own client that lists the
   server's address. A server build without Rivet's client IDs can refresh an account that was
-  signed in with your own client, and not one that used Rivet's.
+  signed in with your own client, and not one that used Rivet's. The server reaches a CalDAV
+  account only at public addresses, so an account can't point it at itself or at anything else on
+  its network, and it fetches events only from the calendar's own site. To sync a CalDAV server on
+  your own network (a Radicale at home), set `BURROW_BUBBLE_CALDAV_PRIVATE=1`.
 - **Phones and other apps** (iPhone's Calendar and Contacts, DAVx5, Thunderbird, GNOME Calendar,
   vdirsyncer): in Preferences, Calendars and contacts, in a computer's browser, Make an App Password, one for each app.
   Sign in with the server's address followed by `/dav`, your name as the user name, and that
@@ -594,7 +605,7 @@ is on HTTPS.
 4. Deploy. Coolify pulls the image, `ghcr.io/rivetsoft/burrow-bubble:edge`, which GitHub builds
    from `main`; nothing is compiled on your server.
 5. Open the service's **Logs**, find the line with the setup code, then open your domain and
-   enter it.
+   paste it.
 
 Behind Coolify's proxy, the server reads each client's address from `X-Forwarded-For`, because
 `compose.yaml` sets `BURROW_BUBBLE_TRUSTED_PROXIES=1`. With a second proxy in front, such as
@@ -643,6 +654,13 @@ biggest file a message to a Rivet may carry (25 MB unless you set it; in Coolify
 Environment Variables). `BURROW_BUBBLE_SECRET_KEY`, at least 16 characters, is the key the server
 encrypts integration keys with; without it, integrations that need a key can't be added. Keep it
 out of the data folder, and keep it the same: a new one can't open the keys already kept.
+Rivets' providers are walled off from the rest of the server's data with Landlock (Linux 5.13 or
+later; in a container, a seccomp profile that allows it). Where the server can't do that, providers
+start only while it holds one person's data. `BURROW_BUBBLE_REQUIRE_CONFINEMENT=1` keeps them from
+ever starting unwalled, and `0` lets them start anyway.
+An integration's MCP server must be at an `https://` address on the internet; one on this machine
+or your own network by address (`localhost`, `192.168.1.5`) needs
+`BURROW_BUBBLE_INTEGRATIONS_PRIVATE=1`.
 
 Behind Caddy or another proxy, add `--trusted-proxies 1` (or `BURROW_BUBBLE_TRUSTED_PROXIES=1`) so a
 wrong pairing code locks out the client's address and not the proxy's, which is everyone's. Leave
@@ -814,7 +832,37 @@ it runs as root, and gives Rivets no computers if it does.
    The socket is now `/run/user/10001/podman/podman.sock`, and only that user can open it.
    Podman is all the machine needs: the computer images bring their own init program (tini), so
    it doesn't matter whether the machine's Podman came with one (catatonit).
-2. Start the server with `compose.computers.yaml` added and `RIVET_COMPUTERS_RUN` set to the
+2. Close the private network to that user. This step is required. Podman without root gives a
+   computer its network through pasta, which connects out from the machine's own network as that
+   user, so without a firewall rule a computer reaches whatever the machine reaches: your local
+   network and router, other containers (Coolify's databases among them), this machine's own
+   addresses and a cloud's metadata address with its credentials. This nftables rule turns that
+   user away from private, link-local and local addresses and lets it reach DNS and the internet:
+
+   ```sh
+   sudo tee /etc/nftables.d/rivet-computers.nft >/dev/null <<'EOF'
+   table inet rivet_computers {
+     chain output {
+       type filter hook output priority 0; policy accept;
+       meta skuid 10001 ct state established,related accept
+       meta skuid 10001 meta l4proto { tcp, udp } th dport 53 accept
+       meta skuid 10001 ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8 } reject
+       meta skuid 10001 ip6 daddr { fc00::/7, fe80::/10, ::1 } reject
+       meta skuid 10001 fib daddr type local reject
+     }
+   }
+   EOF
+   sudo nft -f /etc/nftables.d/rivet-computers.nft
+   ```
+
+   Load the file at boot too (on most systems, include it from `/etc/nftables.conf` and enable
+   `nftables.service`). When it starts, the server checks from a throwaway computer whether a
+   computer reaches a cloud's metadata address, its gateway or the server itself. If one does, it
+   gives out no computers on this server, says so in the log and on the Computers page, and checks
+   again only when it starts again. `BURROW_BUBBLE_COMPUTERS_OPEN_NETWORK=1` gives them out anyway,
+   for a machine whose network holds nothing to protect. Run without Docker, the server itself is
+   that user, so the rule keeps it off private addresses too; run it in Docker if the server itself needs to reach a private address.
+3. Start the server with `compose.computers.yaml` added and `RIVET_COMPUTERS_RUN` set to the
    socket's folder:
 
    ```sh
@@ -824,7 +872,8 @@ it runs as root, and gives Rivets no computers if it does.
    In Coolify, paste both files' services as one and set `RIVET_COMPUTERS_RUN` under Environment
    Variables. Without Docker, run the server as that user and set
    `BURROW_BUBBLE_COMPUTERS_SOCKET=/run/user/10001/podman/podman.sock`.
-3. The log says "Rivets can have computers on this server", or why they can't. Then, on a paired
+4. The log says "Rivets can have computers on this server", then "computers on this server can't
+   reach its private network. They're on.", or why they can't. Then, on a paired
    computer, open a Rivet's details and turn Computer on.
 
 **Limits.** `BURROW_BUBBLE_COMPUTERS_RUNNING` is how many run at once (2 by default). When that many
@@ -833,6 +882,22 @@ when all are busy. `BURROW_BUBBLE_COMPUTER_MEMORY_MB` and `BURROW_BUBBLE_COMPUTE
 one computer gets (2048 and 2). Computers run beside Burrow Bubble, outside its own memory and
 processor limits, so count them against the machine. A teammate's limits can include computer hours
 a month; the owner has none.
+
+`BURROW_BUBBLE_COMPUTER_DISK_GB` is the biggest home folder one computer keeps (20 by default). A
+Rivet's own size can be smaller, never bigger; set it to 4096 to let each Rivet's own size stand, as
+before. Podman can't hold a volume to a size without root, so the server measures each home folder
+while a tool call runs and every minute while the computer is awake, and stops a computer that's
+over it. Its files stay, and the Rivet is told to delete some. Its `/tmp`, `/var/tmp` and
+`/run/rivet-computer` are kept in memory, each up to half the computer's, so what a Rivet leaves
+there counts toward its memory, not the disk.
+
+**Give Podman's storage a disk of its own.** Measuring finds a full home folder after the fact, so a
+Rivet that writes fast can still fill the disk before its computer stops. Keep the storage of the
+socket's user (`~/.local/share/containers`, or `graphroot` in its
+`~/.config/containers/storage.conf`) on a filesystem apart from the one the server's data folder is
+on: a partition or disk of its own, or one with a quota for that user. Then a full computer fills
+only that, and the server's database keeps working. In Incus, a storage pool that can hold a volume
+to a size (ZFS, Btrfs or LVM) caps each computer's disk itself.
 
 **Memory on a small machine.** When it starts, the server compares the two settings with the
 memory the machine has free (`MemAvailable` in `/proc/meminfo`). If you set neither and 2 computers
@@ -899,8 +964,9 @@ through the compositor inside the computer, and nothing in it listens on a port.
 **Debian's fixes, each week.** GitHub builds the image again once a week with Debian's current
 packages and browser, and publishes it under the same version. The server fetches that image
 again once a day. A computer that's asleep and was made from an older build is made again from
-the newer one the next time it wakes: its home folder stays, and what goes is what a Rivet left
-in `/tmp`, since a Rivet's programs can write nowhere else outside the home folder. A computer
+the newer one the next time it wakes: its home folder stays, and nothing else a Rivet made is lost: outside its home, a Rivet's programs
+can write only to `/tmp` and the like, which are kept in memory and emptied each time it sleeps
+anyway. A computer
 that's awake is left alone until it has slept. The first wake after a newer build is slower by a
 few seconds, and the server fetches about 190 MB a week for it, the browser's layer; the Rivet
 apps' layer is fetched only when the apps change. In Incus and at Boat the browser is Debian's
@@ -917,7 +983,7 @@ in the home folder, in Downloads unless the Rivet names another place inside it.
 starts on the first of these, not with the computer. Without the screen it runs with no window,
 and stops after 5 minutes unused. While the screen runs it's a window there, pinned in the dock, so
 Watch Screen shows what the Rivet does in it and Take Over makes these tools wait along with the
-screen tools; when the screen starts or stops, the browser starts again the other way with the
+rest; when the screen starts or stops, the browser starts again the other way with the
 same pages. A program in the computer starts Chromium and talks to it over a pipe, so the browser
 listens on no port.
 
@@ -965,8 +1031,10 @@ Podman, which sends a PNG of what changed at most 8 times a second and nothing w
 still, and the page gets them in an event stream. The computer opens no port for it. Watching an
 asleep computer shows that it's asleep, with a button to wake it; it isn't woken otherwise. A
 computer without the Rivet apps says it has no screen. On a paired computer, Take Over sends your
-clicks, keys, typing and scrolling to the screen while the Rivet's screen tools wait, and the bar
-always says who has the screen. Hand Back gives it back, and so does closing the view, or 20
+clicks, keys, typing and scrolling to the screen while all of the Rivet's tools wait, and the bar
+always says who has the screen. What you type goes into the Rivet's computer, where a program
+the Rivet started before can still see it, so type only what you'd be fine with the Rivet knowing,
+and no password of yours. Hand Back gives it back, and so does closing the view, or 20
 seconds with no sign of the page that took it, so a closed tab never leaves a Rivet waiting. A
 phone watches; taking over needs a paired computer, as changing a Rivet does. On a touch screen a
 tap clicks, a long press is a right click, a drag scrolls and Keyboard types; dragging with a
@@ -1125,14 +1193,16 @@ network device has no ACL.
      -c features.networks=false -c restricted=true -c restricted.networks.access=incusbr0
    incus network acl create rivet-computers
    incus network acl rule add rivet-computers egress action=reject \
-     destination=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,127.0.0.0/8,0.0.0.0/8,224.0.0.0/4,fc00::/7,fe80::/10,::1/128,ff00::/8
+     destination=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,127.0.0.0/8,0.0.0.0/8,224.0.0.0/4,fc00::/7,fe80::/10,::1/128,ff00::/8,64:ff9b::/96,2002::/16
    incus network acl rule add rivet-computers egress action=allow
    incus profile device add default root disk path=/ pool=default --project rivet-computers
    incus profile device add default eth0 nic network=incusbr0 security.acls=rivet-computers --project rivet-computers
    ```
 
-   If the machine has a public address of its own, add it to the reject rule too
-   (`destination=203.0.113.7/32`), so computers can't reach programs listening on it.
+   The last two are IPv6 addresses that carry IPv4 ones (NAT64 and 6to4), which could lead back to
+   a private address. If the machine has public addresses of its own, IPv4 or IPv6, add each to
+   the reject rule too (`destination=203.0.113.7/32,2001:db8::7/128`), so computers can't reach
+   programs listening on them.
    On a machine with ufw, let the bridge through: `ufw allow in on incusbr0`,
    `ufw route allow in on incusbr0` and `ufw route allow out on incusbr0`.
 2. Let Incus listen on the network, if it doesn't yet, and make a trust token for the server,

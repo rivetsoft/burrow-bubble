@@ -47,7 +47,7 @@ function drawSetup() {
     '<form id="setup" class="card pad stack" novalidate autocomplete="off">' +
       '<div class="steps" aria-hidden="true"><i class="on"></i><i id="setup-dot"></i></div>' +
       '<div id="setup-1" class="stack"><span class="chip accent">Step 1 of 2</span><h2>Set up Burrow Bubble</h2><p class="muted">Enter the setup code from this server\'s log. It works for 30 minutes.</p>' +
-      '<label class="field"><span>Setup code</span><input class="input code" id="setup-code" inputmode="numeric" autocomplete="one-time-code" placeholder="000-000" maxlength="9"></label>' +
+      '<label class="field"><span>Setup code</span><input class="input code long" id="setup-code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" placeholder="abcd-efgh-ijkl-mnop-qrst-uvwx" maxlength="200"></label>' +
       '<button class="btn accent big wide">Continue</button></div>' +
       '<div id="setup-2" class="stack" hidden><span class="chip">Step 2 of 2</span><h2>Make yourself the owner</h2><p class="muted">You become this server\'s owner, and this browser becomes your first device.</p>' +
       '<label class="field"><span>Your name</span><input class="input" id="setup-name" autocomplete="name" maxlength="60"></label>' +
@@ -67,8 +67,8 @@ function drawSetup() {
   $("#setup").onsubmit = async (e) => {
     e.preventDefault();
     if (!$("#setup-1").hidden) {
-      // The server checks the code with the rest; this only catches a code that's too short.
-      if ($("#setup-code").value.replace(/\D/g, "").length !== 6) return (err.textContent = "The setup code has 6 digits. It's in the server's log.");
+      // The server checks the code with the rest; this only catches one that's too short to be one.
+      if ($("#setup-code").value.replace(/[^a-z0-9]/gi, "").length < 6) return (err.textContent = "That's too short for the setup code. It's in the server's log.");
       err.textContent = "";
       return step(2);
     }

@@ -98,14 +98,17 @@ pub fn size(bytes: u64) -> String {
 /// Each instance's size as last measured, and when.
 static SEEN: Mutex<Option<HashMap<String, (Instant, u64)>>> = Mutex::new(None);
 
-/// How many bytes an instance's folder holds, walked at most once a minute.
+/// How many bytes an instance's files hold: its folder, and what it has in the server's trash
+/// (whose entries start with the instance's id). Walked at most once a minute; a write let in
+/// since is added on until the next walk.
 pub fn usage(data: &FsPath, instance: &str) -> u64 {
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    let seen = seen.get_or_insert_with(HashMap::new);
-    if let Some((at, bytes)) = seen.get(instance)
-        && at.elapsed() < USAGE_AGE
     {
-        return *bytes;
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, bytes)) = seen.get_or_insert_with(HashMap::new).get(instance)
+            && at.elapsed() < USAGE_AGE
+        {
+            return *bytes;
+        }
     }
     fn walk(dir: &FsPath) -> u64 {
         let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
@@ -118,9 +121,65 @@ pub fn usage(data: &FsPath, instance: &str) -> u64 {
             })
             .sum()
     }
-    let bytes = walk(&crate::store::instance_dir(data, instance));
-    seen.insert(instance.to_string(), (Instant::now(), bytes));
+    let mut bytes = walk(&crate::store::instance_dir(data, instance));
+    for entry in trash_of(data, instance) {
+        bytes += match entry.file_type() {
+            Ok(t) if t.is_dir() => walk(&entry.path()),
+            Ok(t) if t.is_file() => entry.metadata().map(|m| m.len()).unwrap_or(0),
+            _ => 0,
+        };
+    }
+    SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(instance.to_string(), (Instant::now(), bytes));
     bytes
+}
+
+/// An instance's entries in the server's trash, whose names start with its id.
+fn trash_of(data: &FsPath, instance: &str) -> impl Iterator<Item = std::fs::DirEntry> {
+    let mine = format!("{instance}-");
+    std::fs::read_dir(data.join("trash")).into_iter().flatten().flatten().filter(move |e| e.file_name().to_string_lossy().starts_with(&mine))
+}
+
+/// Whether a write of `incoming` bytes fits beside `used` within `most`. A write of no known size
+/// fits while anything is left.
+fn fits(used: u64, incoming: u64, most: u64) -> bool {
+    used.saturating_add(incoming.max(1)) <= most
+}
+
+/// Adds a write that was let in to an instance's measured size, so writes in the minute before
+/// the next walk count too.
+fn grow(instance: &str, bytes: u64) {
+    if let Some((_, size)) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|seen| seen.get_mut(instance)) {
+        *size += bytes;
+    }
+}
+
+/// How many bytes an instance's rows in the database hold: past versions of notes, bookmarks,
+/// the calendar and contacts journal, and synced settings.
+fn rows(db: &rusqlite::Connection, instance: &str) -> Result<u64, Error> {
+    let bytes: i64 = db.query_row(
+        "SELECT (SELECT COALESCE(SUM(length(body) + length(path) + length(vault)), 0) FROM note_past WHERE instance = ?1)
+              + (SELECT COALESCE(SUM(length(record) + length(field) + length(value) + length(clock)), 0) FROM bookmark_fields WHERE instance = ?1)
+              + (SELECT COALESCE(SUM(length(collection) + length(name) + 16), 0) FROM dav_changes WHERE instance = ?1)
+              + (SELECT COALESCE(SUM(length(app) + length(key) + length(value) + length(clock)), 0) FROM setting_keys WHERE instance = ?1)",
+        [instance],
+        |r| r.get(0),
+    )?;
+    Ok(bytes.max(0) as u64)
+}
+
+/// Checks a write of `incoming` bytes against an instance's limit, taking the server's lock only
+/// for the database, never while its folder is walked.
+pub(crate) fn room_for(cloud: &Shared, instance: &str, incoming: u64) -> Result<(), Error> {
+    let (limit, data) = {
+        let c = lock_cloud(cloud);
+        (c.limit_and_rows(instance)?, c.data.clone())
+    };
+    let Some((most, rows)) = limit else { return Ok(()) };
+    if !fits(usage(&data, instance) + rows, incoming, most) {
+        return Err(lock_cloud(cloud).full(most));
+    }
+    grow(instance, incoming);
+    Ok(())
 }
 
 /// Forgets an instance's measured size, so the next look walks its folder again.
@@ -173,16 +232,39 @@ impl Cloud {
 
     /// Refuses a write to an instance whose storage limit is reached. Reads and deletes still work.
     pub fn has_room(&self, instance: &str) -> Result<(), Error> {
-        let row: Option<(String, String, Option<String>)> = self.db().query_row("SELECT id, role, limits FROM people WHERE instance = ?1", [instance], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
-        let Some((_, role, limits)) = row else { return Ok(()) };
-        if role == "owner" {
-            return Ok(());
+        self.has_room_for(instance, 0)
+    }
+
+    /// Refuses a write of `incoming` bytes that wouldn't fit in an instance's storage limit,
+    /// which counts its folder, what it has in the trash and its rows in the database.
+    pub fn has_room_for(&self, instance: &str, incoming: u64) -> Result<(), Error> {
+        let Some((most, rows)) = self.limit_and_rows(instance)? else { return Ok(()) };
+        if !fits(usage(&self.data, instance) + rows, incoming, most) {
+            return Err(self.full(most));
         }
-        let Some(most) = Limits::read(limits).storage else { return Ok(()) };
-        if usage(&self.data, instance) >= most {
-            return Err(Error::Forbidden(format!("Your Burrow is full ({}). Delete something or ask {} for more.", size(most), self.owner_name()?)));
-        }
+        grow(instance, incoming);
         Ok(())
+    }
+
+    /// An instance's storage limit and what its rows in the database hold; None with no limit.
+    fn limit_and_rows(&self, instance: &str) -> Result<Option<(u64, u64)>, Error> {
+        let row: Option<(String, Option<String>)> = self.db().query_row("SELECT role, limits FROM people WHERE instance = ?1", [instance], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let Some((role, limits)) = row else { return Ok(None) };
+        if role == "owner" {
+            return Ok(None);
+        }
+        let Some(most) = Limits::read(limits).storage else { return Ok(None) };
+        Ok(Some((most, rows(self.db(), instance)?)))
+    }
+
+    fn full(&self, most: u64) -> Error {
+        let owner = self.owner_name().unwrap_or_else(|_| "the server's owner".into());
+        Error::Forbidden(format!("Your Burrow is full ({}). Delete something or ask {owner} for more.", size(most)))
+    }
+
+    /// How much an instance holds, as its limit counts it.
+    pub fn stored(&self, instance: &str) -> u64 {
+        usage(&self.data, instance) + rows(self.db(), instance).unwrap_or(0)
     }
 
     /// Refuses another device once a person has as many as their limit allows.
@@ -219,7 +301,7 @@ impl Cloud {
                 "delete_at": r.get::<_, Option<i64>>(7)?,
                 "last_seen": r.get::<_, Option<i64>>(8)?,
                 "devices": r.get::<_, i64>(9)?,
-                "usage": instance.map(|i| usage(&self.data, &i)).unwrap_or(0),
+                "usage": instance.map(|i| self.stored(&i)).unwrap_or(0),
             }))
         })?;
         let people: Vec<Value> = rows.collect::<Result<_, _>>()?;
@@ -276,19 +358,23 @@ impl Cloud {
     }
 
     /// The invite a code or link's secret is for, still open. A wrong one counts toward the
-    /// lockout that pairing codes have.
+    /// lockout that pairing codes have. A link's secret is too long to guess, so it's looked up
+    /// before any lock, and a wrong one counts against its address only.
     fn open_invite(&mut self, given: &str, client: &str, now: i64) -> Result<Invite, Error> {
-        self.invite_misses.check(client, now)?;
         let given = given.trim();
-        let key = if given.len() == 64 { hash(given) } else { hash(&letters(given)) };
+        let link = given.len() == 64;
+        if !link {
+            self.invite_misses.check(client, now)?;
+        }
+        let (column, key) = if link { ("secret", hash(given)) } else { ("code", hash(&letters(given))) };
         let found: Option<Invite> = self
             .db()
-            .query_row("SELECT i.id, i.by_person, p.name, i.limits, i.share FROM invites i JOIN people p ON p.id = i.by_person WHERE (i.secret = ?1 OR i.code = ?1) AND i.expires > ?2", params![key, now], |r| {
+            .query_row(&format!("SELECT i.id, i.by_person, p.name, i.limits, i.share FROM invites i JOIN people p ON p.id = i.by_person WHERE i.{column} = ?1 AND i.expires > ?2"), params![key, now], |r| {
                 Ok(Invite { id: r.get(0)?, by: r.get(1)?, by_name: r.get(2)?, limits: r.get(3)?, share: r.get::<_, Option<String>>(4)?.and_then(|t| serde_json::from_str(&t).ok()) })
             })
             .optional()?;
         found.ok_or_else(|| {
-            let locked = self.invite_misses.miss(client, now);
+            let locked = if link { self.invite_misses.miss_address(client, now) } else { self.invite_misses.miss(client, now) };
             self.audit(now, None, None, "tried a wrong invite code", client);
             self.audit_lockout(locked, "invites", client, now);
             Error::Forbidden("That invite doesn't work. It may have been used, cancelled or expired: ask for a new one.".into())
@@ -402,6 +488,7 @@ impl Cloud {
         }
         tx.execute("DELETE FROM invites WHERE by_person = ?1", [id])?;
         tx.execute("DELETE FROM shares WHERE by_person = ?1", [id])?;
+        tx.execute("DELETE FROM note_links WHERE by_person = ?1 OR instance = ?2", params![id, instance])?;
         tx.execute("UPDATE people SET left_at = ?1, delete_at = ?2 WHERE id = ?3", params![now, now + FROZEN_FOR, id])?;
         tx.commit()?;
         self.shares_ended.send_replace(());
@@ -437,6 +524,12 @@ impl Cloud {
         Ok(instance)
     }
 
+    /// The instances of everyone frozen, kept until they're deleted.
+    pub fn frozen_instances(&self) -> Result<std::collections::HashSet<String>, Error> {
+        let mut stmt = self.db().prepare("SELECT instance FROM people WHERE left_at IS NOT NULL AND instance IS NOT NULL")?;
+        Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
+    }
+
     /// A frozen person's instance, for the owner or an admin to export or delete.
     pub fn frozen(&self, by: &Session, id: &str) -> Result<String, Error> {
         manager(by, "export or delete what someone left")?;
@@ -452,13 +545,17 @@ impl Cloud {
         Ok(())
     }
 
-    /// Deletes a person, their instance's folder and its rows.
+    /// Deletes a person, their instance's folder, what it has in the trash, and its rows.
     fn purge(&mut self, id: &str) -> Result<(), Error> {
         let instance: Option<String> = self.db().query_row("SELECT instance FROM people WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten();
         if let Some(instance) = &instance {
             let dir = crate::store::instance_dir(&self.data, instance);
             if dir.exists() {
                 std::fs::remove_dir_all(&dir).map_err(|e| Error::Internal(format!("deleting {}: {e}", dir.display())))?;
+            }
+            for entry in trash_of(&self.data, instance) {
+                let gone = if entry.file_type().is_ok_and(|t| t.is_dir()) { std::fs::remove_dir_all(entry.path()) } else { std::fs::remove_file(entry.path()) };
+                gone.map_err(|e| Error::Internal(format!("deleting {}: {e}", entry.path().display())))?;
             }
             for table in ["dav_items", "dav_changes", "bookmark_fields", "note_vaults", "note_files", "note_past", "setting_keys"] {
                 self.db().execute(&format!("DELETE FROM {table} WHERE instance = ?1"), [instance])?;
@@ -770,7 +867,7 @@ mod tests {
 
         // A full store refuses new notes and keeps reading them.
         let path = "/api/v1/notes/Mine/file?path=a.md&base=0";
-        let big = "x".repeat(4000);
+        let big = "x".repeat(1500);
         assert_eq!(call(&addr, "PUT", path, &s, Some(json!(big))).0, 200);
         for i in crate::people::tests::instances(&data) {
             remeasure(&i);
@@ -825,13 +922,83 @@ mod tests {
             cloud.invite(&s, "Lee", 0, &Limits::default(), now()).unwrap()
         };
         let lee = cloud.join(&code, "Lee", "Laptop", "203.0.113.5", now()).unwrap().session;
+        let trashed = |instance: &str| data.join("trash").join(format!("{instance}-note-3-1000"));
+        let (lees, others) = (trashed(lee.instance.as_deref().unwrap()), trashed("someone-else"));
+        for t in [&lees, &others] {
+            std::fs::create_dir_all(t.join("Work")).unwrap();
+            std::fs::write(t.join("Work/a.md"), "# A\n").unwrap();
+        }
+        assert!(cloud.frozen_instances().unwrap().is_empty());
         cloud.leave(&lee, now()).unwrap();
+        assert_eq!(cloud.frozen_instances().unwrap(), [lee.instance.clone().unwrap()].into(), "their calendar accounts stop syncing");
         assert!(cloud.session("anything", now()).is_err());
         cloud.sweep(now() + FROZEN_FOR - 10).unwrap();
         assert_eq!(cloud.db().query_row("SELECT count(*) FROM people WHERE id = ?1", [&lee.person], |r| r.get::<_, i64>(0)).unwrap(), 1, "kept for 30 days");
         cloud.sweep(now() + FROZEN_FOR + 10).unwrap();
         assert_eq!(cloud.db().query_row("SELECT count(*) FROM people WHERE id = ?1", [&lee.person], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert!(!crate::store::instance_dir(&data, lee.instance.as_deref().unwrap()).exists());
+        assert!(!lees.exists() && others.exists(), "their trash goes with them, and only theirs");
+    }
+
+    #[test]
+    fn a_removed_persons_note_links_end_at_once() {
+        let (addr, code, _data) = start_in("removed-links");
+        let a = owner(&addr, &code);
+        let a = [("Authorization", a.as_str())];
+        let (_, _, inv) = call(&addr, "POST", "/api/v1/invites", &a, Some(json!({ "name": "Sam" })));
+        let (_, _, sam) = call(&addr, "POST", "/api/v1/join", &[], Some(json!({ "code": inv["code"], "name": "Sam", "device": "ThinkPad" })));
+        let s = bearer(&sam["token"]);
+        let s = [("Authorization", s.as_str())];
+        call(&addr, "POST", "/api/v1/notes", &s, Some(json!({ "name": "Mine" })));
+        assert_eq!(call(&addr, "PUT", "/api/v1/notes/Mine/file?path=a.md&base=0", &s, Some(json!("# A"))).0, 200);
+        let (_, _, link) = call(&addr, "POST", "/api/v1/note-links", &s, Some(json!({ "vault": "Mine", "path": "a.md" })));
+        let page = format!("/s/{}", link["token"].as_str().unwrap());
+        assert_eq!(call(&addr, "GET", &page, &[], None).0, 200);
+        assert_eq!(call(&addr, "DELETE", &format!("/api/v1/people/{}", sam["person"]["id"].as_str().unwrap()), &a, None).0, 204);
+        assert_eq!(call(&addr, "GET", &page, &[], None).0, 404);
+    }
+
+    #[test]
+    fn an_invite_link_works_while_wrong_codes_have_locked_invites_for_everyone() {
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-invite-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut cloud = Cloud::open(dir.clone(), 1000).unwrap();
+        let code = cloud.setup_code().unwrap().to_string();
+        let me = cloud.set_up(&code, "Aaron", "Latitude", "203.0.113.5", 1000).unwrap().session;
+        let (_, typed, secret) = cloud.invite(&me, "Kim", 0, &Limits::default(), 1000).unwrap();
+        for i in 0..100 {
+            let _ = cloud.look_invite("AAAA-AAAA", &format!("198.51.100.{}", i % 50), 1001);
+        }
+        assert!(matches!(cloud.look_invite(&typed, "203.0.113.9", 1002), Err(Error::TooMany(_))), "typed codes wait");
+        assert!(cloud.join(&secret, "Kim", "Laptop", "198.51.100.1", 1002).is_ok(), "the link works, even from a locked address");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn storage_counts_the_trash_the_database_and_what_comes_in() {
+        let dir = std::env::temp_dir().join(format!("burrow-bubble-storage-counts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut cloud = Cloud::open(dir.clone(), 1000).unwrap();
+        let code = cloud.setup_code().unwrap().to_string();
+        let me = cloud.set_up(&code, "Aaron", "Latitude", "203.0.113.5", 1000).unwrap().session;
+        let limits = Limits::parse(&json!({ "storage": 10_000 })).unwrap();
+        let (_, typed, _) = cloud.invite(&me, "Sam", 0, &limits, 1000).unwrap();
+        let sam = cloud.join(&typed, "Sam", "Laptop", "203.0.113.5", 1000).unwrap().session;
+        let instance = sam.instance.clone().unwrap();
+        assert!(cloud.has_room_for(&instance, 11_000).is_err(), "a write bigger than what's left");
+        assert!(cloud.has_room_for(&instance, 9_000).is_ok());
+        // What was let in counts until the folder is walked again.
+        assert!(cloud.has_room_for(&instance, 2_000).is_err(), "the 9 kB let in a moment ago counts");
+        remeasure(&instance);
+        // The trash and the database count as the person's.
+        let trash = dir.join("trash").join(format!("{instance}-calendars-work-1000"));
+        std::fs::create_dir_all(&trash).unwrap();
+        std::fs::write(trash.join("big.ics"), vec![b'x'; 6_000]).unwrap();
+        cloud.db().execute("INSERT INTO bookmark_fields (instance, record, field, value, clock, version) VALUES (?1, 'l:1', 'url', ?2, 'c', 1)", params![instance, "y".repeat(3_000)]).unwrap();
+        assert!(cloud.stored(&instance) >= 9_000);
+        assert!(cloud.has_room_for(&instance, 2_000).is_err());
+        assert!(cloud.has_room(&instance).is_ok(), "a little is still left");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A GET whose answer isn't text, as bytes, headers included.

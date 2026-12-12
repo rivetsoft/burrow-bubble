@@ -1,0 +1,2 @@
+- The start page opens only web and mail links, and is stricter about what it runs.
+- CalDAV accounts the server syncs reach only public addresses, and events come only from the calendar's own site. To sync a CalDAV server on your own network, set `BURROW_BUBBLE_CALDAV_PRIVATE=1`.
