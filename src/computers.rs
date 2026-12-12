@@ -63,6 +63,8 @@ pub const RUNNING_ENV: &str = "BURROW_BUBBLE_COMPUTERS_RUNNING";
 pub const MEMORY_ENV: &str = "BURROW_BUBBLE_COMPUTER_MEMORY_MB";
 /// The most processors one computer gets (by default 2).
 pub const CPUS_ENV: &str = "BURROW_BUBBLE_COMPUTER_CPUS";
+/// The biggest home folder one computer may keep, in GB (by default 20).
+pub const DISK_ENV: &str = "BURROW_BUBBLE_COMPUTER_DISK_GB";
 /// The image computers are made from (by default the published image with the Rivet apps, at
 /// the version this server was built with).
 pub const IMAGE_ENV: &str = "BURROW_BUBBLE_COMPUTER_IMAGE";
@@ -112,6 +114,8 @@ const TOKEN_FILE: &str = "computer-token";
 /// How long a tool call waits for a computer to stop when all that may run are in use.
 const WAIT: Duration = Duration::from_secs(90);
 const SWEEP: Duration = Duration::from_secs(30);
+/// How often each awake computer's home folder is measured while no call runs in it.
+const DISK_EVERY: Duration = Duration::from_secs(60);
 /// There while the owner has asked for the Boat computers made before monitoring was turned off
 /// to be made again.
 const REMAKE_FILE: &str = "computers-remake";
@@ -130,6 +134,8 @@ pub struct Caps {
     pub running: usize,
     pub memory_mb: u32,
     pub cpus: u32,
+    /// The biggest home folder one computer may keep, in GB.
+    pub disk_gb: u32,
     /// How long a computer stays awake with no tool call.
     pub idle: Duration,
     pub wait: Duration,
@@ -150,7 +156,7 @@ pub struct Caps {
 
 impl Default for Caps {
     fn default() -> Self {
-        Caps { running: 2, memory_mb: 2048, cpus: 2, idle: mcp::IDLE, wait: WAIT, image: Image::pulled(None), boat_running: 4, boat_idle: BOAT_IDLE, boat_size: boat::SIZES[0].into(), incus_running: 2, lease: crate::screen::LEASE, terminal_idle: crate::terminal::IDLE }
+        Caps { running: 2, memory_mb: 2048, cpus: 2, disk_gb: 20, idle: mcp::IDLE, wait: WAIT, image: Image::pulled(None), boat_running: 4, boat_idle: BOAT_IDLE, boat_size: boat::SIZES[0].into(), incus_running: 2, lease: crate::screen::LEASE, terminal_idle: crate::terminal::IDLE }
     }
 }
 
@@ -208,6 +214,7 @@ impl Caps {
             running: num(RUNNING_ENV).map_or(d.running, |n| n as usize),
             memory_mb: num(MEMORY_ENV).unwrap_or(d.memory_mb).max(256),
             cpus: num(CPUS_ENV).unwrap_or(d.cpus),
+            disk_gb: num(DISK_ENV).unwrap_or(d.disk_gb),
             image: Image::pulled(std::env::var(IMAGE_ENV).ok().as_deref()),
             boat_running: num(BOAT_RUNNING_ENV).map_or(d.boat_running, |n| n as usize),
             boat_size: size.unwrap_or(d.boat_size.clone()),
@@ -733,6 +740,7 @@ impl Computers {
         std::thread::spawn(move || {
             let mut tidied: Option<Instant> = None;
             let mut fetched: Option<Instant> = None;
+            let mut measured = Instant::now();
             loop {
                 if fetched.is_none_or(|t| t.elapsed() > Duration::from_secs(24 * 60 * 60)) {
                     if all.local.as_ref().is_some_and(|local| local.refresh(&all.caps.image)) {
@@ -755,6 +763,10 @@ impl Computers {
                 }
                 std::thread::sleep(SWEEP);
                 all.sweep();
+                if measured.elapsed() > DISK_EVERY {
+                    all.stop_over_disk();
+                    measured = Instant::now();
+                }
                 // One at a time, between sweeps, so a copy that takes minutes holds up nothing more.
                 all.remake_next();
             }
@@ -762,9 +774,9 @@ impl Computers {
     }
 
     /// The settings a computer on this server is made from: the Rivet's, within the server's
-    /// sizes, with no folder shared and nothing of the server's own address.
+    /// sizes, its disk included, with no folder shared and nothing of the server's own address.
     fn within(&self, s: &Settings) -> Settings {
-        Settings { on: true, cpus: s.cpus.min(self.caps.cpus), memory_mb: s.memory_mb.min(self.caps.memory_mb), disk_gb: s.disk_gb, network: s.network, host: false, shared: None, blocked: s.blocked.clone() }
+        Settings { on: true, cpus: s.cpus.min(self.caps.cpus), memory_mb: s.memory_mb.min(self.caps.memory_mb), disk_gb: s.disk_gb.min(self.caps.disk_gb), network: s.network, host: false, shared: None, blocked: s.blocked.clone() }
     }
 
     /// The tool server for a Rivet whose computer is on, with its token written in the Rivet's
@@ -1004,6 +1016,29 @@ impl Computers {
         };
         if let Some(a) = stopped {
             let _ = a.computer.sleep();
+            self.freed.notify_all();
+        }
+    }
+
+    /// Stops each awake computer with no call running whose home folder is over its size, and
+    /// with it whatever was left writing there after the last call. A call that is running
+    /// measures its own computer as it goes.
+    pub fn stop_over_disk(&self) {
+        let idle: Vec<(String, Computer)> = lock(&self.inner).awake.iter().filter(|(_, a)| a.calls == 0).map(|(t, a)| (t.clone(), a.computer.clone())).collect();
+        let mut freed = false;
+        for (tag, computer) in idle {
+            if !computer.stop_if_over() {
+                continue;
+            }
+            eprintln!("Burrow Bubble: stopped the computer {tag}: its home folder is over its {} GB.", computer.settings.disk_gb);
+            let mut inner = lock(&self.inner);
+            self.count(&mut inner);
+            if inner.awake.get(&tag).is_some_and(|a| a.calls == 0) {
+                inner.awake.remove(&tag);
+                freed = true;
+            }
+        }
+        if freed {
             self.freed.notify_all();
         }
     }
@@ -1886,6 +1921,36 @@ pub(crate) mod tests {
         assert_eq!((made.cpus, made.memory_mb, made.host, made.shared), (1, 1024, false, None));
         assert!(all.tools_for("i1", "p1", "ada", &Settings::default(), &data.join("home")).is_none(), "a Rivet whose computer is off gets no tool server");
         assert!(all.tools_for("../i1", "p1", "ada", &on(), &data.join("home")).is_none());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_servers_computer_keeps_within_its_disk_and_one_over_it_is_stopped() {
+        let data = folder("disk");
+        let home_mb = Arc::new(std::sync::atomic::AtomicU64::new(100));
+        let fake = {
+            let home_mb = home_mb.clone();
+            Arc::new(Fake::scripted(move |argv, _| match argv {
+                ["du", ..] => rivet_computer::Ran { code: Some(0), output: format!("{}\t/home/rivet\n", home_mb.load(std::sync::atomic::Ordering::Relaxed)) },
+                _ => rivet_computer::Ran { code: Some(0), output: "done".into() },
+            }))
+        };
+        let all = Computers::new(fake.clone(), &data, Caps { disk_gb: 4, ..Caps::default() }, None);
+        let tools = all.tools_for("i1", "p1", "ada", &Settings { on: true, disk_gb: 4096, ..Settings::default() }, &data.join("home")).unwrap();
+        let token = std::fs::read_to_string(&tools.args[2]).unwrap();
+        ask(&all, &token, &[run(1, "ls")]);
+        assert_eq!(fake.computers().into_values().next().unwrap().spec.settings.disk_gb, 4, "a Rivet's own size is held to the server's");
+        assert_eq!(Caps::default().disk_gb, 20);
+        let seat = Seat { instance: "i1".into(), person: "p1".into(), rivet: "kai".into(), settings: all.within(&Settings { on: true, ..Settings::default() }) };
+        assert_eq!(seat.settings.disk_gb, 4);
+        all.enter(&seat).unwrap().wake().unwrap();
+        all.leave("i1.kai");
+        all.stop_over_disk();
+        assert!(all.running("i1", "kai"), "one within its size runs on");
+        home_mb.store(5000, std::sync::atomic::Ordering::Relaxed);
+        all.stop_over_disk();
+        assert!(!all.running("i1", "kai") && fake.computers().values().all(|c| !c.running), "one over it is stopped, files kept");
+        assert_eq!(fake.computers().len(), 2);
         let _ = std::fs::remove_dir_all(&data);
     }
 

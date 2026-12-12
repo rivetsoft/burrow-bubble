@@ -16,8 +16,8 @@
 //! and its time counts toward the person's hours; the program keeps the screen from stopping.
 //! When the last view closes, both go back to how they were.
 //!
-//! Take Over: a person's input reaches the screen only while they have it, and the Rivet's screen
-//! tools wait meanwhile ([rivet_computer::Computer::take_over]). It's a lease. It ends when the
+//! Take Over: a person's input reaches the screen only while they have it, and the Rivet's tools
+//! wait meanwhile ([rivet_computer::Computer::take_over]). It's a lease. It ends when the
 //! person hands it back, when the view that took it closes, and by itself [LEASE] after the last
 //! sign of that view (input, or the ping its page sends every few seconds), so a tab that was
 //! closed or lost its network never leaves a Rivet waiting. The mark it leaves for the tool server
@@ -27,7 +27,7 @@
 //! may take over, as only a computer changes a Rivet: a phone watches.
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -206,11 +206,8 @@ impl Hub {
     /// Reads the program's messages and passes them on, until it ends.
     fn read(self: Arc<Self>, out: impl Read) {
         let mut r = BufReader::new(out);
-        loop {
-            let mut line = String::new();
-            if r.read_line(&mut line).unwrap_or(0) == 0 {
-                break;
-            }
+        // A line longer than any message starts with ends the view, unread.
+        while let Some(line) = rivet_computer::line(&mut r, rivet_computer::view::HEAD_MAX) {
             let Ok(head) = serde_json::from_str::<Value>(line.trim()) else { break };
             let n = head["bytes"].as_u64().unwrap_or(0);
             if n > FRAME_MAX {

@@ -104,6 +104,9 @@ BURROW_BUBBLE_COMPUTERS_RUNNING
           How many computers run at once (by default 2). The next one waits for one to stop.
 BURROW_BUBBLE_COMPUTER_MEMORY_MB, BURROW_BUBBLE_COMPUTER_CPUS
           The most memory and processors one computer gets (by default 2048 and 2).
+BURROW_BUBBLE_COMPUTER_DISK_GB
+          The biggest home folder one computer keeps, in GB (by default 20). One that grows
+          past it is stopped. 4096 lets each Rivet's own size stand, as before.
 BURROW_BUBBLE_INCUS_TOKEN
           A trust token from your Incus, made for one restricted project, so Rivets can have
           computers there. Used once to join it; a certificate with more power is refused.

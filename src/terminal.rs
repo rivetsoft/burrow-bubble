@@ -365,9 +365,9 @@ mod tests {
         let home = home.to_path_buf();
         std::fs::create_dir_all(&home).unwrap();
         Arc::new(Fake::new().spawning(move |argv| {
-            assert_eq!((argv[0], argv[1], &argv[5..]), ("python3", "-c", &["bash", "-l"][..]), "a login shell, through the python3 the computer has");
+            assert_eq!((argv[0], argv[1], argv[2], &argv[6..]), ("python3", "-I", "-c", &["bash", "-l"][..]), "a login shell, through the python3 the computer has, kept from the home folder's Python files");
             let mut c = std::process::Command::new("python3");
-            c.args(&argv[1..5]).args(["bash", "--norc", "--noprofile"]).env("HOME", &home).env("PS1", "$ ").env_remove("ENV").current_dir(&home);
+            c.args(&argv[1..6]).args(["bash", "--norc", "--noprofile"]).env("HOME", &home).env("PS1", "$ ").env_remove("ENV").current_dir(&home);
             c
         }))
     }

@@ -876,6 +876,22 @@ one computer gets (2048 and 2). Computers run beside Burrow Bubble, outside its 
 processor limits, so count them against the machine. A teammate's limits can include computer hours
 a month; the owner has none.
 
+`BURROW_BUBBLE_COMPUTER_DISK_GB` is the biggest home folder one computer keeps (20 by default). A
+Rivet's own size can be smaller, never bigger; set it to 4096 to let each Rivet's own size stand, as
+before. Podman can't hold a volume to a size without root, so the server measures each home folder
+while a tool call runs and every minute while the computer is awake, and stops a computer that's
+over it. Its files stay, and the Rivet is told to delete some. Its `/tmp`, `/var/tmp` and
+`/run/rivet-computer` are kept in memory, each up to half the computer's, so what a Rivet leaves
+there counts toward its memory, not the disk.
+
+**Give Podman's storage a disk of its own.** Measuring finds a full home folder after the fact, so a
+Rivet that writes fast can still fill the disk before its computer stops. Keep the storage of the
+socket's user (`~/.local/share/containers`, or `graphroot` in its
+`~/.config/containers/storage.conf`) on a filesystem apart from the one the server's data folder is
+on: a partition or disk of its own, or one with a quota for that user. Then a full computer fills
+only that, and the server's database keeps working. In Incus, a storage pool that can hold a volume
+to a size (ZFS, Btrfs or LVM) caps each computer's disk itself.
+
 **Memory on a small machine.** When it starts, the server compares the two settings with the
 memory the machine has free (`MemAvailable` in `/proc/meminfo`). If you set neither and 2 computers
 with 2048 MB each don't fit, it runs 1 computer at a time instead, with up to 2048 MB or, on less,
@@ -941,8 +957,9 @@ through the compositor inside the computer, and nothing in it listens on a port.
 **Debian's fixes, each week.** GitHub builds the image again once a week with Debian's current
 packages and browser, and publishes it under the same version. The server fetches that image
 again once a day. A computer that's asleep and was made from an older build is made again from
-the newer one the next time it wakes: its home folder stays, and what goes is what a Rivet left
-in `/tmp`, since a Rivet's programs can write nowhere else outside the home folder. A computer
+the newer one the next time it wakes: its home folder stays, and nothing else a Rivet made is lost: outside its home, a Rivet's programs
+can write only to `/tmp` and the like, which are kept in memory and emptied each time it sleeps
+anyway. A computer
 that's awake is left alone until it has slept. The first wake after a newer build is slower by a
 few seconds, and the server fetches about 190 MB a week for it, the browser's layer; the Rivet
 apps' layer is fetched only when the apps change. In Incus and at Boat the browser is Debian's
@@ -959,7 +976,7 @@ in the home folder, in Downloads unless the Rivet names another place inside it.
 starts on the first of these, not with the computer. Without the screen it runs with no window,
 and stops after 5 minutes unused. While the screen runs it's a window there, pinned in the dock, so
 Watch Screen shows what the Rivet does in it and Take Over makes these tools wait along with the
-screen tools; when the screen starts or stops, the browser starts again the other way with the
+rest; when the screen starts or stops, the browser starts again the other way with the
 same pages. A program in the computer starts Chromium and talks to it over a pipe, so the browser
 listens on no port.
 
@@ -1007,8 +1024,10 @@ Podman, which sends a PNG of what changed at most 8 times a second and nothing w
 still, and the page gets them in an event stream. The computer opens no port for it. Watching an
 asleep computer shows that it's asleep, with a button to wake it; it isn't woken otherwise. A
 computer without the Rivet apps says it has no screen. On a paired computer, Take Over sends your
-clicks, keys, typing and scrolling to the screen while the Rivet's screen tools wait, and the bar
-always says who has the screen. Hand Back gives it back, and so does closing the view, or 20
+clicks, keys, typing and scrolling to the screen while all of the Rivet's tools wait, and the bar
+always says who has the screen. What you type goes into the Rivet's computer, where a program
+the Rivet started before can still see it, so type only what you'd be fine with the Rivet knowing,
+and no password of yours. Hand Back gives it back, and so does closing the view, or 20
 seconds with no sign of the page that took it, so a closed tab never leaves a Rivet waiting. A
 phone watches; taking over needs a paired computer, as changing a Rivet does. On a touch screen a
 tap clicks, a long press is a right click, a drag scrolls and Keyboard types; dragging with a
