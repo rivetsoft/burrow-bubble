@@ -346,7 +346,7 @@ impl Cloud {
         match (&self.setup_how, self.setup_code()) {
             (_, None) => {}
             (SetupCode::Given(_), Some(_)) => eprintln!("Burrow Bubble is ready to set up. Open this server's address and enter your BURROW_BUBBLE_SETUP_TOKEN to become its owner."),
-            (_, Some(code)) => eprintln!("Burrow Bubble is ready to set up. Open this server's address and enter {code} to become its owner. The code works for 30 minutes."),
+            (_, Some(code)) => eprintln!("Burrow Bubble is ready to set up. Open this server's address and paste {code} to become its owner. The code works for 30 minutes."),
         }
     }
 

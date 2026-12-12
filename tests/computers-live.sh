@@ -44,7 +44,7 @@ say "A server with computers set up"
 start
 grep -q "Rivets can have computers on this server" "$data/log" || { cat "$data/log"; fail "the log doesn't say computers are on"; }
 grep "Burrow Bubble:" "$data/log" | grep -i "computer\|socket" || true
-code=$(grep -oE 'enter [^ ]+ to become' "$data/log" | head -1 | cut -d' ' -f2)
+code=$(grep -oE 'paste [^ ]+ to become' "$data/log" | head -1 | cut -d' ' -f2)
 [ -n "$code" ] || { cat "$data/log"; fail "no setup code in the log"; }
 token=$(curl -fs -H 'Content-Type: application/json' -d "{\"code\":\"$code\",\"name\":\"Live Check\",\"device\":\"Laptop\"}" "$S/api/v1/setup" | json 'v["token"]')
 A="Authorization: Bearer $token"
