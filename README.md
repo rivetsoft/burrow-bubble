@@ -945,9 +945,9 @@ through the compositor inside the computer, and nothing in it listens on a port.
 **Debian's fixes, each week.** GitHub builds the image again once a week with Debian's current
 packages and browser, and publishes it under the same version. The server fetches that image
 again once a day. A computer that's asleep and was made from an older build is made again from
-the newer one the next time it wakes: its home folder stays, and nothing a Rivet made goes with
-it, since a Rivet's programs can write nowhere else but `/tmp` and the like, which are kept in
-memory and empty each time it sleeps anyway. A computer
+the newer one the next time it wakes: its home folder stays, and nothing else a Rivet made is lost: outside its home, a Rivet's programs
+can write only to `/tmp` and the like, which are kept in memory and emptied each time it sleeps
+anyway. A computer
 that's awake is left alone until it has slept. The first wake after a newer build is slower by a
 few seconds, and the server fetches about 190 MB a week for it, the browser's layer; the Rivet
 apps' layer is fetched only when the apps change. In Incus and at Boat the browser is Debian's
@@ -1012,8 +1012,8 @@ Podman, which sends a PNG of what changed at most 8 times a second and nothing w
 still, and the page gets them in an event stream. The computer opens no port for it. Watching an
 asleep computer shows that it's asleep, with a button to wake it; it isn't woken otherwise. A
 computer without the Rivet apps says it has no screen. On a paired computer, Take Over sends your
-clicks, keys, typing and scrolling to the screen while the Rivet's tools wait, all of them, and the
-bar always says who has the screen. What you type goes into the Rivet's computer, where a program
+clicks, keys, typing and scrolling to the screen while all of the Rivet's tools wait, and the bar
+always says who has the screen. What you type goes into the Rivet's computer, where a program
 the Rivet started before can still see it, so type only what you'd be fine with the Rivet knowing,
 and no password of yours. Hand Back gives it back, and so does closing the view, or 20
 seconds with no sign of the page that took it, so a closed tab never leaves a Rivet waiting. A
