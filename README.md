@@ -2,8 +2,12 @@
 
 # Burrow Bubble
 
-The Rivet server you host yourself, on a VPS, a box at home or a Coolify host. **Early alpha**:
-held back from release, and built from source.
+<!-- copy:lead -->
+**Your own cloud, on your own server.** A server for the Rivet apps and your Rivets that you run yourself. Your data never reaches our servers, because we don't have any.
+<!-- /copy:lead -->
+
+It runs on a VPS, a box at home or a Coolify host. **Early alpha**: held back from release, and
+built from source.
 
 It sets up the server's owner, pairs your computers and phones with a short code, and keeps a
 token for each device that you can forget at any time. Your Rivets can live on it: the server runs
