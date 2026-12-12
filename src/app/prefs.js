@@ -1292,6 +1292,15 @@ function boatKeyForm(replacing) {
   ], "Save Key", () => api("PUT", "/api/v1/computers/boat-key", { key: key.value }));
 }
 
+// The line under This server, with what the check of its computers' network found.
+function serverNote(server, shares) {
+  const net = server.network;
+  if (!net || net.state === "closed") return shares;
+  if (net.state === "checking") return "Checking that computers here can't reach this server's private network.";
+  const why = net.state === "open" ? "computers here can reach this server's private network (" + net.reached.join(", ") + ")" : "this server couldn't check what its computers can reach";
+  return net.allowed ? shares + " Note: " + why + "." : "Off: " + why + ". Burrow Bubble's README says how to close it.";
+}
+
 PAGES.computers = async (box) => {
   const c = await api("GET", "/api/v1/computers");
   const b = c.boat || {}, server = c.server || {}, incus = c.incus || {};
@@ -1299,7 +1308,7 @@ PAGES.computers = async (box) => {
   const use = (where, label) => btn(label, "", () => act(() => api("PUT", "/api/v1/computers", { where })));
   put(box, intro("", "Each Rivet with its computer on gets a Linux computer of its own. Choose where they run."));
   put(box, heading("Where they run", 0), list([
-    row("computer", "This server", c.where === "server" ? chip("In use") : null, server.available ? "Shares this server's memory and processors: " + server.most + " at a time, up to " + gb(server.memory_mb) + " GB each." : "Needs a rootless Podman socket on this server, as Burrow Bubble's README says.", server.available && c.where !== "server" ? use("server", "Use This Server") : null),
+    row("computer", "This server", c.where === "server" ? chip("In use") : null, server.available ? serverNote(server, "Shares this server's memory and processors: " + server.most + " at a time, up to " + gb(server.memory_mb) + " GB each.") : "Needs a rootless Podman socket on this server, as Burrow Bubble's README says.", server.available && (!server.network || server.network.allowed) && c.where !== "server" ? use("server", "Use This Server") : null),
     incus.available ? row("server", "Incus", c.where === "incus" ? chip("In use") : null, (incus.vm ? "A virtual machine" : "A container") + " of its own for each Rivet, in your own Incus: " + incus.most + " at a time, up to " + gb(incus.memory_mb) + " GB each.", c.where !== "incus" ? use("incus", "Use Incus") : null) : null,
     row("globe", "Boat", [chip("Recommended", "accent"), c.where === "boat" ? chip("In use") : null], "A machine of its own for each Rivet, with " + gb(b.memory_mb || 4096) + " GB and " + (b.cpus || 2) + " processors, in your own Boat account.", b.opens && c.where !== "boat" ? use("boat", "Use Boat") : null),
   ].filter(Boolean)));

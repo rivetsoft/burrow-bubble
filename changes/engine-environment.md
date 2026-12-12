@@ -1,0 +1,1 @@
+- **Providers get only the environment they need.** `claude`, `codex`, `grok` and `opencode`, and the tool servers they start, get where programs are, the language, proxies, certificates and their own settings, and none of the server's own keys.

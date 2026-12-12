@@ -27,9 +27,13 @@
 //! month, when an idle one stops, and which are removed because their Rivet is gone. The Podman
 //! socket is hidden from every provider along with the rest of the server's data.
 //!
-//! A computer here has no folder of the server's or the person's in it and can't reach programs
-//! on the server's own address, whatever its settings say, so nothing a person keeps from AI can
-//! be put in one.
+//! A computer here has no folder of the server's or the person's in it and isn't given the
+//! server's localhost, whatever its settings say, so nothing a person keeps from AI can be put in
+//! one. Its network is otherwise the host's: pasta connects out as the Podman user, so without a
+//! firewall rule on the host for that user (the README's "Close the private network") a computer
+//! reaches the host's local network, its other containers and a cloud's metadata address. The
+//! server checks that at start from a throwaway container ([NETWORK_CHECK]), and gives out no
+//! computers here while it reaches any of them, unless the owner sets [OPEN_NETWORK_ENV].
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Write};
@@ -79,6 +83,8 @@ pub const INCUS_RUNNING_ENV: &str = "BURROW_BUBBLE_INCUS_RUNNING";
 pub const INCUS_IMAGE_ENV: &str = "BURROW_BUBBLE_INCUS_IMAGE";
 /// 1 for virtual machines in Incus instead of containers.
 pub const INCUS_VM_ENV: &str = "BURROW_BUBBLE_INCUS_VM";
+/// 1 to give out computers on this server even when they reach its private network.
+pub const OPEN_NETWORK_ENV: &str = "BURROW_BUBBLE_COMPUTERS_OPEN_NETWORK";
 /// The incus command's folder, in the data folder: the remote and the server's client certificate.
 const INCUS_DIR: &str = "incus";
 /// The remote's name in that folder. From when the server was Rivet Cloud; an Incus already joined keeps it.
@@ -336,6 +342,10 @@ pub struct Computers {
     pub caps: Caps,
     /// The Podman socket, which no provider may reach.
     hidden: Option<PathBuf>,
+    /// What the check of this server's computers' network found; None where there's no check.
+    network: Mutex<Option<Reach>>,
+    /// Whether the owner lets computers here reach the private network ([OPEN_NETWORK_ENV]).
+    open_network: bool,
     inner: Mutex<Inner>,
     freed: Condvar,
     hours: OnceLock<Hours>,
@@ -345,6 +355,88 @@ pub struct Computers {
     pub(crate) screens: Mutex<HashMap<String, Arc<crate::screen::Hub>>>,
     /// The terminals open, by the computer's tag and the device ([crate::terminal]).
     pub(crate) terminals: Mutex<HashMap<(String, String), Arc<crate::terminal::Terminal>>>,
+}
+
+/// What a computer on this server reached of the private network, from a throwaway one.
+#[derive(Clone, Debug, PartialEq)]
+enum Reach {
+    Checking,
+    /// Nothing it tried.
+    Closed,
+    /// These addresses, as `address:port`.
+    Open(Vec<String>),
+    /// The check didn't run or didn't finish, and why.
+    Unknown(String),
+}
+
+/// How long the network check may take, besides starting its container.
+const CHECK_LIMIT: Duration = Duration::from_secs(20);
+
+/// The check run in a throwaway computer: it tries to connect to each `address:port` it's given,
+/// to a cloud's metadata address and to its own gateway's web ports (not DNS, which the README's
+/// rule lets through), two seconds each, all at once, prints `reached ADDRESS:PORT` for each that
+/// answers, and `checked` when it's done. The check is a sample, not a proof: a network can hold
+/// private addresses it doesn't try.
+const NETWORK_CHECK: &str = r#"try_one() { timeout 2 bash -c "exec 3<>/dev/tcp/${1%:*}/${1##*:}" 2>/dev/null && echo "reached $1"; }
+gw=$(awk '$2 == "00000000" && $3 != "00000000" { print $3; exit }' /proc/net/route 2>/dev/null)
+set -- "$@" 169.254.169.254:80
+if [ ${#gw} = 8 ]; then g=$(printf '%d.%d.%d.%d' 0x${gw:6:2} 0x${gw:4:2} 0x${gw:2:2} 0x${gw:0:2}); set -- "$@" "$g:80" "$g:443"; fi
+for t in "$@"; do try_one "$t" & done
+wait
+echo checked"#;
+
+/// What the check found, from what it printed.
+fn reach_of(ran: Result<rivet_computer::Ran, String>) -> Reach {
+    let ran = match ran {
+        Ok(ran) => ran,
+        Err(e) => return Reach::Unknown(e),
+    };
+    let mut reached: Vec<String> = ran.output.lines().filter_map(|l| l.trim().strip_prefix("reached ")).map(str::to_string).collect();
+    reached.sort();
+    reached.dedup();
+    if !reached.is_empty() {
+        Reach::Open(reached)
+    } else if ran.code == Some(0) && ran.output.lines().any(|l| l.trim() == "checked") {
+        Reach::Closed
+    } else {
+        Reach::Unknown(ran.output.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("The check didn't finish.").to_string())
+    }
+}
+
+/// Whether computers on this server are given out after the check found `reach`.
+fn allows(reach: &Reach, open_network: bool) -> bool {
+    *reach == Reach::Closed || open_network
+}
+
+/// What the check tries besides its own: this server's own address on the port it listens on,
+/// and its gateway's web ports, which in a container is the host.
+fn own_targets(listen: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let port = listen.rsplit(':').next().and_then(|p| p.parse::<u16>().ok());
+    let own = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect("192.0.2.1:9").and_then(|_| s.local_addr())).ok().map(|a| a.ip());
+    if let (Some(std::net::IpAddr::V4(ip)), Some(port)) = (own, port)
+        && !ip.is_loopback()
+        && !ip.is_unspecified()
+    {
+        out.push(format!("{ip}:{port}"));
+    }
+    if let Some(gw) = gateway(&std::fs::read_to_string("/proc/net/route").unwrap_or_default()) {
+        out.extend([format!("{gw}:80"), format!("{gw}:443")]);
+    }
+    out
+}
+
+/// The default gateway in `/proc/net/route`'s text.
+fn gateway(route: &str) -> Option<std::net::Ipv4Addr> {
+    route
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (f.get(1) == Some(&"00000000")).then(|| f.get(2).and_then(|g| u32::from_str_radix(g, 16).ok())).flatten()
+        })
+        .find(|g| *g != 0)
+        .map(|g| std::net::Ipv4Addr::from(g.to_le_bytes()))
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -364,7 +456,7 @@ impl Computers {
     /// A socket that's named but doesn't work is said in the log, and leaves computers off.
     /// With no Podman socket, the computers are there only to take a Boat key, and only on a
     /// server that has a secret to seal it with; a server with neither has none, as before.
-    pub fn from_env(data: &Path) -> Option<Arc<Computers>> {
+    pub fn from_env(data: &Path, listen: &str) -> Option<Arc<Computers>> {
         let mut caps = Caps::from_env();
         let sealer = Sealer::from_env();
         let socket = std::env::var(SOCKET_ENV).ok().filter(|s| !s.trim().is_empty()).map(|s| PathBuf::from(s.trim()));
@@ -398,16 +490,30 @@ impl Computers {
         let vm = incus.as_ref().is_some_and(|i| i.is_vm());
         let incus = incus.map(|i| (i as Arc<dyn Provider>, vm));
         let hidden = local.as_ref().and(socket.clone());
-        let all = Computers::assemble(local.clone().map(|l| Arc::new(l) as Arc<dyn Provider>), data, caps.clone(), hidden, sealer, incus);
+        let mut all = Computers::assemble(local.clone().map(|l| Arc::new(l) as Arc<dyn Provider>), data, caps.clone(), hidden, sealer, incus);
+        if let Some(only) = Arc::get_mut(&mut all) {
+            only.open_network = std::env::var(OPEN_NETWORK_ENV).is_ok_and(|v| v.trim() == "1");
+            if local.is_some() {
+                *lock(&only.network) = Some(Reach::Checking);
+            }
+        }
         if let (Some(local), Some(socket)) = (local, socket) {
-            eprintln!("Burrow Bubble: Rivets can have computers on this server, through the Podman on {}: {} at once, each with up to {} MB and {} processors.", socket.display(), caps.running, caps.memory_mb, caps.cpus);
+            eprintln!("Burrow Bubble: Rivets can have computers on this server, through the Podman on {}: {} at once, each with up to {} MB and {} processors, once their network is checked.", socket.display(), caps.running, caps.memory_mb, caps.cpus);
             // Fetched now rather than on a Rivet's first tool call. A pull that fails is said in the
-            // log, and computers are made from the plain image until one works.
+            // log, and computers are made from the plain image until one works. Then a throwaway
+            // computer checks what the network reaches.
             let image = caps.image.clone();
+            let targets = own_targets(listen);
+            let checked = all.clone();
             std::thread::spawn(move || {
-                if let Err(e) = local.image(&image) {
-                    eprintln!("Burrow Bubble: no image for Rivets' computers yet: {e}");
-                }
+                let reach = match local.image(&image) {
+                    Err(e) => {
+                        eprintln!("Burrow Bubble: no image for Rivets' computers yet: {e}");
+                        Reach::Unknown("There's no image for computers yet.".into())
+                    }
+                    Ok(tag) => reach_of(local.try_network(&tag, NETWORK_CHECK, &targets, CHECK_LIMIT)),
+                };
+                checked.network_checked(reach);
             });
             if !rivet_engine::hides_sockets() {
                 eprintln!(
@@ -428,7 +534,7 @@ impl Computers {
     /// time, and checked each start to reach one restricted, closed project and nothing more.
     /// What's wrong is said in the log, and leaves Incus out.
     fn incus_from_env(data: &Path) -> Option<Arc<Incus>> {
-        let token = std::env::var(INCUS_TOKEN_ENV).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())?;
+        let token = crate::secrets::incus_token().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())?;
         let conf = data.join(INCUS_DIR);
         if let Err(e) = crate::store::make_private_dir(&conf) {
             eprintln!("Burrow Bubble: {INCUS_TOKEN_ENV} is set, but Rivets get no computers in Incus: its folder couldn't be made: {e}");
@@ -489,6 +595,8 @@ impl Computers {
             data: data.to_path_buf(),
             caps,
             hidden,
+            network: Mutex::new(None),
+            open_network: false,
             inner: Mutex::new(Inner { month, seconds, ..Inner::default() }),
             freed: Condvar::new(),
             hours: OnceLock::new(),
@@ -517,7 +625,7 @@ impl Computers {
 
     /// Where computers run now, and the provider there; None when nowhere is set up.
     fn place(&self) -> Option<(Place, Arc<dyn Provider>)> {
-        let local = || self.local.clone().map(|p| (Place::Server, p));
+        let local = || self.local.clone().filter(|_| self.network_allows()).map(|p| (Place::Server, p));
         let boat = || self.boat_here().map(|b| (Place::Boat, b as Arc<dyn Provider>));
         let incus = || self.incus.clone().map(|p| (Place::Incus, p));
         match *lock(&self.chosen) {
@@ -526,6 +634,39 @@ impl Computers {
             Some(Place::Incus) => incus(),
             None => local().or_else(incus).or_else(boat),
         }
+    }
+
+    /// Whether computers on this server may be given out, as far as their network goes.
+    fn network_allows(&self) -> bool {
+        lock(&self.network).as_ref().is_none_or(|r| allows(r, self.open_network))
+    }
+
+    /// Keeps what the network check found, and says it in the log.
+    fn network_checked(&self, reach: Reach) {
+        match (&reach, self.open_network) {
+            (Reach::Closed, _) => eprintln!("Burrow Bubble: computers on this server can't reach its private network. They're on."),
+            (Reach::Open(reached), false) => eprintln!(
+                "Burrow Bubble: WARNING: computers on this server reach its private network ({}), so Rivets get none here. Add the firewall rule in the README under \"Close the private network\" and start the server again, or set {OPEN_NETWORK_ENV}=1 to give them out anyway.",
+                reached.join(", ")
+            ),
+            (Reach::Open(reached), true) => eprintln!("Burrow Bubble: WARNING: computers on this server reach its private network ({}), and {OPEN_NETWORK_ENV}=1 gives them out anyway.", reached.join(", ")),
+            (Reach::Unknown(why), false) => eprintln!("Burrow Bubble: WARNING: couldn't check what computers on this server reach ({why}), so Rivets get none here. Set {OPEN_NETWORK_ENV}=1 to give them out anyway."),
+            (Reach::Unknown(why), true) => eprintln!("Burrow Bubble: WARNING: couldn't check what computers on this server reach ({why}), and {OPEN_NETWORK_ENV}=1 gives them out anyway."),
+            (Reach::Checking, _) => {}
+        }
+        *lock(&self.network) = Some(reach);
+    }
+
+    /// The network check for the owner's Computers page: null where there's none.
+    fn network_json(&self) -> Value {
+        let Some(reach) = lock(&self.network).clone() else { return Value::Null };
+        let (state, reached) = match reach {
+            Reach::Checking => ("checking", Vec::new()),
+            Reach::Closed => ("closed", Vec::new()),
+            Reach::Open(r) => ("open", r),
+            Reach::Unknown(_) => ("unknown", Vec::new()),
+        };
+        json!({ "state": state, "reached": reached, "allowed": self.network_allows(), "override": self.open_network })
     }
 
     /// Whether Rivets can have computers now.
@@ -1189,7 +1330,7 @@ impl Computers {
             "where": self.place().map(|(p, _)| p.word()),
             "chosen": lock(&self.chosen).map(Place::word),
             "running": lock(&self.inner).awake.len(),
-            "server": { "available": self.local.is_some(), "most": self.caps.running, "memory_mb": self.caps.memory_mb, "cpus": self.caps.cpus },
+            "server": { "available": self.local.is_some(), "most": self.caps.running, "memory_mb": self.caps.memory_mb, "cpus": self.caps.cpus, "network": self.network_json() },
             "incus": { "available": self.incus.is_some(), "most": self.caps.incus_running, "memory_mb": self.caps.memory_mb, "cpus": self.caps.cpus, "vm": self.incus_vm },
             "boat": { "sealing": self.sealer.is_some(), "key": saved, "opens": opens, "problem": problem, "size": self.caps.boat_size, "memory_mb": boat_mb, "cpus": boat_cpus, "most": self.caps.boat_running, "keep_alive": *lock(&self.keep), "history": history },
         })
@@ -1492,6 +1633,42 @@ pub(crate) mod tests {
 
     fn said(reply: &Value) -> (String, bool) {
         (reply["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string(), reply["result"]["isError"].as_bool().unwrap_or(false))
+    }
+
+    #[test]
+    fn the_network_check_reads_what_the_throwaway_computer_reached() {
+        let ran = |code, output: &str| Ok(rivet_computer::Ran { code, output: output.into() });
+        assert_eq!(reach_of(ran(Some(0), "checked\n")), Reach::Closed);
+        assert_eq!(reach_of(ran(Some(0), "reached 169.254.169.254:80\nreached 10.0.2.2:443\nreached 10.0.2.2:443\nchecked\n")), Reach::Open(vec!["10.0.2.2:443".into(), "169.254.169.254:80".into()]));
+        assert_eq!(reach_of(ran(None, "reached 192.168.1.1:80\n")), Reach::Open(vec!["192.168.1.1:80".into()]), "one address reached is enough, even when the check ran out of time");
+        assert_eq!(reach_of(ran(None, "")), Reach::Unknown("The check didn't finish.".into()));
+        assert_eq!(reach_of(ran(Some(127), "bash: not found\n")), Reach::Unknown("bash: not found".into()));
+        assert_eq!(reach_of(Err("Podman couldn't be run".into())), Reach::Unknown("Podman couldn't be run".into()));
+        assert!(allows(&Reach::Closed, false));
+        for reach in [Reach::Checking, Reach::Open(vec!["10.0.0.1:80".into()]), Reach::Unknown("no".into())] {
+            assert!(!allows(&reach, false), "{reach:?} gives out nothing");
+            assert!(allows(&reach, true), "unless the owner lets computers reach the private network");
+        }
+        let route = "Iface\tDestination\tGateway \tFlags\nveth0\t0000A8C0\t00000000\t0001\neth0\t00000000\t0100A8C0\t0003\n";
+        assert_eq!(gateway(route), Some(std::net::Ipv4Addr::new(192, 168, 0, 1)));
+        assert_eq!(gateway("Iface\tDestination\tGateway\n"), None);
+        assert!(NETWORK_CHECK.contains("169.254.169.254:80") && NETWORK_CHECK.ends_with("echo checked"));
+    }
+
+    #[test]
+    fn computers_here_are_given_out_only_once_their_network_is_closed() {
+        let data = folder("network");
+        let all = Computers::new(Arc::new(Fake::new()), &data, Caps::default(), None);
+        assert!(all.active() && all.owner_json()["server"]["network"].is_null(), "no check, as in tests and with no Podman");
+        *lock(&all.network) = Some(Reach::Checking);
+        assert!(!all.active(), "none while it's checked");
+        assert_eq!(all.owner_json()["server"]["network"]["state"], "checking");
+        all.network_checked(Reach::Open(vec!["169.254.169.254:80".into()]));
+        assert!(!all.active());
+        let net = &all.owner_json()["server"]["network"];
+        assert_eq!((net["state"].as_str(), net["allowed"].as_bool(), net["reached"][0].as_str()), (Some("open"), Some(false), Some("169.254.169.254:80")));
+        all.network_checked(Reach::Closed);
+        assert!(all.active() && all.owner_json()["server"]["network"]["allowed"] == true);
     }
 
     #[test]

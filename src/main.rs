@@ -34,6 +34,7 @@ mod push;
 mod riveting;
 mod routines;
 mod screen;
+mod secrets;
 mod services;
 mod settings;
 mod shares;
@@ -84,6 +85,10 @@ BURROW_BUBBLE_COMPUTERS_SOCKET
           The rootless Podman socket of the machine the server runs on, so Rivets can have
           computers of their own there. Without it no Rivet has a computer. Never give it a
           Docker socket or a Podman that runs as root. compose.computers.yaml sets it.
+BURROW_BUBBLE_COMPUTERS_OPEN_NETWORK
+          1 to give out computers on this server even when they reach its private network
+          (local addresses, other containers, a cloud's metadata address). The server checks
+          at start; the README's firewall rule closes it.
 BURROW_BUBBLE_COMPUTERS_RUNNING
           How many computers run at once (by default 2). The next one waits for one to stop.
 BURROW_BUBBLE_COMPUTER_MEMORY_MB, BURROW_BUBBLE_COMPUTER_CPUS
@@ -104,6 +109,7 @@ BURROW_BUBBLE_CALDAV_PRIVATE
 
 fn main() {
     let old = carry_old_env();
+    secrets::take();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !old.is_empty() && args.first().is_some_and(|a| a == "serve") {
         eprintln!("Burrow Bubble was called Rivet Cloud. These settings still use the old names and work for now: {}. Rename each to start with BURROW_BUBBLE_ instead.", old.join(", "));
@@ -177,7 +183,7 @@ fn serve(data: PathBuf, listen: &str, proxies: usize) -> Result<(), String> {
     cloud.proxies = proxies;
     let shared = Arc::new(Mutex::new(cloud));
     let push = push::Push::open(data.clone(), shared.clone())?;
-    let computers = computers::Computers::from_env(&data);
+    let computers = computers::Computers::from_env(&data, listen);
     if let Some(computers) = &computers {
         let limits = shared.clone();
         computers.hours_from(move |person| limits.lock().unwrap_or_else(|e| e.into_inner()).limits_of(person).ok().and_then(|l| l.computer_hours));

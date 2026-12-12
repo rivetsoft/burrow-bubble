@@ -813,7 +813,37 @@ it runs as root, and gives Rivets no computers if it does.
    The socket is now `/run/user/10001/podman/podman.sock`, and only that user can open it.
    Podman is all the machine needs: the computer images bring their own init program (tini), so
    it doesn't matter whether the machine's Podman came with one (catatonit).
-2. Start the server with `compose.computers.yaml` added and `RIVET_COMPUTERS_RUN` set to the
+2. Close the private network to that user. This step is required. Podman without root gives a
+   computer its network through pasta, which connects out from the machine's own network as that
+   user, so without a firewall rule a computer reaches whatever the machine reaches: your local
+   network and router, other containers (Coolify's databases among them), this machine's own
+   addresses and a cloud's metadata address with its credentials. This nftables rule turns that
+   user away from private, link-local and local addresses and lets it reach DNS and the internet:
+
+   ```sh
+   sudo tee /etc/nftables.d/rivet-computers.nft >/dev/null <<'EOF'
+   table inet rivet_computers {
+     chain output {
+       type filter hook output priority 0; policy accept;
+       meta skuid 10001 ct state established,related accept
+       meta skuid 10001 meta l4proto { tcp, udp } th dport 53 accept
+       meta skuid 10001 ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8 } reject
+       meta skuid 10001 ip6 daddr { fc00::/7, fe80::/10, ::1 } reject
+       meta skuid 10001 fib daddr type local reject
+     }
+   }
+   EOF
+   sudo nft -f /etc/nftables.d/rivet-computers.nft
+   ```
+
+   Load the file at boot too (on most systems, include it from `/etc/nftables.conf` and enable
+   `nftables.service`). When it starts, the server checks from a throwaway computer whether a
+   computer reaches a cloud's metadata address, its gateway or the server itself. If one does, it
+   gives out no computers on this server, says so in the log and on the Computers page, and checks
+   again only when it starts again. `BURROW_BUBBLE_COMPUTERS_OPEN_NETWORK=1` gives them out anyway,
+   for a machine whose network holds nothing to protect. Run without Docker, the server itself is
+   that user, so the rule keeps it off private addresses too; run it in Docker if the server itself needs to reach a private address.
+3. Start the server with `compose.computers.yaml` added and `RIVET_COMPUTERS_RUN` set to the
    socket's folder:
 
    ```sh
@@ -823,7 +853,8 @@ it runs as root, and gives Rivets no computers if it does.
    In Coolify, paste both files' services as one and set `RIVET_COMPUTERS_RUN` under Environment
    Variables. Without Docker, run the server as that user and set
    `BURROW_BUBBLE_COMPUTERS_SOCKET=/run/user/10001/podman/podman.sock`.
-3. The log says "Rivets can have computers on this server", or why they can't. Then, on a paired
+4. The log says "Rivets can have computers on this server", then "computers on this server can't
+   reach its private network. They're on.", or why they can't. Then, on a paired
    computer, open a Rivet's details and turn Computer on.
 
 **Limits.** `BURROW_BUBBLE_COMPUTERS_RUNNING` is how many run at once (2 by default). When that many
