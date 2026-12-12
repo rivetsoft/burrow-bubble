@@ -182,7 +182,7 @@ const ok = (cond, what) => (checked++, cond || failures.push(what));
 const seen = (token, at) => call("POST", "/api/v1/settings/rivet-cloud-web/changes", token, { since: 0, changes: [{ key: "welcome", value: "done", clock: "1764000000000.0000.seed" }, { key: "menu", value: "seen", clock: "1764000000001.0000.seed" }] }, undefined, at);
 async function codeOf(at) {
   for (let i = 0; i < 100; i++) {
-    const all = [...log.matchAll(/enter ([0-9]{3}-[0-9]{3})/gi)].map((m) => m[1]);
+    const all = [...log.matchAll(/enter (\S+) to become/gi)].map((m) => m[1]);
     for (const code of all) {
       try {
         return (await call("POST", "/api/v1/setup", null, { code, name: "Sam", device: "Laptop" }, undefined, at)).token;

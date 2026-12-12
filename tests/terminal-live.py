@@ -93,8 +93,8 @@ try:
     text = open(os.path.join(data, "log")).read()
     if "Rivets can have computers on this server" not in text:
         fail("computers aren't on:\n" + text)
-    code = re.search(r"\b(\d{3})[ -]?(\d{3})\b", text)
-    _, owner = call("POST", "/api/v1/setup", {"code": code.group(1) + code.group(2), "name": "Live Check", "device": "Laptop"})
+    code = re.search(r"enter (\S+) to become", text)
+    _, owner = call("POST", "/api/v1/setup", {"code": code.group(1), "name": "Live Check", "device": "Laptop"})
     token = owner["token"]
     _, p = call("POST", "/api/v1/pairings", {"kind": "phone"}, token)
     _, phone = call("POST", "/api/v1/pair", {"code": p["code"], "device": "Phone"})

@@ -20,13 +20,17 @@
 //! so both see the same sync tokens. Changes count toward the sharer's storage, and a share to
 //! read refuses them. A guest has no calendars of their own, only what's shared with them.
 //!
+//! The server's lock is taken for the database only, never while files are read, hashed or
+//! written, and each request runs off the async workers, so a slow disk or a big address book
+//! never holds up sign-in or anyone else's requests. Changes to one person's things take turns.
+//!
 //! What's kept is the protocols' common core: collections, items, multiget, sync-collection,
 //! and calendar-query and addressbook-query by component. A query's time range isn't applied:
 //! the app gets every event of the kind it asked for and picks its own. Scheduling between people
 //! and free/busy aren't here.
 
 use crate::auth::{Cloud, Error};
-use crate::http::{App, lock_cloud, now, session};
+use crate::http::{App, Client, Shared, lock_cloud, now, session};
 use crate::shares::Grant;
 use crate::store;
 use axum::Router;
@@ -41,6 +45,7 @@ use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 /// The largest item the server takes: a contact with a photo fits.
 const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -283,9 +288,34 @@ fn wanted(doc: &xml::Node) -> Vec<String> {
     }
 }
 
+/// A collection deleted, or an account's calendars removed: the shares of them end, and so do
+/// invites to them not yet used, so a calendar made later with the same name isn't shared by them.
+pub(crate) fn collections_gone(cloud: &Shared, instance: &str, kind: &str, things: &[String]) -> Result<(), Error> {
+    let c = lock_cloud(cloud);
+    let mut ended = 0;
+    for thing in things {
+        ended += c.db().execute("DELETE FROM shares WHERE instance = ?1 AND kind = ?2 AND thing = ?3", params![instance, kind, thing])?;
+        c.db().execute("DELETE FROM invites WHERE share IS NOT NULL AND json_extract(share, '$.kind') = ?2 AND json_extract(share, '$.thing') = ?3 AND by_person IN (SELECT id FROM people WHERE instance = ?1)", params![instance, kind, thing])?;
+    }
+    if ended > 0 {
+        c.shares_ended.send_replace(());
+    }
+    Ok(())
+}
+
+/// The turn an instance's changes over /dav take, so two apps changing the same item at once
+/// can't both pass its If-Match.
+fn turn(instance: &str) -> Arc<Mutex<()>> {
+    static TURNS: Mutex<Option<HashMap<String, Arc<Mutex<()>>>>> = Mutex::new(None);
+    let mut all = TURNS.lock().unwrap_or_else(|e| e.into_inner());
+    let all = all.get_or_insert_with(HashMap::new);
+    all.retain(|_, t| Arc::strong_count(t) > 1);
+    all.entry(instance.to_string()).or_default().clone()
+}
+
 /// A request's view of one person's calendars and contacts, and of those shared with them.
 struct Dav<'a> {
-    db: &'a Connection,
+    cloud: &'a Shared,
     data: PathBuf,
     /// The person's instance and its folder; a guest has neither.
     own: Option<(String, PathBuf)>,
@@ -317,32 +347,41 @@ async fn well_known() -> Response {
     (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, "/dav/")]).into_response()
 }
 
-async fn dav(State(app): State<App>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+async fn dav(State(app): State<App>, Client(client): Client, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     if method == Method::OPTIONS {
         return (StatusCode::OK, [("DAV", "1, 3, calendar-access, addressbook, extended-mkcol"), ("Allow", "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, MKCOL, MKCALENDAR")]).into_response();
     }
-    let mut cloud = lock_cloud(&app.cloud);
-    let (person, name, instance) = match signed_in(&mut cloud, &headers) {
+    let cloud = app.cloud.clone();
+    tokio::task::spawn_blocking(move || answer(&cloud, &client, &method, &uri, &headers, &body)).await.unwrap_or_else(|e| refused(Error::Internal(e.to_string())))
+}
+
+/// A /dav request, answered on a blocking thread.
+fn answer(cloud: &Shared, client: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Response {
+    let signed = {
+        let mut c = lock_cloud(cloud);
+        signed_in(&mut c, headers, client).and_then(|(person, name, instance)| {
+            let mut lent = Vec::new();
+            for k in [Kind::Calendars, Kind::Contacts] {
+                lent.extend(c.shared_with(&person, k.share_kind())?.into_iter().map(|(id, g)| (id, k, g)));
+            }
+            Ok((name, instance, lent, c.data.clone()))
+        })
+    };
+    let (name, instance, lent, data) = match signed {
         Ok(w) => w,
         Err(e) => return refused(e),
     };
     let Some(res) = resource(uri.path()) else { return refused(Error::NotFound) };
-    let mut lent = Vec::new();
-    for k in [Kind::Calendars, Kind::Contacts] {
-        match cloud.shared_with(&person, k.share_kind()) {
-            Ok(grants) => lent.extend(grants.into_iter().map(|(id, g)| (id, k, g))),
-            Err(e) => return refused(e),
-        }
-    }
     if matches!(method.as_str(), "PUT" | "MKCOL" | "MKCALENDAR") {
         // What's added to a shared calendar is kept in the sharer's Burrow Bubble and counts there.
         let to = match &res {
             Res::Collection(k, c) | Res::Item(k, c, _) => c.strip_prefix(LENT).and_then(|id| lent.iter().find(|(i, kind, _)| i == id && kind == k)),
             _ => None,
         };
+        let incoming = body.len() as u64;
         let room = match (to, &instance) {
-            (Some((_, _, g)), _) => cloud.has_room(&g.instance).map_err(|_| Error::Forbidden(format!("{}'s Burrow Bubble is full, so nothing more fits in what they share. Ask them to make room.", g.by))),
-            (None, Some(i)) => cloud.has_room(i),
+            (Some((_, _, g)), _) => crate::people::room_for(cloud, &g.instance, incoming).map_err(|_| Error::Forbidden(format!("{}'s Burrow Bubble is full, so nothing more fits in what they share. Ask them to make room.", g.by))),
+            (None, Some(i)) => crate::people::room_for(cloud, i, incoming),
             (None, None) => Ok(()),
         };
         if let Err(e) = room {
@@ -350,19 +389,19 @@ async fn dav(State(app): State<App>, method: Method, uri: Uri, headers: HeaderMa
         }
     }
     let own = instance.map(|i| {
-        let home = store::instance_dir(&cloud.data, &i);
+        let home = store::instance_dir(&data, &i);
         (i, home)
     });
-    let d = Dav { db: cloud.db(), data: cloud.data.clone(), own, name, lent };
+    let d = Dav { cloud, data, own, name, lent };
     let depth = if headers.get("Depth").and_then(|v| v.to_str().ok()).is_some_and(|v| v.trim() == "0") { 0 } else { 1 };
-    let text = String::from_utf8_lossy(&body);
+    let text = String::from_utf8_lossy(body);
     let result = match method.as_str() {
         "PROPFIND" => d.propfind(&res, depth, &text),
         "PROPPATCH" => d.proppatch(&res, &text),
         "REPORT" => d.report(&res, &text),
-        "GET" | "HEAD" => d.get(&res, method == Method::HEAD),
-        "PUT" => d.put(&res, &headers, &body),
-        "DELETE" => d.delete(&res, &headers),
+        "GET" | "HEAD" => d.get(&res, *method == Method::HEAD),
+        "PUT" => d.put(&res, headers, body),
+        "DELETE" => d.delete(&res, headers),
         "MKCOL" | "MKCALENDAR" => d.mkcol(&res, &text),
         _ => Ok(said(StatusCode::METHOD_NOT_ALLOWED, "That isn't something this server does.")),
     };
@@ -370,8 +409,9 @@ async fn dav(State(app): State<App>, method: Method, uri: Uri, headers: HeaderMa
 }
 
 /// Who a request signs in as: a device's token, or a name and an app password. Gives the
-/// person's id, name and instance (a guest has none).
-fn signed_in(cloud: &mut Cloud, headers: &HeaderMap) -> Result<(String, String, Option<String>), Error> {
+/// person's id, name and instance (a guest has none). Wrong app passwords count against the
+/// client's address.
+fn signed_in(cloud: &mut Cloud, headers: &HeaderMap, client: &str) -> Result<(String, String, Option<String>), Error> {
     let auth = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
     if let Some(token) = auth.strip_prefix("Bearer ") {
         let s = cloud.session(token.trim(), now())?;
@@ -379,13 +419,38 @@ fn signed_in(cloud: &mut Cloud, headers: &HeaderMap) -> Result<(String, String, 
     } else if let Some(basic) = auth.strip_prefix("Basic ") {
         let text = crate::engines::unbase64(basic.trim()).and_then(|b| String::from_utf8(b).ok()).ok_or(Error::Unauthorized)?;
         let (user, password) = text.split_once(':').ok_or(Error::Unauthorized)?;
-        cloud.app_password_login(user, password, now())
+        cloud.app_password_login(user, password, client, now())
     } else {
         Err(Error::Unauthorized)
     }
 }
 
+/// An item as a collection's folder has it now: its name, its ETag and stamp (None: gone), and
+/// whether that's a change.
+type Seen = (String, Option<(String, String)>, bool);
+
+/// Records an item as it is now (None: gone), with a change in the journal when it changed.
+fn note_in(db: &Connection, instance: &str, key: &str, name: &str, now: Option<(&str, &str)>, changed: bool) -> Result<(), rusqlite::Error> {
+    match now {
+        Some((etag, stamp)) => db.execute(
+            "INSERT INTO dav_items (instance, collection, name, etag, stamp) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (instance, collection, name) DO UPDATE SET etag = excluded.etag, stamp = excluded.stamp",
+            params![instance, key, name, etag, stamp],
+        )?,
+        None => db.execute("DELETE FROM dav_items WHERE instance = ?1 AND collection = ?2 AND name = ?3", params![instance, key, name])?,
+    };
+    if changed {
+        db.execute("INSERT INTO dav_changes (instance, collection, name, deleted) VALUES (?1, ?2, ?3, ?4)", params![instance, key, name, now.is_none()])?;
+    }
+    Ok(())
+}
+
 impl Dav<'_> {
+    /// Database work, under the server's lock for just as long as it takes.
+    fn db<T>(&self, work: impl FnOnce(&Connection) -> Result<T, rusqlite::Error>) -> Result<T, Error> {
+        Ok(work(lock_cloud(self.cloud).db())?)
+    }
+
     /// The folder of a kind's collections, made with one collection to start with the first
     /// time it's asked for, as most phones can't make an address book of their own.
     fn kind_dir(&self, k: Kind) -> Result<PathBuf, Error> {
@@ -439,15 +504,13 @@ impl Dav<'_> {
     /// folder: a file added, changed or removed by hand is a change like one made over /dav.
     fn items(&self, k: Kind, c: &str) -> Result<Vec<(String, String)>, Error> {
         let Place { instance, dir, key, .. } = self.place(k, c)?;
-        let mut known: HashMap<String, (String, String)> = HashMap::new();
-        {
-            let mut stmt = self.db.prepare("SELECT name, etag, stamp FROM dav_items WHERE instance = ?1 AND collection = ?2")?;
-            for row in stmt.query_map(params![instance, key], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, String>(2)?))))? {
-                let (n, v) = row?;
-                known.insert(n, v);
-            }
-        }
-        let tx = self.db.unchecked_transaction()?;
+        let mut known: HashMap<String, (String, String)> = self.db(|db| {
+            let mut stmt = db.prepare("SELECT name, etag, stamp FROM dav_items WHERE instance = ?1 AND collection = ?2")?;
+            stmt.query_map(params![instance, key], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, String>(2)?))))?.collect()
+        })?;
+        // The folder is read and its changed files hashed with no lock held; what changed is
+        // written to the journal after, in one go.
+        let mut seen: Vec<Seen> = Vec::new();
         let mut out = Vec::new();
         for entry in std::fs::read_dir(&dir).map_err(|e| Error::Internal(e.to_string()))?.flatten() {
             let Ok(name) = entry.file_name().into_string() else { continue };
@@ -464,40 +527,36 @@ impl Dav<'_> {
                 old => {
                     let Ok(bytes) = std::fs::read(entry.path()) else { continue };
                     let etag = etag_of(&bytes);
-                    self.note(instance, &key, &name, Some((&etag, &st)), old.map(|o| o.0).as_deref() != Some(etag.as_str()))?;
+                    let changed = old.map(|o| o.0).as_deref() != Some(etag.as_str());
+                    seen.push((name.clone(), Some((etag.clone(), st)), changed));
                     etag
                 }
             };
             out.push((name, etag));
         }
-        for name in known.into_keys() {
-            self.note(instance, &key, &name, None, true)?;
+        seen.extend(known.into_keys().map(|name| (name, None, true)));
+        if !seen.is_empty() {
+            self.db(|db| {
+                let tx = db.unchecked_transaction()?;
+                for (name, now, changed) in &seen {
+                    note_in(db, instance, &key, name, now.as_ref().map(|(e, s)| (e.as_str(), s.as_str())), *changed)?;
+                }
+                tx.commit()
+            })?;
         }
-        tx.commit()?;
         out.sort();
         Ok(out)
     }
 
     /// Records an item as it is now (None: gone), with a change in the journal when it changed.
     fn note(&self, instance: &str, key: &str, name: &str, now: Option<(&str, &str)>, changed: bool) -> Result<(), Error> {
-        match now {
-            Some((etag, stamp)) => self.db.execute(
-                "INSERT INTO dav_items (instance, collection, name, etag, stamp) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (instance, collection, name) DO UPDATE SET etag = excluded.etag, stamp = excluded.stamp",
-                params![instance, key, name, etag, stamp],
-            )?,
-            None => self.db.execute("DELETE FROM dav_items WHERE instance = ?1 AND collection = ?2 AND name = ?3", params![instance, key, name])?,
-        };
-        if changed {
-            self.db.execute("INSERT INTO dav_changes (instance, collection, name, deleted) VALUES (?1, ?2, ?3, ?4)", params![instance, key, name, now.is_none()])?;
-        }
-        Ok(())
+        self.db(|db| note_in(db, instance, key, name, now, changed))
     }
 
     /// The collection's place in the journal: its last change.
     fn version(&self, k: Kind, c: &str) -> i64 {
         let Ok(p) = self.place(k, c) else { return 0 };
-        self.db.query_row("SELECT COALESCE(MAX(version), 0) FROM dav_changes WHERE instance = ?1 AND collection = ?2", params![p.instance, p.key], |r| r.get(0)).unwrap_or(0)
+        self.db(|db| db.query_row("SELECT COALESCE(MAX(version), 0) FROM dav_changes WHERE instance = ?1 AND collection = ?2", params![p.instance, p.key], |r| r.get(0))).unwrap_or(0)
     }
 
     fn meta(&self, k: Kind, c: &str, file: &str) -> Option<String> {
@@ -555,7 +614,7 @@ impl Dav<'_> {
             // Burrow Bubble's API from a computer, never by PROPPATCH.
             ("ai-access", Collection(k, c)) => {
                 let place = self.place(*k, c).ok()?;
-                let on = crate::ai::allowed(self.db, &self.data, place.instance, k.share_kind(), &place.key[k.dir().len() + 1..]);
+                let on = crate::ai::allowed(lock_cloud(self.cloud).db(), &self.data, place.instance, k.share_kind(), &place.key[k.dir().len() + 1..]);
                 format!("<r:ai-access>{}</r:ai-access>", if on { "on" } else { "off" })
             }
             ("getctag", Collection(k, c)) => format!("<cs:getctag>{SYNC}{}</cs:getctag>", self.version(*k, c)),
@@ -676,9 +735,11 @@ impl Dav<'_> {
                     let body = r#"<?xml version="1.0" encoding="utf-8"?><d:error xmlns:d="DAV:"><d:valid-sync-token/></d:error>"#;
                     return Ok((StatusCode::FORBIDDEN, [(header::CONTENT_TYPE, "application/xml; charset=utf-8")], body).into_response());
                 };
-                let mut stmt = self.db.prepare("SELECT DISTINCT name FROM dav_changes WHERE instance = ?1 AND collection = ?2 AND version > ?3 ORDER BY name")?;
                 let p = self.place(*k, c)?;
-                stmt.query_map(params![p.instance, p.key, since], |r| r.get(0))?.collect::<Result<_, _>>()?
+                self.db(|db| {
+                    let mut stmt = db.prepare("SELECT DISTINCT name FROM dav_changes WHERE instance = ?1 AND collection = ?2 AND version > ?3 ORDER BY name")?;
+                    stmt.query_map(params![p.instance, p.key, since], |r| r.get(0))?.collect::<Result<_, _>>()
+                })?
             };
             let etags: HashMap<&str, &str> = items.iter().map(|(n, e)| (n.as_str(), e.as_str())).collect();
             for name in names {
@@ -775,6 +836,8 @@ impl Dav<'_> {
             other => other?,
         };
         place.writable(*k)?;
+        let turn = turn(place.instance);
+        let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
         let dir = &place.dir;
         let text = std::str::from_utf8(body).unwrap_or("");
         if !text.trim_start_matches('\u{feff}').trim_start().to_ascii_uppercase().starts_with(k.begins()) {
@@ -809,6 +872,8 @@ impl Dav<'_> {
                     return Err(Error::NotFound);
                 }
                 place.writable(*k)?;
+                let turn = turn(place.instance);
+                let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
                 let etag = etag_of(&std::fs::read(&path).map_err(|e| Error::Internal(e.to_string()))?);
                 if !Self::allowed(headers, Some(&etag)) {
                     return Ok(said(StatusCode::PRECONDITION_FAILED, "It changed on the server since you last had it."));
@@ -834,7 +899,8 @@ impl Dav<'_> {
                     }
                 }
                 std::fs::rename(dir, trash.join(format!("{}-{}-{c}-{at}", place.instance, k.dir()))).map_err(|e| Error::Internal(e.to_string()))?;
-                self.db.execute("DELETE FROM dav_items WHERE instance = ?1 AND collection = ?2", params![place.instance, place.key])?;
+                self.db(|db| db.execute("DELETE FROM dav_items WHERE instance = ?1 AND collection = ?2", params![place.instance, place.key]))?;
+                collections_gone(self.cloud, place.instance, k.share_kind(), std::slice::from_ref(c))?;
                 Ok(StatusCode::NO_CONTENT.into_response())
             }
             _ => Err(Error::Forbidden("Only a calendar, an address book or an item can be deleted.".into())),
@@ -872,7 +938,7 @@ impl Dav<'_> {
 /// with a zone come as instants (UTC), so the phone shows them on its own clock; all-day and
 /// floating events come as the day and time written.
 async fn agenda(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Result<Json<Value>, Error> {
-    use chrono::{Local, NaiveDate, TimeZone};
+    use chrono::{Local, NaiveDate};
     let who = session(&app.cloud, &headers)?;
     let (data, lent) = {
         let cloud = crate::http::lock_cloud(&app.cloud);
@@ -881,11 +947,18 @@ async fn agenda(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Result<
     let query: HashMap<String, String> = uri.query().unwrap_or("").split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.to_string(), percent_decode(v).unwrap_or_default())).collect();
     let from = query.get("from").and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).unwrap_or_else(|| Local::now().date_naive());
     let days = query.get("days").and_then(|d| d.parse::<i64>().ok()).unwrap_or(14).clamp(1, 62);
+    // Reading calendars and working out what repeats is slow work, so it runs off the async workers.
+    tokio::task::spawn_blocking(move || Json(agenda_of(&data, who.instance.as_deref(), &lent, from, days))).await.map_err(|e| Error::Internal(e.to_string()))
+}
+
+/// The person's own calendars and those shared with them, and their events from `from` for `days`.
+fn agenda_of(data: &Path, instance: Option<&str>, lent: &[(String, Grant)], from: chrono::NaiveDate, days: i64) -> Value {
+    use chrono::{Local, TimeZone};
     let to = from + chrono::Duration::days(days);
     // The person's own calendars, then each one shared with them, which says who shared it.
     let mut stores: Vec<(rivet_cal::Store, Option<&str>)> = Vec::new();
-    if let Some(instance) = &who.instance {
-        let root = store::instance_dir(&data, instance).join("calendars");
+    if let Some(instance) = instance {
+        let root = store::instance_dir(data, instance).join("calendars");
         if !root.join("personal").is_dir() {
             let first = root.join("personal");
             let _ = store::make_private_dir(&first);
@@ -894,8 +967,8 @@ async fn agenda(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Result<
         }
         stores.push((rivet_cal::Store::open(&root), None));
     }
-    for (_, g) in &lent {
-        let mut s = rivet_cal::Store::open(&store::instance_dir(&data, &g.instance).join("calendars"));
+    for (_, g) in lent {
+        let mut s = rivet_cal::Store::open(&store::instance_dir(data, &g.instance).join("calendars"));
         s.calendars.retain(|c| c.id == g.thing);
         stores.push((s, Some(&g.by)));
     }
@@ -924,15 +997,18 @@ async fn agenda(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Result<
             Some(json!({ "calendar": first + o.cal, "calendar_id": store.calendars.get(o.cal).and_then(|c| c.dir.file_name()).and_then(|n| n.to_str()), "uid": ev.uid, "summary": ev.summary, "location": ev.location, "description": ev.description, "start": start, "end": end, "all_day": o.all_day, "repeats": o.repeats, "repeat": rivet_cal::face::repeat_id(ev.rrule.as_deref()), "rule": ev.rrule, "zone": zone }))
         }));
     }
-    Ok(Json(json!({ "from": from.to_string(), "days": days, "calendars": calendars, "events": events })))
+    json!({ "from": from.to_string(), "days": days, "calendars": calendars, "events": events })
 }
 
 /// The page's view of a person's address books, as /dav gives it to a contacts app: their own
 /// and those shared with them, each checked through its share on every request.
-fn web_dav<'a>(cloud: &'a Cloud, who: &crate::auth::Session) -> Result<Dav<'a>, Error> {
-    let lent = cloud.shared_with(&who.person, Kind::Contacts.share_kind())?.into_iter().map(|(id, g)| (id, Kind::Contacts, g)).collect();
-    let own = who.instance.as_ref().map(|i| (i.clone(), store::instance_dir(&cloud.data, i)));
-    Ok(Dav { db: cloud.db(), data: cloud.data.clone(), own, name: who.person_name.clone(), lent })
+fn web_dav<'a>(cloud: &'a Shared, who: &crate::auth::Session) -> Result<Dav<'a>, Error> {
+    let (lent, data) = {
+        let c = lock_cloud(cloud);
+        (c.shared_with(&who.person, Kind::Contacts.share_kind())?.into_iter().map(|(id, g)| (id, Kind::Contacts, g)).collect(), c.data.clone())
+    };
+    let own = who.instance.as_ref().map(|i| (i.clone(), store::instance_dir(&data, i)));
+    Ok(Dav { cloud, data, own, name: who.person_name.clone(), lent })
 }
 
 /// Every contact in the person's address books for the Contacts tab, as the vCard text kept on
@@ -941,15 +1017,19 @@ fn web_dav<'a>(cloud: &'a Cloud, who: &crate::auth::Session) -> Result<Dav<'a>, 
 /// whether AI may read it.
 async fn contacts(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
     let who = session(&app.cloud, &headers)?;
-    let cloud = lock_cloud(&app.cloud);
-    let d = web_dav(&cloud, &who)?;
+    let cloud = app.cloud.clone();
+    tokio::task::spawn_blocking(move || contacts_of(&cloud, &who)).await.map_err(|e| Error::Internal(e.to_string()))?
+}
+
+fn contacts_of(cloud: &Shared, who: &crate::auth::Session) -> Result<Json<Value>, Error> {
+    let d = web_dav(cloud, who)?;
     let (mut books, mut cards) = (Vec::new(), Vec::new());
     for c in d.collections(Kind::Contacts)? {
         let place = d.place(Kind::Contacts, &c)?;
         let name = std::fs::read_to_string(place.dir.join("displayname")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| c.clone());
         let ai = match place.lent {
             Some(_) => None,
-            None => Some(crate::ai::allowed(cloud.db(), &cloud.data, place.instance, "contacts", &c)),
+            None => Some(crate::ai::allowed(lock_cloud(cloud).db(), &d.data, place.instance, "contacts", &c)),
         };
         books.push(json!({ "id": c, "name": name, "shared_by": place.lent.map(|g| g.by.clone()), "read_only": place.lent.is_some_and(|g| !g.edit), "ai": ai }));
         for (item, etag) in d.items(Kind::Contacts, &c)? {
@@ -965,16 +1045,21 @@ async fn contacts(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
 /// and what goes into a shared address book counts toward the sharer's storage.
 async fn put_contact(State(app): State<App>, axum::extract::Path((book, item)): axum::extract::Path<(String, String)>, headers: HeaderMap, body: Bytes) -> Result<Response, Error> {
     let who = session(&app.cloud, &headers)?;
-    let cloud = lock_cloud(&app.cloud);
-    let d = web_dav(&cloud, &who)?;
-    if !plain(&book) || !plain(&item) {
-        return Err(Error::NotFound);
-    }
-    match book.strip_prefix(LENT).and_then(|id| d.lent.iter().find(|(i, _, _)| i == id)) {
-        Some((_, _, g)) => cloud.has_room(&g.instance).map_err(|_| Error::Forbidden(format!("{}'s Burrow Bubble is full, so nothing more fits in what they share. Ask them to make room.", g.by)))?,
-        None => cloud.has_room(who.instance.as_deref().ok_or(Error::NotFound)?)?,
-    }
-    d.put(&Res::Item(Kind::Contacts, book, item), &headers, &body)
+    let cloud = app.cloud.clone();
+    tokio::task::spawn_blocking(move || {
+        let d = web_dav(&cloud, &who)?;
+        if !plain(&book) || !plain(&item) {
+            return Err(Error::NotFound);
+        }
+        let incoming = body.len() as u64;
+        match book.strip_prefix(LENT).and_then(|id| d.lent.iter().find(|(i, _, _)| i == id)) {
+            Some((_, _, g)) => crate::people::room_for(&cloud, &g.instance, incoming).map_err(|_| Error::Forbidden(format!("{}'s Burrow Bubble is full, so nothing more fits in what they share. Ask them to make room.", g.by)))?,
+            None => crate::people::room_for(&cloud, who.instance.as_deref().ok_or(Error::NotFound)?, incoming)?,
+        }
+        d.put(&Res::Item(Kind::Contacts, book, item), &headers, &body)
+    })
+    .await
+    .map_err(|e| Error::Internal(e.to_string()))?
 }
 
 #[cfg(test)]
@@ -1270,6 +1355,41 @@ mod tests {
     }
 
     #[test]
+    fn a_share_ends_with_the_calendar_and_a_new_one_of_the_same_name_isnt_shared() {
+        let (addr, code, _data) = start_in("dav-share-deleted");
+        let aaron = owner(&addr, &code);
+        raw(&addr, "PROPFIND", "/dav/calendars/", &[("Authorization", &aaron), ("Depth", "1")], "");
+        let (sam, share) = join_share(&addr, &aaron, json!({ "kind": "calendar", "thing": "personal", "access": "read", "name": "Sam" }), "Sam");
+        let col = format!("/dav/calendars/@{}/", share["id"].as_str().unwrap());
+        assert_eq!(raw(&addr, "PROPFIND", &col, &[("Authorization", &sam), ("Depth", "0")], "").0, 207);
+        assert_eq!(raw(&addr, "DELETE", "/dav/calendars/personal/", &[("Authorization", &aaron)], "").0, 204);
+        // The web Calendar makes Personal again; what Aaron puts in it stays his.
+        let (_, _, mine) = call(&addr, "GET", "/api/v1/calendar?from=2026-12-01&days=7", &[("Authorization", &aaron)], None);
+        assert_eq!(mine["calendars"][0]["id"], "personal");
+        assert_eq!(raw(&addr, "PUT", "/dav/calendars/personal/secret.ics", &[("Authorization", &aaron)], &EVENT.replace("Standup", "Secret")).0, 201);
+        assert_eq!(raw(&addr, "PROPFIND", &col, &[("Authorization", &sam), ("Depth", "1")], "").0, 404);
+        let (_, _, theirs) = call(&addr, "GET", "/api/v1/calendar?from=2026-12-01&days=7", &[("Authorization", &sam)], None);
+        assert_eq!(theirs["calendars"], json!([]));
+    }
+
+    #[test]
+    fn an_event_repeating_every_second_from_the_year_one_doesnt_stall_the_agenda() {
+        let (addr, code, _data) = start_in("dav-off-lock");
+        let aaron = owner(&addr, &code);
+        raw(&addr, "PROPFIND", "/dav/calendars/", &[("Authorization", &aaron), ("Depth", "1")], "");
+        // An event that repeats every second from the year one, as a shared calendar could hold.
+        let busy = EVENT.replace("DTSTART:20261203T140000Z", "DTSTART:00010101T000000Z").replace("DTEND:20261203T143000Z", "DTEND:00010101T000001Z").replace("SUMMARY:Standup", "RRULE:FREQ=SECONDLY\r\nSUMMARY:Busy");
+        assert!(busy.contains("FREQ=SECONDLY") && busy.contains("00010101"), "{busy}");
+        assert_eq!(raw(&addr, "PUT", "/dav/calendars/personal/busy.ics", &[("Authorization", &aaron)], &busy).0, 201);
+        let started = std::time::Instant::now();
+        let (s, _, agenda) = call(&addr, "GET", "/api/v1/calendar?from=2026-12-01&days=2", &[("Authorization", &aaron)], None);
+        assert_eq!(s, 200);
+        assert!(!agenda["events"].as_array().unwrap().is_empty());
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "took {:?}", started.elapsed());
+        assert_eq!(call(&addr, "GET", "/api/v1/me", &[("Authorization", &aaron)], None).0, 200);
+    }
+
+    #[test]
     fn a_shared_calendar_is_in_the_guests_home_to_read_or_edit_and_nothing_else_is() {
         let (addr, code, data) = start_in("dav-shares");
         let aaron = owner(&addr, &code);
@@ -1389,10 +1509,12 @@ mod tests {
         assert_eq!(raw(&addr, "PUT", &format!("{col}lee-1.vcf"), &[("Authorization", &aaron)], &lee).0, 201);
         assert_eq!(raw(&addr, "GET", "/dav/contacts/contacts/lee-1.vcf", &[("Authorization", &kim)], "").2, lee);
 
-        // Once Kim's Burrow Bubble is full, nothing more goes in, whoever writes it.
+        // Once Kim's Burrow Bubble is full, nothing more goes in, whoever writes it. A card
+        // bigger than what's left is refused before it's written.
         let big = CARD.replace("sam-1", "big-1").replace("Sam Rivera", &"x".repeat(30000));
-        assert_eq!(raw(&addr, "PUT", "/dav/contacts/contacts/big-1.vcf", &[("Authorization", &kim)], &big).0, 201);
+        assert_eq!(raw(&addr, "PUT", "/dav/contacts/contacts/big-1.vcf", &[("Authorization", &kim)], &big).0, 403);
         for i in std::fs::read_dir(data.join("instances")).unwrap().flatten() {
+            std::fs::write(i.path().join("filler"), vec![b'x'; 30000]).unwrap();
             crate::people::remeasure(&i.file_name().to_string_lossy());
         }
         let (s, _, body) = raw(&addr, "PUT", &format!("{col}more.vcf"), &[("Authorization", &aaron)], CARD);

@@ -76,7 +76,7 @@ const fileUrl = (p, b) => "/api/v1/notes/Work/file?path=" + encodeURIComponent(p
 async function seed() {
   let code = null;
   for (let i = 0; i < 100 && !code; i++) {
-    code = (log.match(/enter ([0-9]{3}-[0-9]{3})/i) || [])[1];
+    code = (log.match(/enter (\S+) to become/i) || [])[1];
     if (!code) await sleep(200);
   }
   if (!code) throw new Error("the server gave no setup code:\n" + log);

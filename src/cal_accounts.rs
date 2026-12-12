@@ -153,9 +153,12 @@ fn sealer_of() -> Result<Sealer, Error> {
     Sealer::from_env().ok_or_else(|| Error::BadRequest(NO_KEY.into()))
 }
 
-fn instance_of(cloud: &crate::auth::Cloud, who: &crate::auth::Session) -> Result<(PathBuf, String), Error> {
+/// The person's instance folder and id. The server's lock is held only to read where the data
+/// is, so a slow account's sync never holds up anyone else.
+fn instance_of(app: &App, who: &crate::auth::Session) -> Result<(PathBuf, String), Error> {
     let id = who.instance.clone().ok_or(Error::NotFound)?;
-    Ok((store::instance_dir(&cloud.data, &id), id))
+    let data = http::lock_cloud(&app.cloud).data.clone();
+    Ok((store::instance_dir(&data, &id), id))
 }
 
 fn json_of(a: &Rec) -> Value {
@@ -174,8 +177,7 @@ fn json_of(a: &Rec) -> Value {
 
 async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, Error> {
     let who = http::session(&app.cloud, &headers)?;
-    let cloud = http::lock_cloud(&app.cloud);
-    let (dir, _) = instance_of(&cloud, &who)?;
+    let (dir, _) = instance_of(&app, &who)?;
     let accounts: Vec<Value> = load(&dir).iter().map(json_of).collect();
     let web = oauth::web_sign_in_block(Provider::Google, "");
     Ok(Json(json!({ "accounts": accounts, "sign_in": { "web": web.is_none(), "reason": web.unwrap_or(""), "redirect": format!("{}/api/v1/calendar/accounts/signed-in", crate::agents::origin(&headers)) } })))
@@ -340,23 +342,18 @@ fn bring(rec: &mut Rec, dir: &Path, sealer: &Sealer, now: i64) -> Result<(), Str
 async fn adopt(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
     let who = http::session(&app.cloud, &headers)?;
     let sealer = sealer_of()?;
-    let cloud = http::lock_cloud(&app.cloud);
-    let (dir, _) = instance_of(&cloud, &who)?;
-    let kind = body.get("kind").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let rec = hold(
-        &dir,
-        &sealer,
-        &Incoming {
-            kind: &kind,
-            name: body.get("name").and_then(Value::as_str).unwrap_or(""),
-            user: body.get("user").and_then(Value::as_str).unwrap_or(""),
-            url: body.get("url").and_then(Value::as_str).unwrap_or(""),
-            client: body.get("client").and_then(Value::as_str).unwrap_or(""),
-            secret: body.get("secret").and_then(Value::as_str).unwrap_or(""),
-            client_secret: body.get("client_secret").and_then(Value::as_str).unwrap_or(""),
-        },
-        http::now(),
-    )
+    let (dir, instance) = instance_of(&app, &who)?;
+    crate::people::room_for(&app.cloud, &instance, body.to_string().len() as u64)?;
+    // Finding the account's calendars and syncing them reaches its server, which can be slow, so
+    // it runs off the async workers and outside the server's lock.
+    let rec = tokio::task::spawn_blocking(move || {
+        let text = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let kind = text("kind").trim().to_string();
+        let (name, user, url, client, secret, client_secret) = (text("name"), text("user"), text("url"), text("client"), text("secret"), text("client_secret"));
+        hold(&dir, &sealer, &Incoming { kind: &kind, name: &name, user: &user, url: &url, client: &client, secret: &secret, client_secret: &client_secret }, http::now())
+    })
+    .await
+    .map_err(|e| Error::Internal(e.to_string()))?
     .map_err(Error::BadRequest)?;
     Ok(Json(json_of(&rec)))
 }
@@ -370,16 +367,20 @@ async fn remove(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath
         return Err(Error::NotFound);
     }
     let who = http::session(&app.cloud, &headers)?;
-    let cloud = http::lock_cloud(&app.cloud);
-    let (dir, instance) = instance_of(&cloud, &who)?;
+    let (dir, instance) = instance_of(&app, &who)?;
     let list = load(&dir);
     if !list.iter().any(|a| a.id == id) {
         return Err(Error::NotFound);
     }
-    let trash = cloud.data.join("trash");
+    let trash = http::lock_cloud(&app.cloud).data.join("trash");
     store::make_private_dir(&trash).map_err(Error::Internal)?;
     let at = http::now();
-    for (n, folder) in linked(&dir, &id).iter().enumerate() {
+    let folders = linked(&dir, &id);
+    // Shares of the account's calendars end with them, so a calendar made later with the same
+    // name isn't shared by them.
+    let things: Vec<String> = folders.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
+    crate::dav::collections_gone(&app.cloud, &instance, "calendar", &things)?;
+    for (n, folder) in folders.iter().enumerate() {
         let _ = std::fs::rename(folder, trash.join(format!("{instance}-calendars-{id}-{n}-{at}")));
     }
     let list: Vec<Rec> = list.into_iter().filter(|a| a.id != id).collect();

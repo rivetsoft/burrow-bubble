@@ -1,6 +1,7 @@
 //! Writes for the web Calendar. Reading stays in `dav` (the phone's agenda). Creating, changing
 //! and deleting go through `rivet-cal`, which keeps the `.ics` files, so the web page never
-//! parses a calendar itself.
+//! parses a calendar itself. The server's lock is held only to find the person's folder and check
+//! their storage, never while the files are read and written.
 
 use crate::auth::Error;
 use crate::http::{self, App};
@@ -32,9 +33,15 @@ fn plain(s: &str) -> bool {
     !s.is_empty() && s.len() <= 120 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.' || b == b'@') && !s.contains("..")
 }
 
-fn own_dir(cloud: &crate::auth::Cloud, who: &crate::auth::Session) -> Result<PathBuf, Error> {
+/// The person's folder of calendars, with Personal made in it the first time. `incoming` is what
+/// a write adds, checked against their storage; None for a delete.
+fn own_dir(app: &App, who: &crate::auth::Session, incoming: Option<u64>) -> Result<PathBuf, Error> {
     let id = who.instance.clone().ok_or(Error::NotFound)?;
-    let root = store::instance_dir(&cloud.data, &id).join("calendars");
+    if let Some(bytes) = incoming {
+        crate::people::room_for(&app.cloud, &id, bytes)?;
+    }
+    let data = http::lock_cloud(&app.cloud).data.clone();
+    let root = store::instance_dir(&data, &id).join("calendars");
     if !root.join("personal").is_dir() {
         let first = root.join("personal");
         store::make_private_dir(&first).map_err(Error::Internal)?;
@@ -90,8 +97,7 @@ fn event_from(body: &Value, uid: Option<String>) -> Result<Event, Error> {
 
 async fn create(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<(StatusCode, Json<Value>), Error> {
     let who = http::session(&app.cloud, &headers)?;
-    let cloud = http::lock_cloud(&app.cloud);
-    let root = own_dir(&cloud, &who)?;
+    let root = own_dir(&app, &who, Some(body.to_string().len() as u64))?;
     let cal = text(&body, "calendar");
     let dir = calendar_dir(&root, cal)?;
     let ev = event_from(&body, None)?;
@@ -109,8 +115,7 @@ async fn change(State(app): State<App>, headers: HeaderMap, UrlPath((cal, uid)):
     if !plain(&uid) {
         return Err(Error::NotFound);
     }
-    let cloud = http::lock_cloud(&app.cloud);
-    let root = own_dir(&cloud, &who)?;
+    let root = own_dir(&app, &who, Some(body.to_string().len() as u64))?;
     let dir = calendar_dir(&root, &cal)?;
     let mut ev = event_from(&body, Some(uid))?;
     if ev.summary.is_empty() {
@@ -129,8 +134,7 @@ async fn remove(State(app): State<App>, headers: HeaderMap, UrlPath((cal, uid)):
     if !plain(&uid) {
         return Err(Error::NotFound);
     }
-    let cloud = http::lock_cloud(&app.cloud);
-    let root = own_dir(&cloud, &who)?;
+    let root = own_dir(&app, &who, None)?;
     let dir = calendar_dir(&root, &cal)?;
     let mut store = Store::open(&root);
     if text(&body, "scope") == "one" {
@@ -145,8 +149,7 @@ async fn remove(State(app): State<App>, headers: HeaderMap, UrlPath((cal, uid)):
 
 async fn recolor(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<StatusCode, Error> {
     let who = http::session(&app.cloud, &headers)?;
-    let cloud = http::lock_cloud(&app.cloud);
-    let root = own_dir(&cloud, &who)?;
+    let root = own_dir(&app, &who, Some(body.to_string().len() as u64))?;
     let dir = calendar_dir(&root, &id)?;
     let name = text(&body, "name").trim().to_string();
     let color = text(&body, "color");

@@ -143,6 +143,19 @@ pub(crate) fn take(cloud: &Cloud, instance: &str, changes: &[Change]) -> Result<
     Ok(taken)
 }
 
+/// What a sync's changes add, in bytes, as the person's storage counts them: only those the
+/// server will take, so a device sending what's already here isn't refused when the person is full.
+fn incoming(db: &Connection, instance: &str, changes: &[Change]) -> u64 {
+    changes
+        .iter()
+        .filter(|c| {
+            let current: Option<String> = db.query_row("SELECT clock FROM bookmark_fields WHERE instance = ?1 AND record = ?2 AND field = ?3", params![instance, c.record, c.field], |r| r.get(0)).ok();
+            !current.is_some_and(|cur| c.clock <= cur)
+        })
+        .map(|c| (c.record.len() + c.field.len() + c.value.len() + c.clock.len()) as u64)
+        .sum()
+}
+
 /// Takes a device's changes and answers with every field changed since its last sync.
 async fn sync_with(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
     let who = session(&app.cloud, &headers)?;
@@ -150,6 +163,10 @@ async fn sync_with(State(app): State<App>, headers: HeaderMap, Json(body): Json<
     let changes = changes_in(&body)?;
     let since = body.get("since").and_then(Value::as_i64).unwrap_or(0);
     let cloud = lock_cloud(&app.cloud);
+    let adds = incoming(cloud.db(), &instance, &changes);
+    if adds > 0 {
+        cloud.has_room_for(&instance, adds)?;
+    }
     let taken = take(&cloud, &instance, &changes)?;
     let db = cloud.db();
     let mut stmt = db.prepare("SELECT record, field, value, clock FROM bookmark_fields WHERE instance = ?1 AND version > ?2 ORDER BY version")?;
@@ -186,7 +203,7 @@ async fn shared_sync(State(app): State<App>, headers: HeaderMap, Path(share): Pa
                 return Err(Error::Forbidden("Only the links in the group shared with you can be changed here.".into()));
             }
         }
-        cloud.has_room(&g.instance).map_err(|_| Error::Forbidden(format!("{}'s Burrow Bubble is full, so nothing more fits in what they share. Ask them to make room.", g.by)))?;
+        cloud.has_room_for(&g.instance, incoming(cloud.db(), &g.instance, &changes)).map_err(|_| Error::Forbidden(format!("{}'s Burrow Bubble is full, so nothing more fits in what they share. Ask them to make room.", g.by)))?;
         taken = take(&cloud, &g.instance, &changes)?;
     }
     let db = cloud.db();
@@ -622,9 +639,14 @@ mod tests {
         assert_eq!(s, 403);
         assert!(back["error"].as_str().unwrap().contains("Kim's Burrow Bubble is full"), "{back}");
 
-        // Aaron leaves it: gone at once, Kim's group as it was.
+        // Aaron leaves it: gone at once, Kim's group as it was. Kim makes room first, as her own
+        // sync adds fields too.
         assert_eq!(call(&addr, "DELETE", &format!("/api/v1/shares/{id}"), &[("Authorization", &aaron)], None).0, 204);
         assert_eq!(send(&addr, &aaron, &id, vec![]).0, 404);
+        for i in std::fs::read_dir(data.join("instances")).unwrap().flatten() {
+            std::fs::remove_file(i.path().join("filler")).unwrap();
+            crate::people::remeasure(&i.file_name().to_string_lossy());
+        }
         k.sync(&addr, &kim, NOW + 2000);
         assert_eq!(k.book.groups[0].links.len(), 3);
 

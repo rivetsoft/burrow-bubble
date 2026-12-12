@@ -67,6 +67,14 @@ fn text_of(body: &Value, key: &str) -> Result<Option<String>, Error> {
     }
 }
 
+/// Refuses a card's change that wouldn't fit in the person's storage, counting what it sends.
+fn has_room(app: &App, s: &Session, body: &Value) -> Result<(), Error> {
+    match &s.instance {
+        Some(instance) => crate::people::room_for(&app.cloud, instance, body.to_string().len() as u64),
+        None => Ok(()),
+    }
+}
+
 /// A Rivet's name from its name or its id, as the cards keep it.
 fn rivet_name(p: &Place, given: &str) -> String {
     p.desk.rivet(given).map(|r| r.name.clone()).unwrap_or_else(|| given.to_string())
@@ -76,7 +84,8 @@ fn rivet_name(p: &Place, given: &str) -> String {
 /// `due` and `notes`. The card goes in To do and its Rivet is told of it in its chat, as the
 /// person's message, which starts its turn. Answers with the card.
 async fn add_card(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
-    let (_, i) = instance(&app, &headers).await?;
+    let (s, i) = instance(&app, &headers).await?;
+    has_room(&app, &s, &body)?;
     let new = CardEdit {
         title: text_of(&body, "title")?.unwrap_or_default(),
         rivet: text_of(&body, "rivet")?.unwrap_or_default(),
@@ -101,7 +110,8 @@ async fn add_card(State(app): State<App>, headers: HeaderMap, Json(body): Json<V
 /// (moves it to that column). All of it is read before any of it is done, so a request that
 /// can't be read changes nothing. Answers with the card as it is now.
 async fn change_card(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
-    let (_, i) = instance(&app, &headers).await?;
+    let (s, i) = instance(&app, &headers).await?;
+    has_room(&app, &s, &body)?;
     let (title, notes, rivet) = (text_of(&body, "title")?, text_of(&body, "notes")?, text_of(&body, "rivet")?);
     let priority = body.get("priority").map(priority_of).transpose()?;
     let due = body.get("due").map(due_of).transpose()?;
