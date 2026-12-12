@@ -52,6 +52,33 @@ const KEY_CHANGED: &str = "This server's BURROW_BUBBLE_SECRET_KEY has changed si
 pub const ACTIVEPIECES_ENV: &str = "BURROW_BUBBLE_ACTIVEPIECES_URL";
 
 /// Activepieces' address, when this server has one.
+/// Set to 1 to let integrations' MCP servers be on this machine or a private network, by address.
+const PRIVATE_ENV: &str = "BURROW_BUBBLE_INTEGRATIONS_PRIVATE";
+
+/// Why an MCP server's address can't be used from the server, or None when it can: https, and
+/// not this machine or a private network written as such (`localhost`, a private or link-local
+/// address) unless `private`.
+fn address_problem(address: &str, private: bool) -> Option<&'static str> {
+    if !address.starts_with("https://") {
+        return Some("The address starts with https://.");
+    }
+    let Some((host, _)) = rivet_accounts::net::host_port(address) else { return Some("That isn't an address the server can reach.") };
+    let local = host == "localhost" || host.ends_with(".localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| !rivet_accounts::net::public(ip));
+    (local && !private).then_some("The server reaches MCP servers on the internet only. Its owner can allow ones on this network.")
+}
+
+fn private_allowed() -> bool {
+    std::env::var(PRIVATE_ENV).is_ok_and(|v| v.trim() == "1")
+}
+
+/// How the server reaches an MCP server's sign-in: the public internet only, unless the owner
+/// allows this network for integrations. Activepieces, which runs beside the server, is reached
+/// where the owner put it.
+fn sign_in_fetch(method: &str, url: &str, headers: &[(&str, &str)], body: Option<&str>) -> Result<rivet_accounts::http::Resp, String> {
+    let beside = activepieces_url().is_some_and(|ap| rivet_accounts::net::origin(&ap).is_some_and(|o| rivet_accounts::net::origin(url).as_deref() == Some(o.as_str())));
+    if private_allowed() || beside { signin::web(method, url, headers, body) } else { signin::web_public(method, url, headers, body) }
+}
+
 pub fn activepieces_url() -> Option<String> {
     activepieces::address(&std::env::var(ACTIVEPIECES_ENV).unwrap_or_default())
 }
@@ -280,7 +307,7 @@ impl Held {
         let passes = Passes::default();
         let answers: rivet_integrations::ask::Keys = {
             let (keys, sealer, records) = (keys.clone(), sealer.clone(), records.clone());
-            Arc::new(move |rivet: &str, id: &str| key_for(&record::load(&records), rivet, id).then(|| fresh_key(&keys, sealer.as_ref()?, id, &signin::web)).flatten())
+            Arc::new(move |rivet: &str, id: &str| key_for(&record::load(&records), rivet, id).then(|| fresh_key(&keys, sealer.as_ref()?, id, &sign_in_fetch)).flatten())
         };
         let known: rivet_integrations::ask::Passes = {
             let passes = passes.clone();
@@ -523,8 +550,10 @@ async fn add(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>
     if name.is_empty() {
         return Err(Error::BadRequest("Give it a name.".into()));
     }
-    if e.engine == "mcp" && !address.starts_with("https://") {
-        return Err(Error::BadRequest("The address starts with https://.".into()));
+    if e.engine == "mcp"
+        && let Some(why) = address_problem(&address, private_allowed())
+    {
+        return Err(Error::BadRequest(why.into()));
     }
     let added = i
         .call(move |p, _| {
@@ -641,7 +670,14 @@ async fn import(State(app): State<App>, headers: HeaderMap, Json(body): Json<Val
                     continue;
                 }
                 // Apps connected through a computer's own Composio are that project's, not the server's.
-                if !runs_here(&x) || x.source == composio::APP_SOURCE {
+                // An MCP server is held to what adding one here allows, and Activepieces is the
+                // server's own.
+                let reachable = match x.source.as_str() {
+                    "mcp" => address_problem(&x.address, private_allowed()).is_none(),
+                    activepieces::SOURCE => activepieces_url().is_some_and(|url| x.address == activepieces::mcp_address(&url)),
+                    _ => true,
+                };
+                if !runs_here(&x) || x.source == composio::APP_SOURCE || !reachable {
                     skipped.push(x.name.clone());
                     continue;
                 }
@@ -716,8 +752,8 @@ async fn sign_in(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPat
     let challenge = b64url(ring::digest::digest(&ring::digest::SHA256, verifier.as_bytes()).as_ref());
     let (name, address, back) = (x.name.clone(), x.address.clone(), redirect.clone());
     let (server, client) = tokio::task::spawn_blocking(move || {
-        let server = signin::discover(&name, &address, &signin::web)?;
-        let client = signin::register(&name, &server, &back, &signin::web)?;
+        let server = signin::discover(&name, &address, &sign_in_fetch)?;
+        let client = signin::register(&name, &server, &back, &sign_in_fetch)?;
         Ok::<_, String>((server, client))
     })
     .await
@@ -736,21 +772,26 @@ async fn sign_in(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPat
 /// page, with what went wrong when something did.
 async fn signed_in(axum::extract::RawQuery(raw): axum::extract::RawQuery) -> axum::response::Redirect {
     let q: HashMap<String, String> = ["state", "code", "error", "error_description"].into_iter().filter_map(|k| Some((k.to_string(), crate::riveting::decoded(&raw, k)?))).collect();
-    let back = |said: &str| axum::response::Redirect::to(&format!("/#integrations{}", if said.is_empty() { String::new() } else { format!("={}", rivet_accounts::oauth::encode(said)) }));
+    // The page is told what happened by a word it has its own sentence for, never by text in
+    // the address, which anyone could make a link with; the details go to the log.
+    let back = |said: &str| axum::response::Redirect::to(&format!("/#integrations{}", if said.is_empty() { String::new() } else { format!("={said}") }));
+    let failed = |why: &str| {
+        eprintln!("Burrow Bubble: an integration's sign-in didn't finish: {}", why.lines().next().unwrap_or_default());
+        back("failed")
+    };
     let state = q.get("state").cloned().unwrap_or_default();
     let started = STARTED.lock().unwrap_or_else(|e| e.into_inner()).remove(&state).filter(|s| crate::http::now() - s.at < SIGN_IN_WAIT);
-    let Some(s) = started else { return back("That sign-in ran out or was already used. Sign in again.") };
+    let Some(s) = started else { return back("expired") };
     if let Some(e) = q.get("error") {
-        let why = q.get("error_description").unwrap_or(e);
-        return back(&format!("{} didn't sign in: {}", s.name, why.lines().next().unwrap_or(e)));
+        return failed(&format!("{}: {}", s.name, q.get("error_description").unwrap_or(e)));
     }
     let code = q.get("code").cloned().unwrap_or_default();
     let Started { instance, id, name, server, client, redirect, verifier, .. } = s;
-    let got = tokio::task::spawn_blocking(move || signin::exchange(&name, &server, (&client.0, &client.1), &redirect, &code, &verifier, &signin::web)).await;
+    let got = tokio::task::spawn_blocking(move || signin::exchange(&name, &server, (&client.0, &client.1), &redirect, &code, &verifier, &sign_in_fetch)).await;
     let grant = match got {
         Ok(Ok(g)) => g,
-        Ok(Err(e)) => return back(&e),
-        Err(e) => return back(&e.to_string()),
+        Ok(Err(e)) => return failed(&e),
+        Err(e) => return failed(&e.to_string()),
     };
     let kept = instance
         .call(move |p, _| {
@@ -762,9 +803,9 @@ async fn signed_in(axum::extract::RawQuery(raw): axum::extract::RawQuery) -> axu
         .await;
     match kept {
         Ok(_) => back(""),
-        Err(Error::NotFound) => back("That integration was removed while you signed in."),
-        Err(Error::Conflict(m) | Error::BadRequest(m) | Error::Internal(m)) => back(&m),
-        Err(_) => back("The sign-in couldn't be kept. Try again."),
+        Err(Error::NotFound) => back("removed"),
+        Err(Error::Conflict(m) | Error::BadRequest(m) | Error::Internal(m)) => failed(&m),
+        Err(_) => back("failed"),
     }
 }
 
@@ -781,6 +822,27 @@ mod tests {
         assert_eq!(s.open("linear", &sealed), None, "moved to another integration, it won't open");
         assert_eq!(Sealer::new("another server's secret, also long").open("github", &sealed), None);
         assert_ne!(s.seal("github", "ghp_sample-not-a-key").unwrap(), sealed, "a new nonce each time");
+    }
+
+    #[test]
+    fn a_sign_in_comes_back_to_the_page_with_a_word_never_with_words_from_the_address() {
+        let (addr, _, _) = crate::http::tests::start_in("integrations-back");
+        let (status, head, _) = crate::http::tests::call(&addr, "GET", "/api/v1/integrations/signed-in?state=made-up&error=x&error_description=Your%20account%20is%20locked.%20Call%20us", &[], None);
+        assert_eq!(status, 303);
+        assert!(head.contains("location: /#integrations=expired\r") && !head.contains("locked"), "{head}");
+    }
+
+    #[test]
+    fn an_mcp_server_on_this_machine_or_network_is_refused_unless_the_owner_allows_it() {
+        assert_eq!(address_problem("https://mcp.linear.app/mcp", false), None);
+        for bad in ["http://mcp.linear.app/mcp", "file:///etc/passwd"] {
+            assert_eq!(address_problem(bad, true), Some("The address starts with https://."), "{bad}");
+        }
+        for here in ["https://localhost:8080/mcp", "https://127.0.0.1/mcp", "https://[::1]/mcp", "https://169.254.169.254/latest", "https://192.168.1.5/mcp", "https://10.0.0.2/mcp", "https://api.localhost/mcp"] {
+            assert!(address_problem(here, false).is_some(), "{here}");
+            assert_eq!(address_problem(here, true), None, "the owner can allow {here}");
+        }
+        assert!(address_problem("https://user@example.org/mcp", true).is_some(), "no name and password in it");
     }
 
     #[test]

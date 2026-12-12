@@ -1,0 +1,3 @@
+- An integration's MCP server has to be on the internet. One on this machine or your own network by address needs `BURROW_BUBBLE_INTEGRATIONS_PRIVATE=1`.
+- When a change a Rivet asks about is too long to show whole, the ask says how much is left out, and it's asked about every time.
+- Back from signing in to an integration or connecting an app, the page says what went wrong in its own words; the details are in the server's log.

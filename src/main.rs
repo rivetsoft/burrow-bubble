@@ -119,6 +119,9 @@ BURROW_BUBBLE_ACTIVEPIECES_URL
 BURROW_BUBBLE_CALDAV_PRIVATE
           1 lets CalDAV accounts the server syncs be on private addresses, such as a Radicale
           on your own network. Without it the server reaches only public ones for them.
+BURROW_BUBBLE_INTEGRATIONS_PRIVATE
+          1 lets an integration's MCP server be on this machine or your own network, by
+          address (localhost, 192.168.1.5). Without it they're refused.
 ";
 
 fn main() {

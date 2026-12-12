@@ -654,6 +654,9 @@ Rivets' providers are walled off from the rest of the server's data with Landloc
 later; in a container, a seccomp profile that allows it). Where the server can't do that, providers
 start only while it holds one person's data. `BURROW_BUBBLE_REQUIRE_CONFINEMENT=1` keeps them from
 ever starting unwalled, and `0` lets them start anyway.
+An integration's MCP server must be at an `https://` address on the internet; one on this machine
+or your own network by address (`localhost`, `192.168.1.5`) needs
+`BURROW_BUBBLE_INTEGRATIONS_PRIVATE=1`.
 
 Behind Caddy or another proxy, add `--trusted-proxies 1` (or `BURROW_BUBBLE_TRUSTED_PROXIES=1`) so a
 wrong pairing code locks out the client's address and not the proxy's, which is everyone's. Leave

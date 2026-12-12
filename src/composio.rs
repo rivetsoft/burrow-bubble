@@ -782,15 +782,19 @@ async fn connected(State(app): State<App>, RawQuery(raw): RawQuery) -> Redirect 
     let named = query(&raw, "connected_account_id");
     let slug = lock(&here.attempts).get(&state).map(|a| (a.slug.clone(), a.account.clone()));
     let Some((slug, account)) = slug else {
-        return Redirect::to(&format!("/#integrations={}", rivet_accounts::oauth::encode("That connect ran out or was already used. Connect again.")));
+        return Redirect::to("/#integrations=connect-expired");
     };
-    let back = |said: &str| Redirect::to(&format!("/#composio={}{}", rivet_accounts::oauth::encode(&slug), if said.is_empty() { String::new() } else { format!("&said={}", rivet_accounts::oauth::encode(said)) }));
+    // As for a sign-in: a word the page has a sentence for, the details in the log.
+    let back = |said: &str| Redirect::to(&format!("/#composio={}{}", rivet_accounts::oauth::encode(&slug), if said.is_empty() { String::new() } else { format!("&said={said}") }));
     if !named.is_empty() && named != account {
-        return back("That connection isn't the one started here. Connect again.");
+        return back("other");
     }
     match finish(&here, &state, crate::http::now()).await {
         Ok(_) => back(""),
-        Err(e) => back(&message(e)),
+        Err(e) => {
+            eprintln!("Burrow Bubble: connecting {slug} at Composio didn't finish: {}", message(e));
+            back("failed")
+        }
     }
 }
 
@@ -1256,7 +1260,7 @@ pub(crate) mod tests {
         let state = callback.split_once("state=").unwrap().1.to_string();
         let sams_account = fake.model.lock().unwrap().accounts[1].0.clone();
         let (status, head, _) = call(&addr, "GET", &format!("/api/v1/composio/connected?state={state}&status=success&connected_account_id={sams_account}"), &[], None);
-        assert!(status == 303 && head.contains("said=That%20connection%20isn"), "{head}");
+        assert!(status == 303 && head.contains("said=other\r"), "{head}");
         let (status, head, _) = call(&addr, "GET", &format!("/api/v1/composio/connected?state={state}&status=success&connected_account_id={aaron_account}"), &[], None);
         assert!(status == 303 && head.contains("location: /#composio=gmail\r"), "{head}");
         let (_, _, page) = call(&addr, "GET", "/api/v1/composio/apps/gmail", &a, None);

@@ -138,6 +138,11 @@ impl Push {
         let audience = origin_of(&sub.endpoint).ok_or("The subscription's address isn't a web address.")?;
         let contact = if sub.origin.starts_with("https://") { sub.origin.clone() } else { "https://github.com/rivetsoft/apps".to_string() };
         let token = self.jwt(&audience, &contact)?;
+        // The push service's name is looked up here and curl is held to the address checked, so a
+        // name that leads to this server's own network gets nothing. Tests use a loopback service.
+        let allow = if cfg!(test) { rivet_accounts::net::anywhere } else { rivet_accounts::net::public };
+        let pin = rivet_accounts::net::pin(&sub.endpoint, allow)?;
+        let resolve: Vec<String> = pin.split('"').nth(1).map(|r| vec!["--resolve".to_string(), r.to_string()]).unwrap_or_default();
         let headers = format!("Authorization: vapid t={token}, k={}\nTTL: 86400\nUrgency: {}\nContent-Encoding: aes128gcm\nContent-Type: application/octet-stream\n", self.key(), if urgent { "high" } else { "normal" });
         // The headers go to curl in a file only this server can read, never on its command line.
         crate::store::make_private_dir(tmp)?;
@@ -148,6 +153,7 @@ impl Push {
         let out = Command::new("curl")
             .args(["-sS", "--max-time", "30", "--proto", "=https,http", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", "-H"])
             .arg(format!("@{}", file.display()))
+            .args(&resolve)
             .args(["--data-binary", "@-"])
             .arg(&sub.endpoint)
             .stdin(Stdio::piped())
