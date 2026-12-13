@@ -58,6 +58,12 @@ img { display: block; max-width: 100%; height: auto; max-height: 70vh; margin: 8
 .list .box.x::after { content: ""; position: absolute; left: 5px; top: 1px; width: 5px; height: 10px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .list .box.half::after { content: ""; position: absolute; left: 3px; right: 3px; top: 6.5px; height: 2px; background: var(--weak); }
 .list .done .it { color: var(--weak); text-decoration: line-through; }
+.list li:has(> .more) { flex-wrap: wrap; }
+.list .more { flex-basis: 100%; padding-left: 22px; margin-top: 4px; }
+.list .more > :last-child { margin-bottom: 0.4em; }
+.list .it.h1, .list .it.h2, .list .it.h3, .list .it.h4 { color: var(--strong); font-weight: 600; }
+.list .it.h1 { font-size: 1.6em; } .list .it.h2 { font-size: 1.35em; } .list .it.h3 { font-size: 1.15em; }
+.list .it.q { color: var(--weak); font-style: italic; border-left: 3px solid var(--accent); padding-left: 10px; }
 .table { overflow-x: auto; margin: 0 0 1em; }
 table { border-collapse: collapse; font-size: 15px; }
 th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }

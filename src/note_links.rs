@@ -514,9 +514,21 @@ impl Draw<'_> {
                         (None, Some(n), None) => self.out.push_str(&format!("<span class=\"num\">{n}.</span>")),
                         (None, None, None) => self.out.push_str("<span class=\"bul\" aria-hidden=\"true\"></span>"),
                     }
-                    self.out.push_str("<span class=\"it\">");
+                    match (it.heading, it.quote) {
+                        (0, false) => self.out.push_str("<span class=\"it\">"),
+                        (0, true) => self.out.push_str("<span class=\"it q\">"),
+                        (n, _) => self.out.push_str(&format!("<span class=\"it h{}\">", n.min(6))),
+                    }
                     self.inline(&it.text);
-                    self.out.push_str("</span></li>\n");
+                    self.out.push_str("</span>");
+                    if !it.more.is_empty() {
+                        self.out.push_str("<div class=\"more\">\n");
+                        for b in &it.more {
+                            self.block(b);
+                        }
+                        self.out.push_str("</div>");
+                    }
+                    self.out.push_str("</li>\n");
                 }
                 self.out.push_str("</ul>\n");
             }
