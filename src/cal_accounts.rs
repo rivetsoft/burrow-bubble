@@ -209,7 +209,7 @@ fn backoff(fails: u32) -> i64 {
 }
 
 fn account_of(a: &Rec) -> Account {
-    Account { id: a.id.clone(), url: a.url.clone(), user: a.user.clone(), name: a.name.clone(), provider: Provider::from_key(&a.kind), client: a.client.clone(), cloud: false }
+    Account { id: a.id.clone(), url: a.url.clone(), user: a.user.clone(), name: a.name.clone(), provider: Provider::from_key(&a.kind), client: a.client.clone(), cloud: false, ..Default::default() }
 }
 
 /// Where the server's requests for calendar accounts may go: public addresses, or anywhere when
@@ -227,7 +227,7 @@ fn login_of(a: &Rec, secret: &str, client_secret: &str, keep: impl FnOnce(&str))
         return Ok(Login { user: a.user.clone(), pass: secret.to_string(), token: String::new(), reach: Some(reach()) });
     };
     let client =
-        if a.client.is_empty() { p.builtin().ok_or_else(|| format!("This build has no {} client ID, so this account can't stay signed in here. Move it again from a build that has one, or use your own client.", p.name()))? } else { Client { id: a.client.clone(), secret: client_secret.to_string() } };
+        if a.client.is_empty() { p.builtin().ok_or_else(|| format!("This build has no {} client ID, so this account can't stay signed in here. Move it again from a build that has one, or use your own client.", p.name()))? } else { Client { id: a.client.clone(), secret: client_secret.to_string(), ..Default::default() } };
     let token = oauth::access_token(&format!("cloud:{}", a.id), p, &client, Service::Calendar, secret, keep)?;
     Ok(Login { token, reach: Some(reach()), ..Default::default() })
 }
@@ -427,7 +427,7 @@ async fn start_sign_in(State(app): State<App>, headers: HeaderMap, Json(body): J
     let (verifier, challenge) = oauth::pkce();
     let state = oauth::pkce().0;
     let redirect = format!("{}/api/v1/calendar/accounts/signed-in", crate::agents::origin(&headers));
-    let client = Client { id: client_id.clone(), secret: client_secret.clone() };
+    let client = Client { id: client_id.clone(), secret: client_secret.clone(), ..Default::default() };
     let url = oauth::authorize_url(provider, &client, Service::Calendar, &redirect, &state, &challenge);
     let sealed_verifier = sealer.seal(&format!("pending:{state}:verifier"), &verifier).map_err(Error::Internal)?;
     let sealed_secret = sealer.seal(&format!("pending:{state}:client"), &client_secret).map_err(Error::Internal)?;
@@ -505,7 +505,7 @@ async fn signed_in(State(app): State<App>, uri: Uri) -> Response {
     let client_secret = sealer.open(&format!("pending:{state}:client"), &pending_value(&text, "secret")).unwrap_or_default();
     let kind = pending_value(&text, "kind");
     let Some(provider) = Provider::from_key(&kind) else { return page(false, "Choose Google or Microsoft.") };
-    let client = Client { id: pending_value(&text, "client"), secret: client_secret.clone() };
+    let client = Client { id: pending_value(&text, "client"), secret: client_secret.clone(), ..Default::default() };
     let redirect = pending_value(&text, "redirect");
     let tokens = match oauth::exchange(provider, &client, &code, &verifier, &redirect) {
         Ok(t) => t,
