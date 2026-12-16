@@ -280,7 +280,7 @@ its first-run guide was seen. Those follow you to every device, phones included.
 ### Rivet Shell profiles
 
 A profile is a named snapshot of Rivet Shell's setup: its panels, dock, widgets, launcher, look,
-wallpaper and plugins. In Rivet Shell's Settings, Profiles, Save to Burrow Bubble keeps the
+wallpaper and plugins. In Rivet Shell's Settings, Import / Export, Save to Burrow Bubble keeps the
 setup under the name you give, and the list there shows every profile on the server with the
 computer and the day it came from. Preview pulls one down and shows what it would change; Apply
 uses it, and Undo puts back what it replaced. Nothing changes on a computer until you apply a
