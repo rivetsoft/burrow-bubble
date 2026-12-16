@@ -311,9 +311,9 @@ PAGES.apps = async (box) => {
 // Rivet Shell profiles saved from the person's computers: listed here, pulled down in Rivet
 // Shell's Settings, and deleted from either.
 PAGES.shellprofiles = async (box) => {
-  put(box, intro("", "Setups saved from Rivet Shell on your computers. To use one, open Settings in Rivet Shell, then Profiles."));
+  put(box, intro("", "Setups saved from Rivet Shell on your computers. To use one, open Settings in Rivet Shell, then Import / Export."));
   const { profiles } = await api("GET", "/api/v1/shell-profiles");
-  if (!profiles.length) return put(box, h("p", { class: "pnote pad-x", text: "No profiles yet. Save one from Rivet Shell's Settings, under Profiles." }));
+  if (!profiles.length) return put(box, h("p", { class: "pnote pad-x", text: "No profiles yet. Save one from Rivet Shell's Settings, under Import / Export." }));
   const when = (at) => new Date(at * 1000).toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" });
   put(box, list(profiles.map((p) => {
     const sure = P.sure === "profile:" + p.id;
