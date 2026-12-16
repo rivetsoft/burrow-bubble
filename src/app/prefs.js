@@ -18,6 +18,7 @@ function pages() {
   return [
     ["look", "Look", "palette", true, "you", "theme dark light colors palette accent wallpaper retro modern style"],
     ["devices", "Devices", "computer", true, "you", "pair phone computer browser code sign out forget"],
+    ["shellprofiles", "Shell profiles", "archive", !g, "you", "rivet shell profile backup setup panels dock widgets wallpaper restore"],
     ["apps", "Apps", "grid", !g, "data", "sync notes calendar bookmarks todos rivets show hide"],
     ["todos", "Todos", "check", !g, "data", "default vault folder new todos tasks checkbox"],
     ["dav", "Calendars and contacts", "cal", !g || S.lent.includes("calendar") || S.lent.includes("contacts"), "data", "caldav carddav app password davx5 thunderbird sync"],
@@ -305,6 +306,21 @@ PAGES.apps = async (box) => {
     await setWeb(a.id, on ? "on" : "off");
     drawNav();
   }))))));
+};
+
+// Rivet Shell profiles saved from the person's computers: listed here, pulled down in Rivet
+// Shell's Settings, and deleted from either.
+PAGES.shellprofiles = async (box) => {
+  put(box, intro("", "Setups saved from Rivet Shell on your computers. To use one, open Settings in Rivet Shell, then Profiles."));
+  const { profiles } = await api("GET", "/api/v1/shell-profiles");
+  if (!profiles.length) return put(box, h("p", { class: "pnote pad-x", text: "No profiles yet. Save one from Rivet Shell's Settings, under Profiles." }));
+  const when = (at) => new Date(at * 1000).toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" });
+  put(box, list(profiles.map((p) => {
+    const sure = P.sure === "profile:" + p.id;
+    const r = row("archive", sure ? "Delete " + p.name + "?" : p.name, null, sure ? "Your computers keep the setup they have now." : "From " + p.computer + " · " + when(p.made), sureBtn("profile:" + p.id, "Delete", "Delete Profile", () => api("DELETE", "/api/v1/shell-profiles/" + p.id)));
+    if (sure) r.classList.add("sure");
+    return r;
+  })));
 };
 
 // Where todos added in Todos go: the vault, and the folder of the note each gets.

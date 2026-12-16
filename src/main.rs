@@ -38,6 +38,7 @@ mod secrets;
 mod services;
 mod settings;
 mod shares;
+mod shell_profiles;
 mod store;
 mod terminal;
 mod todos;

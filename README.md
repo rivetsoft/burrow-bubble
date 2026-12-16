@@ -79,6 +79,7 @@ Here now:
 - **Bookmarks and a start page.** See [Bookmarks and the start page](#bookmarks-and-the-start-page).
 - **Notes vaults.** See [Notes](#notes).
 - **Settings sync.** See [Settings](#settings).
+- **Rivet Shell profiles.** See [Rivet Shell profiles](#rivet-shell-profiles).
 - **AI agents (MCP).** See [AI agents](#ai-agents).
 - **Teammates.** See [Teammates](#teammates).
 - **Shares.** See [Shares](#shares).
@@ -275,6 +276,21 @@ The server keeps each app's synced settings as a plain `key=value` file,
 `instances/ID/settings/APP`, the same lines as the app's own settings file. Phones don't take
 part, except in the web app's own settings (`rivet-cloud-web`): which apps it shows, and whether
 its first-run guide was seen. Those follow you to every device, phones included.
+
+### Rivet Shell profiles
+
+A profile is a named snapshot of Rivet Shell's setup: its panels, dock, widgets, launcher, look,
+wallpaper and plugins. In Rivet Shell's Settings, Profiles, Save to Burrow Bubble keeps the
+setup under the name you give, and the list there shows every profile on the server with the
+computer and the day it came from. Preview pulls one down and shows what it would change; Apply
+uses it, and Undo puts back what it replaced. Nothing changes on a computer until you apply a
+profile there, so this is apart from settings sync. [docs/shell-profiles.md](../../docs/shell-profiles.md)
+lists what a profile holds and what stays on each computer.
+
+The server keeps each profile as the file Rivet Shell exports, in
+`instances/ID/shell-profiles/`, with a small record beside it for the list. Up to 30 profiles of
+40 MB each, which count toward a teammate's storage. Only a computer saves one; the web app lists
+them in Preferences, Shell profiles, where any of your devices can delete one.
 
 ## Teammates
 
@@ -1384,6 +1400,10 @@ that its own script can't read.
 | `PUT /api/v1/look/desktop` | From a computer, `{"colors": {NAME: "#rrggbb"}}`: its desktop's colors now, NAME being accent, accent_fg, window_bg, window_fg, view_bg, view_fg, headerbar_bg, sidebar_bg, popover_bg, secondary or tertiary. Answers `{"changed"}`; a change is sent to the person's devices as a `desktop-look` event |
 | `GET /api/v1/look/desktops` | For any device: the person's computers that have sent colors, `{"desktops": [{"device", "name", "colors", "at", "this_device"}]}` |
 | `POST /api/v1/settings/APP/changes` | `{"since", "changes": [{"key", "value", "clock"}]}`: takes the newer changes and answers with every setting changed since, and the value kept for each one sent. From a computer, or for `rivet-cloud-web` (the web app's own) from a phone too |
+| `GET /api/v1/shell-profiles` | For any of the person's devices: their Rivet Shell profiles, newest first, `{"profiles": [{"id", "name", "computer", "made", "size"}]}` |
+| `POST /api/v1/shell-profiles` | From a computer: a profile file as Rivet Shell exports it (up to 40 MB). Kept under its name, replacing one with the same name; answers with its record. The computer is the device that sent it |
+| `GET /api/v1/shell-profiles/ID` | For any of the person's devices: one profile, as it was kept |
+| `DELETE /api/v1/shell-profiles/ID` | For any of the person's devices: deletes one profile |
 | `GET /start` | The start page, for a paired browser; `/start/LINK` through a start page link |
 | `GET /`, `/pair`, `/join`, `/approve` | The web app, for a browser |
 | `GET /app/` | The web app where a phone installs it, with its manifest, icons and service worker |
