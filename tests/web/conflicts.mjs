@@ -5,9 +5,9 @@
 // with everything in the copy, and two texts that differ in three places), and checks a wide window
 // and a phone.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/conflicts.mjs [target/debug/burrow-bubble]
+//   node tests/web/conflicts.mjs [target/debug/burrow-bubble]
 //
 // BURROW_BUBBLE_CONFLICT_SHOTS=FOLDER also saves pictures there: the tree, the banner and the
 // compare view, wide (1280x800) and on a phone (390x844), light and dark, in both looks.

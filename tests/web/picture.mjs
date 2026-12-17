@@ -14,9 +14,9 @@
 //      pixels actually drawn behind it, at WCAG AA (4.5 to 1, or 3 to 1 for large text);
 //   8. removes the picture and checks Home is drawn exactly as it was before one was chosen.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/picture.mjs [target/debug/burrow-bubble]
+//   node tests/web/picture.mjs [target/debug/burrow-bubble]
 //
 // BURROW_BUBBLE_PICTURE_SHOTS=FOLDER also saves pictures of Home and of Look there.
 

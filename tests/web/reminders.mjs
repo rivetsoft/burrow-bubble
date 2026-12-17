@@ -4,9 +4,9 @@
 // both from the browser, set the reminder with no card, and shows the line saying when, which
 // opens the reminder in Routines. Phone size and wide, light and dark.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/reminders.mjs [target/debug/burrow-bubble]
+//   node tests/web/reminders.mjs [target/debug/burrow-bubble]
 //
 // BURROW_BUBBLE_REMINDERS_SHOTS=FOLDER also saves pictures there.
 
@@ -22,7 +22,7 @@ const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
 const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
-const fake = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../crates/rivet-engine/tests/fake.py");
+const fake = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../from-apps/fake.py");
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-reminders-"));
 const shots = process.env.BURROW_BUBBLE_REMINDERS_SHOTS || "";
 const port = await freePort();

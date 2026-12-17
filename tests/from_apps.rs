@@ -1,26 +1,60 @@
-//! Rivet Look's shared color schemes and accents, for the web app. The web app shows the same
-//! palettes and accents as Rivet Shell's Settings and every Rivet app, so it takes them from
-//! rivet-look's own source when the server is built, rather than keeping a copy that could drift:
-//! the scheme table in crates/rivet-look/src/schemes.rs and the accents and surfaces in theme.rs become
-//! app/schemes.js, which the server serves with the rest of the web app. The server doesn't
-//! depend on rivet-look itself, as that would build a whole interface toolkit into it.
+//! The files Burrow Bubble keeps from rivetsoft/apps, held to that repository at the commit
+//! Cargo.toml pins. The web app shows the same palettes and accents as every Rivet app, so
+//! src/app/schemes.js is made from rivet-look's scheme table (crates/rivet-look/src/schemes.rs) and
+//! its accents and surfaces (theme.rs); the server doesn't depend on rivet-look, which would build a
+//! whole interface toolkit into it. The rest are copies the tests read: rivet-engine's stand-in for
+//! the engines, Rivet Notes' editor vectors, rivet-team's sample services and the colors rivet-look
+//! makes for the web app's look.
 //!
-//! The build fails if either table can't be read whole, so a change to its shape is noticed here.
+//! RIVET_APPS names a checkout of rivetsoft/apps at the pinned commit; without it this test has
+//! nothing to compare with and passes. RIVET_APPS_WRITE=1 writes the files from that checkout
+//! instead (scripts/bump-apps.sh does both).
 
 use std::fmt::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-fn main() {
-    let look = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-look/src");
+/// Each kept file, and where it is in rivetsoft/apps (the first of the places that exists).
+const COPIES: &[(&str, &[&str])] = &[
+    ("tests/from-apps/fake.py", &["crates/rivet-engine/tests/fake.py"]),
+    ("tests/from-apps/editor-vectors.json", &["apps/rivet-notes/tests/editor-vectors.json"]),
+    ("tests/from-apps/services_sample.json", &["crates/rivet-team/src/services_sample.json"]),
+    ("tests/web/look-vectors.json", &["crates/rivet-look/tests/web-look-vectors.json", "apps/burrow-bubble/tests/web/look-vectors.json"]),
+];
+
+#[test]
+fn the_files_from_rivetsoft_apps_match_the_pin() {
+    let Some(apps) = std::env::var_os("RIVET_APPS").map(PathBuf::from) else {
+        eprintln!("RIVET_APPS isn't set: nothing to compare the files from rivetsoft/apps with");
+        return;
+    };
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let write = std::env::var_os("RIVET_APPS_WRITE").is_some_and(|v| v == "1");
+    let mut made = vec![("src/app/schemes.js", schemes_js(&apps))];
+    for (kept, places) in COPIES {
+        let from = places.iter().map(|p| apps.join(p)).find(|p| p.exists()).unwrap_or_else(|| panic!("{kept}: none of {places:?} in {}", apps.display()));
+        made.push((kept, std::fs::read_to_string(&from).unwrap()));
+    }
+    let mut stale = Vec::new();
+    for (kept, text) in made {
+        let path = here.join(kept);
+        if write {
+            std::fs::write(&path, &text).unwrap();
+        } else if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+            stale.push(kept);
+        }
+    }
+    assert!(stale.is_empty(), "{stale:?} differ from rivetsoft/apps at {}. Write them again with RIVET_APPS_WRITE=1 (scripts/bump-apps.sh).", apps.display());
+}
+
+fn schemes_js(apps: &Path) -> String {
+    let look = apps.join("crates/rivet-look/src");
     let schemes = std::fs::read_to_string(look.join("schemes.rs")).expect("rivet-look's schemes.rs");
     let theme = std::fs::read_to_string(look.join("theme.rs")).expect("rivet-look's theme.rs");
-    println!("cargo::rerun-if-changed={}", look.join("schemes.rs").display());
-    println!("cargo::rerun-if-changed={}", look.join("theme.rs").display());
 
     // pub const SCHEMES: [Scheme; 40] = [ s("Rivet", true, [0x1e131a, …]), … ];
     let (count, body) = table(&schemes, "pub const SCHEMES: [Scheme; ");
     let mut out = String::from(
-        "\"use strict\";\n// Made from rivet-look's schemes.rs and theme.rs when the server was built (build.rs): the\n// color schemes and accents every Rivet app offers. Each scheme's colors are its roles as\n// rivet-look keeps them: background, text, comment, keyword, string, number, function, type,\n// punctuation.\nconst RIVET_SCHEMES = [\n",
+        "\"use strict\";\n// Made from rivet-look's schemes.rs and theme.rs by tests/from_apps.rs, at the rivetsoft/apps commit Cargo.toml pins: the\n// color schemes and accents every Rivet app offers. Each scheme's colors are its roles as\n// rivet-look keeps them: background, text, comment, keyword, string, number, function, type,\n// punctuation.\nconst RIVET_SCHEMES = [\n",
     );
     let mut n = 0;
     for line in body.lines().map(str::trim).filter(|l| l.starts_with("s(\"")) {
@@ -73,7 +107,7 @@ fn main() {
         writeln!(out, "  {key}: [{}],", items.join(", ")).unwrap();
     }
     out.push_str("};\n");
-    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("schemes.js"), out).unwrap();
+    out
 }
 
 /// A table's length, from its type, and its text up to the closing "];".

@@ -16,9 +16,9 @@
 //      checks what each does and that it reaches the phone, then walks the views with each
 //      alone and all together.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/look.mjs [target/debug/burrow-bubble]
+//   node tests/web/look.mjs [target/debug/burrow-bubble]
 //
 // BURROW_BUBBLE_LOOK_SHOTS=FOLDER also saves a picture of each view in each palette there.
 
@@ -42,7 +42,7 @@ const base = "http://127.0.0.1:" + port;
 
 // The engine crate's stand-in for claude, so a chat has an answer in it.
 fs.mkdirSync(path.join(data, "tools/bin"), { recursive: true });
-fs.writeFileSync(path.join(data, "tools/bin/claude"), "#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='Booked: the 9:40 train on Friday, two seats by the window. It leaves from `platform 4`.'\nexec python3 '" + path.join(here, "../../../../crates/rivet-engine/tests/fake.py") + "' claude ok \"$@\"\n", { mode: 0o755 });
+fs.writeFileSync(path.join(data, "tools/bin/claude"), "#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='Booked: the 9:40 train on Friday, two seats by the window. It leaves from `platform 4`.'\nexec python3 '" + path.join(here, "../from-apps/fake.py") + "' claude ok \"$@\"\n", { mode: 0o755 });
 
 let log = "";
 const server = spawn(bin, ["serve", "--data", data, "--listen", "127.0.0.1:" + port], { stdio: ["ignore", "pipe", "pipe"] });

@@ -1,0 +1,176 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops the run for the push before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Line numbers in backtraces, without the full debug info that makes every test binary slow to
+  # link and the cache several times bigger.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  build-and-test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # The Rivet crates come from rivetsoft/apps at one commit (AGENTS.md). Its checkout at that
+      # commit is what the files kept from it are compared with (tests/from_apps.rs).
+      - name: The rivetsoft/apps commit Cargo.toml pins
+        run: |
+          set -eu
+          revs=$(grep -o 'git = "https://github.com/rivetsoft/apps", rev = "[0-9a-f]*"' Cargo.toml | grep -o '[0-9a-f]\{40\}' | sort -u)
+          [ "$(echo "$revs" | wc -l)" = 1 ] || { echo "::error::Cargo.toml pins rivetsoft/apps at more than one commit: $revs"; exit 1; }
+          echo "APPS_REV=$revs" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: rivetsoft/apps
+          ref: ${{ env.APPS_REV }}
+          path: .apps
+          sparse-checkout: |
+            crates/rivet-look
+            crates/rivet-engine/tests
+            crates/rivet-team/src
+            apps/rivet-notes/tests
+            apps/burrow-bubble/tests/web
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      # Saved from main only, so a pull request's copy never pushes main's out.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build
+        run: cargo build --locked
+
+      # What failed goes in an annotation too: a job's log needs a sign-in to read, a check's
+      # annotations don't.
+      - name: Test
+        shell: bash
+        env:
+          RIVET_APPS: ${{ github.workspace }}/.apps
+        run: |
+          set -o pipefail
+          cargo test --locked 2>&1 | tee "$RUNNER_TEMP/test.txt" && exit 0
+          echo "::error title=Test::$(grep -E -- '^test .* FAILED$|panicked at|^error(\[|:)|^---- ' "$RUNNER_TEMP/test.txt" | head -c 3500 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
+          exit 1
+
+      # The web app's color maths is JavaScript; this holds it to what rivet-look makes for the
+      # same choices (tests/web/look-vectors.json) and checks that text meets WCAG AA in every
+      # palette.
+      - name: The web app's colors match rivet-look
+        run: node tests/web/look-math.mjs
+
+      # Common mistakes Rust's linter knows about; any warning fails the check.
+      - name: Lint (clippy)
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+  # Every view of the web app in a browser: one script per feature, each against a server of its
+  # own with stand-ins for the engines and Composio.
+  web:
+    name: Web app
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build
+        run: cargo build --locked
+
+      - name: Install Playwright
+        working-directory: ${{ runner.temp }}
+        run: npm init -y >/dev/null && npm install --no-save playwright && npx playwright install --with-deps chromium
+
+      # Every view of the web app, in both looks, light and dark, on a phone and a wide screen, draws its text in the app's own fonts.
+      - name: Check the fonts
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/fonts.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      # Preferences, Look: palettes, an accent and surface, following a computer's desktop, the look reaching the person's other devices, and text at WCAG AA in every view.
+      - name: Check the look
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/look.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      - name: Check Home and the bar
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/home.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      # A picture of the person's own behind Home, and Home's text at WCAG AA over it.
+      - name: Check Home's picture
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/picture.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      # OpenCode on the Providers page, with a stand-in for the command.
+      - name: Check OpenCode on the Providers page
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/providers.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      - name: Check memories in a Rivet's details
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/memories.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      - name: Check changing a Rivet from a browser
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/edits.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      - name: Check sharing a note by link
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/links.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      - name: Check that an open note follows changes
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/live.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      - name: Check the web app's board
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/board.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      - name: Check answering a Rivet's suggestion
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/offers.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      - name: Check reminders set from a chat
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/reminders.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      - name: Check typing in a note
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/notes.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      - name: Check conflict copies
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/conflicts.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      # Against a stand-in for Composio.
+      - name: Check Composio's apps on the Integrations page
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/composio.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      # Against a stand-in for Composio.
+      - name: Check routines that start with an app event
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/events.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"

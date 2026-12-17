@@ -4,7 +4,7 @@
 #
 # Without it, no Rivet has a computer and the server is as it was. With it, Burrow Bubble makes
 # each Rivet whose computer you turn on a container of its own, through a rootless Podman on this
-# machine. The steps that make that Podman and its socket are in apps/burrow-bubble/README.md,
+# machine. The steps that make that Podman and its socket are in README.md in rivetsoft/burrow-bubble,
 # under "Computers for Rivets". Do them first, as a user made for this and nothing else.
 #
 # Never put a Docker socket here, nor the socket of a Podman that runs as root: whoever reaches

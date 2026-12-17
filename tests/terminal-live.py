@@ -3,8 +3,8 @@
 Cloud server with a real rootless Podman socket. Nothing of a real server is touched: the server's
 data is in a temporary folder, and its computer is removed at the end.
 
-    cargo build -p burrow-bubble
-    apps/burrow-bubble/tests/terminal-live.py SOCKET IMAGE [target/debug/burrow-bubble]
+    cargo build
+    tests/terminal-live.py SOCKET IMAGE [target/debug/burrow-bubble]
 
 SOCKET is the rootless Podman socket (/run/user/1000/podman/podman.sock), IMAGE a computer image
 already on that Podman (localhost/rivet-computer:refresh-a).

@@ -2342,7 +2342,7 @@ pub(crate) mod tests {
 
     /// The engine crate's stand-in for claude, installed as the server installs engines.
     pub(crate) fn fake_claude(data: &Path, reply: &str) {
-        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
+        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/from-apps/fake.py");
         program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='{reply}'\nexec python3 '{}' claude ok \"$@\"\n", py.display()));
     }
 
@@ -2663,7 +2663,7 @@ pub(crate) mod tests {
         let auth = owner(&addr, &code);
         let a = [("Authorization", auth.as_str())];
         // A claude that isn't signed in: the Rivet asks the person.
-        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
+        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/from-apps/fake.py");
         program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexec python3 '{}' claude auth \"$@\"\n", py.display()));
         let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Travel", "model": "claude" }))).2;
         let id = nova["id"].as_str().unwrap().to_string();
@@ -2820,7 +2820,7 @@ pub(crate) mod tests {
         let (addr, code, data) = start_in("riveting-opencode");
         let auth = owner(&addr, &code);
         let a = [("Authorization", auth.as_str())];
-        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
+        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/from-apps/fake.py");
         program(&data.join("tools/bin/opencode"), &format!("#!/bin/sh\nexec python3 '{}' opencode talk \"$@\"\n", py.display()));
         let listed = |id: &str, name: &str, tools: bool| rivet_team::services::Listed { id: id.into(), name: name.into(), tools, reasoning: false, read: 0.5, written: 2.0, context: 200_000 };
         crate::services::set_list(vec![listed("openrouter/z-ai/glm-5", "Z.ai: GLM 5", true), listed("openrouter/acme/words-only", "Acme: Words Only", false)]);
@@ -2976,7 +2976,7 @@ pub(crate) mod tests {
         let a = [("Authorization", auth.as_str())];
         let log = data.with_extension("claude.log");
         std::fs::write(&log, "").unwrap();
-        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
+        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/from-apps/fake.py");
         program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='A red square.' RIVET_ENGINE_FAKE_LOG='{}'\nexec python3 '{}' claude ok \"$@\"\n", log.display(), py.display()));
         let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Travel", "model": "claude" }))).2;
         let conv = nova["conv"].as_str().unwrap().to_string();
@@ -3026,7 +3026,7 @@ pub(crate) mod tests {
         let a = [("Authorization", aaron.as_str())];
         let log = data.with_extension("claude.log");
         std::fs::write(&log, "").unwrap();
-        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
+        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/from-apps/fake.py");
         program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='Got it.' RIVET_ENGINE_FAKE_LOG='{}'\nexec python3 '{}' claude ok \"$@\"\n", log.display(), py.display()));
         let (nova, kai) = (rivet(&addr, &aaron, "Nova"), rivet(&addr, &aaron, "Kai"));
         let trip = room(&addr, &aaron, "Trip", &[&nova, &kai]);

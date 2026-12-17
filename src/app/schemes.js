@@ -1,0 +1,63 @@
+"use strict";
+// Made from rivet-look's schemes.rs and theme.rs by tests/from_apps.rs, at the rivetsoft/apps commit Cargo.toml pins: the
+// color schemes and accents every Rivet app offers. Each scheme's colors are its roles as
+// rivet-look keeps them: background, text, comment, keyword, string, number, function, type,
+// punctuation.
+const RIVET_SCHEMES = [
+  { name: "Rivet", dark: true, colors: ["#1e131a", "#e8dde3", "#8c7a85", "#0084b8", "#8fd4a0", "#f5a26b", "#d53f8c", "#fff270", "#b9a9b3"] },
+  { name: "One Dark", dark: true, colors: ["#282c34", "#abb2bf", "#5c6370", "#c678dd", "#98c379", "#d19a66", "#61afef", "#e5c07b", "#abb2bf"] },
+  { name: "One Light", dark: false, colors: ["#fafafa", "#383a42", "#a0a1a7", "#a626a4", "#50a14f", "#986801", "#4078f2", "#c18401", "#383a42"] },
+  { name: "Dracula", dark: true, colors: ["#282a36", "#f8f8f2", "#6272a4", "#ff79c6", "#f1fa8c", "#bd93f9", "#50fa7b", "#8be9fd", "#f8f8f2"] },
+  { name: "Monokai", dark: true, colors: ["#272822", "#f8f8f2", "#75715e", "#f92672", "#e6db74", "#ae81ff", "#a6e22e", "#66d9ef", "#f8f8f2"] },
+  { name: "Solarized Dark", dark: true, colors: ["#002b36", "#839496", "#586e75", "#859900", "#2aa198", "#d33682", "#268bd2", "#b58900", "#839496"] },
+  { name: "Solarized Light", dark: false, colors: ["#fdf6e3", "#657b83", "#93a1a1", "#859900", "#2aa198", "#d33682", "#268bd2", "#b58900", "#657b83"] },
+  { name: "Nord", dark: true, colors: ["#2e3440", "#d8dee9", "#616e88", "#81a1c1", "#a3be8c", "#b48ead", "#88c0d0", "#8fbcbb", "#eceff4"] },
+  { name: "Gruvbox Dark", dark: true, colors: ["#282828", "#ebdbb2", "#928374", "#fb4934", "#b8bb26", "#d3869b", "#fabd2f", "#83a598", "#ebdbb2"] },
+  { name: "Gruvbox Light", dark: false, colors: ["#fbf1c7", "#3c3836", "#928374", "#9d0006", "#79740e", "#8f3f71", "#b57614", "#076678", "#3c3836"] },
+  { name: "Catppuccin Latte", dark: false, colors: ["#eff1f5", "#4c4f69", "#9ca0b0", "#8839ef", "#40a02b", "#fe640b", "#1e66f5", "#df8e1d", "#7c7f93"] },
+  { name: "Catppuccin Frappé", dark: true, colors: ["#303446", "#c6d0f5", "#737994", "#ca9ee6", "#a6d189", "#ef9f76", "#8caaee", "#e5c890", "#949cbb"] },
+  { name: "Catppuccin Macchiato", dark: true, colors: ["#24273a", "#cad3f5", "#6e738d", "#c6a0f6", "#a6da95", "#f5a97f", "#8aadf4", "#eed49f", "#939ab7"] },
+  { name: "Catppuccin Mocha", dark: true, colors: ["#1e1e2e", "#cdd6f4", "#6c7086", "#cba6f7", "#a6e3a1", "#fab387", "#89b4fa", "#f9e2af", "#9399b2"] },
+  { name: "Tokyo Night", dark: true, colors: ["#1a1b26", "#a9b1d6", "#565f89", "#bb9af7", "#9ece6a", "#ff9e64", "#7aa2f7", "#2ac3de", "#89ddff"] },
+  { name: "GitHub Light", dark: false, colors: ["#ffffff", "#1f2328", "#6e7781", "#cf222e", "#0a3069", "#0550ae", "#8250df", "#953800", "#1f2328"] },
+  { name: "GitHub Dark", dark: true, colors: ["#0d1117", "#e6edf3", "#8b949e", "#ff7b72", "#a5d6ff", "#79c0ff", "#d2a8ff", "#ffa657", "#e6edf3"] },
+  { name: "GitHub Dark Dimmed", dark: true, colors: ["#22272e", "#adbac7", "#768390", "#f47067", "#96d0ff", "#6cb6ff", "#dcbdfb", "#f69d50", "#adbac7"] },
+  { name: "Rosé Pine", dark: true, colors: ["#191724", "#e0def4", "#6e6a86", "#31748f", "#f6c177", "#c4a7e7", "#ebbcba", "#9ccfd8", "#908caa"] },
+  { name: "Rosé Pine Moon", dark: true, colors: ["#232136", "#e0def4", "#6e6a86", "#3e8fb0", "#f6c177", "#c4a7e7", "#ea9a97", "#9ccfd8", "#908caa"] },
+  { name: "Rosé Pine Dawn", dark: false, colors: ["#faf4ed", "#575279", "#9893a5", "#286983", "#ea9d34", "#907aa9", "#d7827e", "#56949f", "#797593"] },
+  { name: "Everforest", dark: true, colors: ["#2d353b", "#d3c6aa", "#859289", "#e67e80", "#a7c080", "#d699b6", "#83c092", "#dbbc7f", "#9da9a0"] },
+  { name: "Ayu Dark", dark: true, colors: ["#0b0e14", "#bfbdb6", "#565b66", "#ff8f40", "#aad94c", "#d2a6ff", "#ffb454", "#59c2ff", "#bfbdb6"] },
+  { name: "Ayu Mirage", dark: true, colors: ["#1f2430", "#cccac2", "#707a8c", "#ffad66", "#d5ff80", "#dfbfff", "#ffd173", "#73d0ff", "#cccac2"] },
+  { name: "Ayu Light", dark: false, colors: ["#fcfcfc", "#5c6166", "#adaeb1", "#fa8d3e", "#86b300", "#a37acc", "#f2ae49", "#399ee6", "#5c6166"] },
+  { name: "Material", dark: true, colors: ["#263238", "#eeffff", "#546e7a", "#c792ea", "#c3e88d", "#f78c6c", "#82aaff", "#ffcb6b", "#89ddff"] },
+  { name: "Palenight", dark: true, colors: ["#292d3e", "#a6accd", "#676e95", "#c792ea", "#c3e88d", "#f78c6c", "#82aaff", "#ffcb6b", "#89ddff"] },
+  { name: "Kanagawa", dark: true, colors: ["#1f1f28", "#dcd7ba", "#727169", "#957fb8", "#98bb6c", "#d27e99", "#7e9cd8", "#7aa89f", "#9cabca"] },
+  { name: "Night Owl", dark: true, colors: ["#011627", "#d6deeb", "#637777", "#c792ea", "#ecc48d", "#f78c6c", "#82aaff", "#ffcb8b", "#7fdbca"] },
+  { name: "Light Owl", dark: false, colors: ["#fbfbfb", "#403f53", "#989fb1", "#994cc3", "#c96765", "#aa0982", "#4876d6", "#0c969b", "#403f53"] },
+  { name: "VS Code Dark Modern", dark: true, colors: ["#1f1f1f", "#cccccc", "#6a9955", "#569cd6", "#ce9178", "#b5cea8", "#dcdcaa", "#4ec9b0", "#d4d4d4"] },
+  { name: "VS Code Light Modern", dark: false, colors: ["#ffffff", "#3b3b3b", "#008000", "#0000ff", "#a31515", "#098658", "#795e26", "#267f99", "#3b3b3b"] },
+  { name: "JetBrains Darcula", dark: true, colors: ["#2b2b2b", "#a9b7c6", "#808080", "#cc7832", "#6a8759", "#6897bb", "#ffc66d", "#9876aa", "#a9b7c6"] },
+  { name: "Xcode Light", dark: false, colors: ["#ffffff", "#000000", "#5d6c79", "#9b2393", "#c41a16", "#1c00cf", "#326d74", "#0b4f79", "#000000"] },
+  { name: "Xcode Dark", dark: true, colors: ["#1f1f24", "#ffffff", "#6c7986", "#fc5fa3", "#fc6a5d", "#d0bf69", "#67b7a4", "#5dd8ff", "#ffffff"] },
+  { name: "High Contrast Dark", dark: true, colors: ["#000000", "#ffffff", "#7ca668", "#569cd6", "#ce9178", "#b5cea8", "#dcdcaa", "#4ec9b0", "#ffffff"] },
+  { name: "High Contrast Light", dark: false, colors: ["#ffffff", "#000000", "#515151", "#0f4a85", "#a31515", "#096d48", "#5e2cbc", "#185e73", "#000000"] },
+  { name: "Monokai Pro", dark: true, colors: ["#2d2a2e", "#fcfcfa", "#727072", "#ff6188", "#ffd866", "#ab9df2", "#a9dc76", "#78dce8", "#939293"] },
+  { name: "Tokyo Night Day", dark: false, colors: ["#e1e2e7", "#3760bf", "#848cb5", "#9854f1", "#587539", "#b15c00", "#2e7de9", "#007197", "#3760bf"] },
+  { name: "Everforest Light", dark: false, colors: ["#fdf6e3", "#5c6a72", "#939f91", "#f85552", "#8da101", "#df69ba", "#35a77c", "#dfa000", "#829181"] },
+];
+const RIVET_ACCENTS = [
+  { name: "Blue", color: "#3584e4" },
+  { name: "Green", color: "#5e9c3c" },
+  { name: "Teal", color: "#1f9e9a" },
+  { name: "Purple", color: "#9141ac" },
+  { name: "Pink", color: "#d53f8c" },
+  { name: "Yellow", color: "#e5a50a" },
+  { name: "Orange", color: "#e66100" },
+  { name: "Red", color: "#c01c28" },
+  { name: "Gray", color: "#77767b" },
+];
+// The surface colors on offer, most contrast first. null is the usual gray.
+const RIVET_SURFACES = {
+  dark: [{ name: "Black", color: "#000000" }, { name: "Near Black", color: "#0c0c0c" }, { name: "Darker", color: "#171717" }, { name: "Dark", color: "#222222" }, { name: "Default", color: null }, { name: "Soft", color: "#3e3e3e" }],
+  light: [{ name: "White", color: "#ffffff" }, { name: "Bright", color: "#f5f5f6" }, { name: "Default", color: null }, { name: "Dim", color: "#dddde0" }, { name: "Gray", color: "#ceced2" }],
+};

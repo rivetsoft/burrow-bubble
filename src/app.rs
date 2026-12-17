@@ -29,7 +29,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("screen.js", "text/javascript; charset=utf-8", include_bytes!("app/screen.js")),
     ("routines.js", "text/javascript; charset=utf-8", include_bytes!("app/routines.js")),
     ("models.js", "text/javascript; charset=utf-8", include_bytes!("app/models.js")),
-    ("schemes.js", "text/javascript; charset=utf-8", include_bytes!(concat!(env!("OUT_DIR"), "/schemes.js"))),
+    ("schemes.js", "text/javascript; charset=utf-8", include_bytes!("app/schemes.js")),
     ("todos.js", "text/javascript; charset=utf-8", include_bytes!("app/todos.js")),
     ("board.js", "text/javascript; charset=utf-8", include_bytes!("app/board.js")),
     ("home.js", "text/javascript; charset=utf-8", include_bytes!("app/home.js")),
@@ -250,7 +250,7 @@ mod tests {
             out = JSON.stringify(bad);
         "#;
         let md = std::str::from_utf8(include_bytes!("app/md.js")).unwrap();
-        let vectors = include_str!("../../rivet-notes/tests/editor-vectors.json");
+        let vectors = include_str!("../tests/from-apps/editor-vectors.json");
         let Ok(run) = std::process::Command::new("node").arg("-e").arg(script).arg(md).arg(vectors).arg(check).output() else {
             eprintln!("node isn't installed, so the editor's commands weren't checked");
             return;

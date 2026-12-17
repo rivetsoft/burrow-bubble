@@ -2,8 +2,8 @@
 # A live check of computers for Rivets on a scratch Burrow Bubble server, against a real rootless
 # Podman socket. It never touches a real server's data: everything is in a temporary folder.
 #
-#   cargo build -p burrow-bubble
-#   apps/burrow-bubble/tests/computers-live.sh /run/user/$(id -u)/podman/podman.sock [target/debug/burrow-bubble]
+#   cargo build
+#   tests/computers-live.sh /run/user/$(id -u)/podman/podman.sock [target/debug/burrow-bubble]
 #
 # Run it as a user who can open the socket. It makes a server with computers set up, an owner,
 # a Rivet with its computer on, and then, as that Rivet's tool server would: writes a file, runs

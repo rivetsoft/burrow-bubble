@@ -4,9 +4,9 @@
 // dark, on a phone and a wide screen, and fails if any visible text isn't in the look's --font or
 // --mono.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/fonts.mjs [target/debug/burrow-bubble]
+//   node tests/web/fonts.mjs [target/debug/burrow-bubble]
 //
 // BURROW_BUBBLE_FONT_SHOTS=FOLDER also saves a picture of each view there,
 // BURROW_BUBBLE_FONT_OPTIONS='{"font":"system","note_font":"serif"}' checks with those of Look's

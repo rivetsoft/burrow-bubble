@@ -2190,7 +2190,7 @@ pub(crate) mod tests {
         let a = [("Authorization", aaron.as_str())];
         let log = data.with_extension("claude.log");
         std::fs::write(&log, "").unwrap();
-        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
+        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/from-apps/fake.py");
         program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='Sure.' RIVET_ENGINE_FAKE_LOG='{}'\nexec python3 '{}' claude ok \"$@\"\n", log.display(), py.display()));
         let ada = rivet(&addr, &aaron, "Ada");
         assert_eq!(call(&addr, "PATCH", &format!("/api/v1/riveting/rivets/{ada}"), &a, Some(json!({ "computer": { "on": true } }))).0, 204);

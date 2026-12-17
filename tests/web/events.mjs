@@ -13,9 +13,9 @@
 //      connected apps is told so;
 //   6. nothing is wider than the screen.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/events.mjs [target/debug/burrow-bubble]
+//   node tests/web/events.mjs [target/debug/burrow-bubble]
 //
 // BURROW_BUBBLE_EVENTS_SHOTS=FOLDER also saves pictures there, phone and wide, light and dark.
 
@@ -132,7 +132,7 @@ await new Promise((ok) => fake.listen(fakePort, "127.0.0.1", ok));
 
 // The engine crate's stand-in for claude, installed where the server installs engines, so a run
 // ends with a reply instead of asking for an engine.
-const fakeEngine = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../../../crates/rivet-engine/tests/fake.py");
+const fakeEngine = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../from-apps/fake.py");
 fs.mkdirSync(path.join(data, "tools", "bin"), { recursive: true });
 fs.writeFileSync(path.join(data, "tools", "bin", "claude"), "#!/bin/bash\nexport RIVET_ENGINE_FAKE_REPLY='Two mails from the boss. The Q4 numbers need an answer today.'\nexec python3 '" + fakeEngine + "' claude ok \"$@\"\n", { mode: 0o755 });
 

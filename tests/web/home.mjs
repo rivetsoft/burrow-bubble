@@ -6,9 +6,9 @@
 // pinning with the bar full, pins kept for the person's other devices, an app turned off, and
 // what a guest sees.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/home.mjs [target/debug/burrow-bubble]
+//   node tests/web/home.mjs [target/debug/burrow-bubble]
 //
 // BURROW_BUBBLE_HOME_SHOTS=FOLDER also saves pictures there, in both looks, light and dark.
 

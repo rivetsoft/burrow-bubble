@@ -14,9 +14,9 @@
 // - the board follows too: a card added, moved or deleted on another device shows on an open board
 //   in a wide window and on a phone, and a guest's board of a shared room follows with no notes.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/live.mjs [target/debug/burrow-bubble]
+//   node tests/web/live.mjs [target/debug/burrow-bubble]
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";

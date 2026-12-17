@@ -4,9 +4,9 @@
 // else of the owner's, and stops when the link is turned off or made again. A browser paired as a
 // phone, and a guest, see no Share Note. Starts a scratch server from the built binary.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/links.mjs [target/debug/burrow-bubble]
+//   node tests/web/links.mjs [target/debug/burrow-bubble]
 //
 // BURROW_BUBBLE_LINKS_SHOTS=FOLDER also saves pictures there: the panel wide (and at 127.0.0.1) and on a phone, and the
 // page wide and on a phone, light and dark.

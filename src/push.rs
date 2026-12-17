@@ -136,7 +136,7 @@ impl Push {
     fn send(&self, sub: &Subscription, payload: &[u8], urgent: bool, tmp: &std::path::Path) -> Result<u16, String> {
         let body = encrypt(payload, &b64url_decode(&sub.p256dh)?, &b64url_decode(&sub.auth)?)?;
         let audience = origin_of(&sub.endpoint).ok_or("The subscription's address isn't a web address.")?;
-        let contact = if sub.origin.starts_with("https://") { sub.origin.clone() } else { "https://github.com/rivetsoft/apps".to_string() };
+        let contact = if sub.origin.starts_with("https://") { sub.origin.clone() } else { "https://github.com/rivetsoft/burrow-bubble".to_string() };
         let token = self.jwt(&audience, &contact)?;
         // The push service's name is looked up here and curl is held to the address checked, so a
         // name that leads to this server's own network gets nothing. Tests use a loopback service.
@@ -448,7 +448,7 @@ pub(crate) mod tests {
         let o = bearer(&owner["token"]);
         let a = [("Authorization", o.as_str())];
         // A claude that stays up and answers every message, as the real one does.
-        let fake = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/rivet-engine/tests/fake.py");
+        let fake = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/from-apps/fake.py");
         crate::riveting::tests::program(&data.join("tools/bin/claude"), &format!("#!/bin/sh\nexport RIVET_ENGINE_FAKE_REPLY='The secret plan is ready'\nexec python3 '{}' claude talk \"$@\"\n", fake.display()));
         let nova = call(&addr, "POST", "/api/v1/riveting/rivets", &a, Some(json!({ "name": "Nova", "title": "Travel", "model": "claude" }))).2;
         let conv = nova["conv"].as_str().unwrap().to_string();

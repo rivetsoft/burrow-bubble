@@ -1,7 +1,7 @@
 # Burrow Bubble with Docker Compose. Works pasted into Coolify (a Docker Compose service) and with
 # plain `docker compose up -d`. Coolify gives it a domain with HTTPS through its proxy, from
 # SERVICE_URL_BURROW_BUBBLE_8080. Without Coolify, add compose.local.yaml to reach it on this
-# machine, and put HTTPS in front of it. The steps are in apps/burrow-bubble/README.md.
+# machine, and put HTTPS in front of it. The steps are in README.md in rivetsoft/burrow-bubble.
 #
 # It pulls the image GitHub builds from main and never compiles anything on this machine. To build
 # from source instead, see compose.build.yaml, and never do that on a server that hosts anything else.

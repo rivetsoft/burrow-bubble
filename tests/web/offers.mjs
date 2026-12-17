@@ -4,9 +4,9 @@
 // Rivet the card showed is made, the card is gone and the chat says so. A guest of a shared room
 // sees no card and makes nothing by asking the server.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/offers.mjs [target/debug/burrow-bubble]
+//   node tests/web/offers.mjs [target/debug/burrow-bubble]
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -20,7 +20,7 @@ const require = createRequire(path.join(process.cwd(), "package.json"));
 const playwright = require("playwright");
 
 const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
-const fake = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../crates/rivet-engine/tests/fake.py");
+const fake = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../from-apps/fake.py");
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-offers-"));
 const port = await freePort();
 const base = "http://127.0.0.1:" + port;

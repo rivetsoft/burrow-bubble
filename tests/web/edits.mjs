@@ -6,9 +6,9 @@
 // reload. A computer's pairing still has Advanced, a phone's doesn't, and a guest changes
 // nothing, from the page or by asking the server directly.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/edits.mjs [target/debug/burrow-bubble]
+//   node tests/web/edits.mjs [target/debug/burrow-bubble]
 //
 // With BURROW_BUBBLE_COMPUTERS_SOCKET set to a rootless Podman socket, the server has computers
 // for Rivets and the Computer row is changed from the page too; without it, the server is asked

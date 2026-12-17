@@ -1,6 +1,6 @@
-# Burrow Bubble's image. Build it from the top of the apps repository:
+# Burrow Bubble's image. Build it from the top of this repository:
 #
-#   docker build -f apps/burrow-bubble/Dockerfile -t burrow-bubble .
+#   docker build -t burrow-bubble .
 #
 # or let deploy/compose.build.yaml build it. Either compiles Rust (about 4 GB of RAM, many minutes),
 # so never on a production host: deploy/compose.yaml pulls the image GitHub builds instead. The program runs as its own user, keeps everything in
@@ -15,6 +15,7 @@ COPY . .
 # inside the program, the same way a desktop release does. A local build:
 #   docker build --secret id=RIVET_GOOGLE_CLIENT_ID,env=RIVET_GOOGLE_CLIENT_ID ...
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
     --mount=type=secret,id=RIVET_GOOGLE_CLIENT_ID,required=false \
     --mount=type=secret,id=RIVET_GOOGLE_CLIENT_SECRET,required=false \
@@ -22,7 +23,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     RIVET_GOOGLE_CLIENT_ID="$(cat /run/secrets/RIVET_GOOGLE_CLIENT_ID 2>/dev/null || true)" \
     RIVET_GOOGLE_CLIENT_SECRET="$(cat /run/secrets/RIVET_GOOGLE_CLIENT_SECRET 2>/dev/null || true)" \
     RIVET_MICROSOFT_CLIENT_ID="$(cat /run/secrets/RIVET_MICROSOFT_CLIENT_ID 2>/dev/null || true)" \
-    cargo build --release --locked -p burrow-bubble && \
+    cargo build --release --locked && \
     cp target/release/burrow-bubble /usr/local/bin/burrow-bubble
 
 # 1Password's CLI (op), which the 1Password integration runs. The version is pinned, and each

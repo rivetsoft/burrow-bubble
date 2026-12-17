@@ -1,3 +1,8 @@
+# Burrow Bubble is its own workspace. The Rivet crates it shares with the apps (rivet-team,
+# rivet-engine, rivet-computer and the rest) come from rivetsoft/apps, pinned to one commit: every
+# one of them names the same rev. Moving the pin is in AGENTS.md (scripts/bump-apps.sh).
+[workspace]
+
 [package]
 name = "burrow-bubble"
 version = "0.1.0"
@@ -5,7 +10,7 @@ edition = "2024"
 rust-version = "1.88"
 description = "The Rivet server you host yourself"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/rivetsoft/apps"
+repository = "https://github.com/rivetsoft/burrow-bubble"
 publish = false
 
 [[bin]]
@@ -26,48 +31,36 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 ring = "0.17.14"
 serde_json = "1"
 # Riveting on the server: the same Rivets, rooms, board and memory as the window, and the engines.
-rivet-team = { path = "../../crates/rivet-team" }
-rivet-engine = { path = "../../crates/rivet-engine" }
+rivet-team = { git = "https://github.com/rivetsoft/apps", rev = "5a501e369ce2352f2a990ba30bff8db71f8b64bf" }
+rivet-engine = { git = "https://github.com/rivetsoft/apps", rev = "5a501e369ce2352f2a990ba30bff8db71f8b64bf" }
 # The Rivets' computers: the providers that run them and the tools their engines get.
-rivet-computer = { path = "../../crates/rivet-computer" }
+rivet-computer = { git = "https://github.com/rivetsoft/apps", rev = "5a501e369ce2352f2a990ba30bff8db71f8b64bf" }
 # Calendars and contacts: the XML /dav reads, and the phone's agenda from the same .ics folders
 # Rivet Calendar keeps.
-rivet-cal = { path = "../../crates/rivet-cal" }
+rivet-cal = { git = "https://github.com/rivetsoft/apps", rev = "5a501e369ce2352f2a990ba30bff8db71f8b64bf" }
 chrono = "0.4.45"
 # Bookmarks: the same file as Rivet Bookmarks, synced field by field, and the start page.
-rivet-marks = { path = "../../crates/rivet-marks" }
+rivet-marks = { git = "https://github.com/rivetsoft/apps", rev = "5a501e369ce2352f2a990ba30bff8db71f8b64bf" }
 # Notes: the merge for a note changed on two devices, conflict copies' names and comparing them.
-rivet-merge = { path = "../../crates/rivet-merge" }
+rivet-merge = { git = "https://github.com/rivetsoft/apps", rev = "5a501e369ce2352f2a990ba30bff8db71f8b64bf" }
 # Shared notes' page: Markdown read as Rivet Notes reads it.
-rivet-md = { path = "../../crates/rivet-md" }
+rivet-md = { git = "https://github.com/rivetsoft/apps", rev = "5a501e369ce2352f2a990ba30bff8db71f8b64bf" }
 # Integrations: the same catalog, records and tool server as Riveting on a computer.
-rivet-integrations = { path = "../../crates/rivet-integrations" }
+rivet-integrations = { git = "https://github.com/rivetsoft/apps", rev = "5a501e369ce2352f2a990ba30bff8db71f8b64bf" }
 # Home's own picture in the web app: read as a PNG, JPEG or WebP, made smaller and kept as a JPEG
 # (MIT OR Apache-2.0; already in the lockfile through the apps).
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # HTTP through curl and URL encoding, for signing in to Activepieces from the web app.
-rivet-accounts = { path = "../../crates/rivet-accounts" }
+rivet-accounts = { git = "https://github.com/rivetsoft/apps", rev = "5a501e369ce2352f2a990ba30bff8db71f8b64bf" }
 
-# What the rivet command knows about this app (docs/cli.md).
-[package.metadata.rivet]
-id = "burrow-bubble"
-name = "Burrow Bubble"
-program = "burrow-bubble"
-icon = "burrow-bubble"
-desktop = "burrow-bubble.desktop"
-launcher = false
-kind = "server"
-aliases = ["cloud", "rivet-cloud"]
 
-# Its public words. Every summary, lead and listing is made from these: edit here, then run
-# rivet copy sync (docs/copy.md).
-[package.metadata.rivet.copy]
-headline = "Your own cloud, on your own server."
-line = "A server for the Rivet apps and your Rivets that you run yourself. Your data never reaches our servers, because we don't have any."
-short = "The Rivet server you host yourself"
+# Debug builds run close to release speed and still rebuild as fast, as in rivetsoft/apps: this
+# crate at opt-level 1, dependencies at 2.
+[profile.dev]
+opt-level = 1
 
-[package.metadata.rivet.release]
-channel = "alpha"
-tag = "burrow-bubble-v"
-dist = "burrow-bubble"
-held = true
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3

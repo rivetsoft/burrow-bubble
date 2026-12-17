@@ -1,7 +1,6 @@
-# What the image build leaves out of the repository (used next to apps/burrow-bubble/Dockerfile).
+# What the image build leaves out of the repository (used next to Dockerfile).
 target
 dist
 .git
-docs
-packaging
+.github
 **/node_modules

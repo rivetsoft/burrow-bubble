@@ -1,0 +1,216 @@
+{
+ "data": [
+  {
+   "id": "minimax/minimax-m4",
+   "name": "MiniMax: MiniMax M4",
+   "context_length": 1000000,
+   "architecture": {
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "pricing": {
+    "prompt": "0.0000008",
+    "completion": "0.0000031"
+   },
+   "supported_parameters": [
+    "reasoning",
+    "tools"
+   ]
+  },
+  {
+   "id": "~recursive/flint-latest:free",
+   "name": "Recursive: Flint Latest (free)",
+   "context_length": 262144,
+   "architecture": {
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "pricing": {
+    "prompt": "0",
+    "completion": "0"
+   },
+   "supported_parameters": [
+    "reasoning",
+    "tools"
+   ]
+  },
+  {
+   "id": "recursive/flint-v1.1:free",
+   "name": "Recursive: Flint 1.1 (free)",
+   "context_length": 262144,
+   "architecture": {
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "pricing": {
+    "prompt": "0",
+    "completion": "0"
+   },
+   "supported_parameters": [
+    "reasoning",
+    "tools"
+   ]
+  },
+  {
+   "id": "z-ai/glm-5.4",
+   "name": "Z.ai: GLM 5.4",
+   "context_length": 1048576,
+   "architecture": {
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "pricing": {
+    "prompt": "0.0000014",
+    "completion": "0.0000044"
+   },
+   "supported_parameters": [
+    "reasoning",
+    "tools"
+   ]
+  },
+  {
+   "id": "amazon/ergo-1.0",
+   "name": "Amazon Ergo",
+   "context_length": 1048576,
+   "architecture": {
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "pricing": {
+    "prompt": "0.000001",
+    "completion": "0.000003"
+   },
+   "supported_parameters": [
+    "reasoning",
+    "tools"
+   ]
+  },
+  {
+   "id": "scaledown/toolcall:free",
+   "name": "ScaleDown: Toolcall (free)",
+   "context_length": 1000000,
+   "architecture": {
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "pricing": {
+    "prompt": "0",
+    "completion": "0"
+   },
+   "supported_parameters": [
+    "tools"
+   ]
+  },
+  {
+   "id": "~google/gemini-hydrogen-latest",
+   "name": "Google: Gemini Hydrogen Latest",
+   "context_length": 1048576,
+   "architecture": {
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "pricing": {
+    "prompt": "0.0000015",
+    "completion": "0.0000075"
+   },
+   "supported_parameters": [
+    "reasoning",
+    "tools"
+   ]
+  },
+  {
+   "id": "~google/gemini-carbon-latest",
+   "name": "Google: Gemini Carbon Latest",
+   "context_length": 1048576,
+   "architecture": {
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "pricing": {
+    "prompt": "0.000004",
+    "completion": "0.00002"
+   },
+   "supported_parameters": [
+    "reasoning",
+    "tools"
+   ]
+  },
+  {
+   "id": "~google/gemini-neon-latest",
+   "name": "Google: Gemini Neon Latest",
+   "context_length": 1048576,
+   "architecture": {
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "pricing": {
+    "prompt": "0.000003",
+    "completion": "0.000015"
+   },
+   "supported_parameters": [
+    "reasoning",
+    "tools"
+   ]
+  },
+  {
+   "id": "mistralai/pixtral-large-2502",
+   "name": "Mistral: Pixtral Large 2502",
+   "context_length": 128000,
+   "architecture": {
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "pricing": {
+    "prompt": "0.000002",
+    "completion": "0.000006"
+   },
+   "supported_parameters": []
+  },
+  {
+   "id": "google/gemini-omni-1.2-flash",
+   "name": "Google: Gemini Omni 1.2 Flash",
+   "context_length": 131072,
+   "architecture": {
+    "output_modalities": [
+     "text",
+     "video"
+    ]
+   },
+   "pricing": {
+    "prompt": "0.0000015",
+    "completion": "0.000009"
+   },
+   "supported_parameters": [
+    "reasoning"
+   ]
+  },
+  {
+   "id": "google/gemini-omni-1.1-flash",
+   "name": "Google: Gemini Omni 1.1 Flash",
+   "context_length": 131072,
+   "architecture": {
+    "output_modalities": [
+     "text",
+     "video"
+    ]
+   },
+   "pricing": {
+    "prompt": "0.0000015",
+    "completion": "0.000009"
+   },
+   "supported_parameters": [
+    "reasoning"
+   ]
+  }
+ ]
+}

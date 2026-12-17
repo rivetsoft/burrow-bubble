@@ -4,7 +4,7 @@
 #   ACTIVEPIECES_URL=https://automations.example.org docker compose -f compose.activepieces.yaml up -d
 #
 # Activepieces is MIT-licensed and runs here, on this server. Its connections and their tokens
-# stay in its volume. The steps are in apps/burrow-bubble/README.md, under Activepieces.
+# stay in its volume. The steps are in README.md in rivetsoft/burrow-bubble, under Activepieces.
 #
 # The burrow-bubble service is the same as compose.yaml's, with Activepieces' address added (a test
 # keeps them the same). It pulls the image GitHub builds from main and never compiles anything on this machine. To build

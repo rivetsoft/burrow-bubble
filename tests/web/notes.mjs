@@ -8,9 +8,9 @@
 // command is typed or pressed in the page and must leave the Markdown and the cursor that Rivet
 // Notes' vectors say (apps/rivet-notes/tests/editor-vectors.json).
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/notes.mjs [target/debug/burrow-bubble]
+//   node tests/web/notes.mjs [target/debug/burrow-bubble]
 //
 // BURROW_BUBBLE_NOTES_SHOTS=FOLDER also saves pictures there, in both looks, light and dark.
 
@@ -27,7 +27,7 @@ const playwright = require("playwright");
 
 const bin = path.resolve(process.argv[2] || "target/debug/burrow-bubble");
 const shots = process.env.BURROW_BUBBLE_NOTES_SHOTS || "";
-const V = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../rivet-notes/tests/editor-vectors.json"), "utf8"));
+const V = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../from-apps/editor-vectors.json"), "utf8"));
 const M = "▮";
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "burrow-bubble-notes-"));
 const port = await freePort();

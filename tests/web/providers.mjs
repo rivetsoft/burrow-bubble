@@ -5,9 +5,9 @@
 // all off until one is turned on, the search narrows them, a model that can't call tools says so,
 // and nothing is wider than the screen.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/providers.mjs [target/debug/burrow-bubble]
+//   node tests/web/providers.mjs [target/debug/burrow-bubble]
 //
 // BURROW_BUBBLE_PROVIDERS_SHOTS=FOLDER also saves pictures there.
 
@@ -32,10 +32,10 @@ const KEY = "sk-or-v1-a-key-for-checks-0123456789";
 
 // The opencode command as the server installs it: here, the engine crate's stand-in.
 fs.mkdirSync(path.join(data, "tools/bin"), { recursive: true });
-fs.writeFileSync(path.join(data, "tools/bin/opencode"), "#!/bin/sh\nexec python3 '" + path.resolve(here, "../../../../crates/rivet-engine/tests/fake.py") + "' opencode talk \"$@\"\n", { mode: 0o755 });
+fs.writeFileSync(path.join(data, "tools/bin/opencode"), "#!/bin/sh\nexec python3 '" + path.resolve(here, "../from-apps/fake.py") + "' opencode talk \"$@\"\n", { mode: 0o755 });
 
 let log = "";
-const env = Object.assign({}, process.env, { BURROW_BUBBLE_SECRET_KEY: "a server secret for checks only", BURROW_BUBBLE_SERVICE_MODELS: path.resolve(here, "../../../../crates/rivet-team/src/services_sample.json") });
+const env = Object.assign({}, process.env, { BURROW_BUBBLE_SECRET_KEY: "a server secret for checks only", BURROW_BUBBLE_SERVICE_MODELS: path.resolve(here, "../from-apps/services_sample.json") });
 const server = spawn(bin, ["serve", "--data", data, "--listen", "127.0.0.1:" + port], { stdio: ["ignore", "pipe", "pipe"], env });
 server.stdout.on("data", (b) => (log += b));
 server.stderr.on("data", (b) => (log += b));

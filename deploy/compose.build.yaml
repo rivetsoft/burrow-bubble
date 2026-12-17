@@ -5,12 +5,12 @@
 #
 # Use it on a computer of your own, to run Burrow Bubble from a checkout or a branch:
 #
-#   BURROW_BUBBLE_SOURCE=../../.. docker compose -f compose.yaml -f compose.build.yaml -f compose.local.yaml up -d --build
+#   BURROW_BUBBLE_SOURCE=.. docker compose -f compose.yaml -f compose.build.yaml -f compose.local.yaml up -d --build
 #
 # Without BURROW_BUBBLE_SOURCE, Docker fetches the source from GitHub's main branch.
 services:
   burrow-bubble:
     build:
-      context: ${BURROW_BUBBLE_SOURCE:-${RIVET_CLOUD_SOURCE:-https://github.com/rivetsoft/apps.git#main}}
-      dockerfile: apps/burrow-bubble/Dockerfile
+      context: ${BURROW_BUBBLE_SOURCE:-${RIVET_CLOUD_SOURCE:-https://github.com/rivetsoft/burrow-bubble.git#main}}
+      dockerfile: Dockerfile
     image: burrow-bubble:local

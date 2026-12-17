@@ -11,9 +11,9 @@
 //      and no key;
 //   6. nothing is wider than the screen.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/composio.mjs [target/debug/burrow-bubble]
+//   node tests/web/composio.mjs [target/debug/burrow-bubble]
 //
 // BURROW_BUBBLE_COMPOSIO_SHOTS=FOLDER also saves pictures there, light and dark.
 

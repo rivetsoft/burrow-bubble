@@ -1,14 +1,14 @@
 // The web app's colors are the desktop's for the same choices, and its text reads on them.
 //
 // look.js does rivet-look's color maths again in JavaScript, because none of rivet-look runs in a
-// browser. look-vectors.json is what rivet-look makes (crates/rivet-look/tests/web_look.rs keeps
-// it so); this holds look.js to it: every scheme as a palette, an accent and a surface as a
+// browser. look-vectors.json is what rivet-look makes (rivetsoft/apps keeps it with crates/rivet-look/tests/web_look.rs, and tests/from_apps.rs
+// keeps this copy equal to it); this holds look.js to it: every scheme as a palette, an accent and a surface as a
 // palette, the surfaces an app draws from a palette, and the secondary and tertiary made from an
 // accent. Then it checks what the desktop leaves to each palette: that text meets WCAG AA (4.5 to
 // 1) on every surface it sits on, in both looks, for every built-in palette, every accent on
 // every surface of the scale, and accents of any color.
 //
-// Needs nothing but Node:  node apps/burrow-bubble/tests/web/look-math.mjs
+// Needs nothing but Node:  node tests/web/look-math.mjs
 
 import fs from "node:fs";
 import path from "node:path";

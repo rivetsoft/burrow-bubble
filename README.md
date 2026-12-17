@@ -212,7 +212,7 @@ are kept in the data folder's `icons/` for 30 days; a site with none is asked ag
   nested under a list item or the whole of a code block. With touch, the slash menu opens over
   the formatting bar on the keyboard, and the bar has Add Block (the same menu), Indent, Outdent,
   Move Up and Move Down. Each command writes the Markdown Rivet Notes writes:
-  `apps/rivet-notes/tests/editor-vectors.json` holds what each one makes of a text and where it
+  `tests/editor-vectors.json` in Rivet Notes holds what each one makes of a text and where it
   leaves the cursor, and both editors are tested on it (`src/vectors.rs` there, a test in
   `src/app.rs` here that runs `md.js` in Node, and `tests/web/notes.mjs`, which types them in a
   browser).
@@ -284,7 +284,7 @@ wallpaper and plugins. In Rivet Shell's Settings, Import / Export, Save to Burro
 setup under the name you give, and the list there shows every profile on the server with the
 computer and the day it came from. Preview pulls one down and shows what it would change; Apply
 uses it, and Undo puts back what it replaced. Nothing changes on a computer until you apply a
-profile there, so this is apart from settings sync. [docs/shell-profiles.md](../../docs/shell-profiles.md)
+profile there, so this is apart from settings sync. [Shell profiles](https://github.com/rivetsoft/apps/blob/main/docs/shell-profiles.md)
 lists what a profile holds and what stays on each computer.
 
 The server keeps each profile as the file Rivet Shell exports, in
@@ -641,7 +641,7 @@ how to change that.
 From a checkout of this repository:
 
 ```sh
-cd apps/burrow-bubble/deploy
+cd deploy
 docker compose -f compose.yaml -f compose.local.yaml up -d
 docker compose logs burrow-bubble    # the setup code
 ```
@@ -653,13 +653,13 @@ To run your own checkout instead of the published image, add `compose.build.yaml
 your own, never on a production host:
 
 ```sh
-BURROW_BUBBLE_SOURCE=../../.. docker compose -f compose.yaml -f compose.build.yaml -f compose.local.yaml up -d --build
+BURROW_BUBBLE_SOURCE=.. docker compose -f compose.yaml -f compose.build.yaml -f compose.local.yaml up -d --build
 ```
 
 ## Running it without Docker
 
 ```sh
-cargo build --release -p burrow-bubble
+cargo build --release
 target/release/burrow-bubble serve --data ~/burrow-bubble --listen 127.0.0.1:8080
 ```
 
@@ -1078,7 +1078,7 @@ its computer, and at start and every hour the server removes any computer carryi
 Rivet is gone, and stops any left running by a server that stopped. If the data folder isn't
 there, it removes nothing.
 
-Check a setup end to end with `apps/burrow-bubble/tests/computers-live.sh`, which makes a scratch
+Check a setup end to end with `tests/computers-live.sh`, which makes a scratch
 server, a Rivet and its computer, runs its tools, and confirms nothing is left behind.
 
 ### At Boat
@@ -1167,7 +1167,8 @@ says so and makes it again from scratch.
 in your Boat account, where Boat removes them after 14 days unused; Remove Key and Computers removes
 them at Boat too.
 
-Check a key end to end with `apps/burrow-bubble/tests/boat-live.sh KEYFILE` (or `BOAT_API_KEY` set),
+Check a key end to end with `crates/rivet-computer/tests/boat-live.sh KEYFILE` in a checkout of
+[rivetsoft/apps](https://github.com/rivetsoft/apps) (or `BOAT_API_KEY` set),
 which makes a computer at Boat, runs commands and writes a file in it, follows a program live as
 the screen is watched, stops and starts it, confirms it's closed to incoming connections, and
 removes it. It spends a little of the account's time: a few minutes of a small computer, under a
@@ -1269,7 +1270,7 @@ hash of the server and the Rivet.
 **Rough edges.** It's new: it has been checked against Incus 7.7 with a btrfs pool, containers and
 virtual machines, but not yet with a cluster, OVN networks, ZFS or LVM pools, or Burrow Bubble running
 in Docker on another machine. Turning a running computer's internet back on restarts it. The live
-check is `crates/rivet-computer/tests/incus_live.rs`; its comment says how to run it.
+check is `crates/rivet-computer/tests/incus_live.rs` in rivetsoft/apps; its comment says how to run it.
 
 ## What it keeps
 
@@ -1411,10 +1412,15 @@ that its own script can't read.
 
 ## Building on it
 
+Burrow Bubble shares its Rivet crates (`rivet-team`, `rivet-engine`, `rivet-computer` and the
+rest) with the apps in [rivetsoft/apps](https://github.com/rivetsoft/apps), and builds them from
+there at the commit `Cargo.toml` pins. `cargo build` and `cargo test` at the top of this repository
+build and check it; [AGENTS.md](AGENTS.md) says how to move the pin.
+
 Each feature to come is a module beside `auth` and `store`, with its routes in `http.rs` and a
 new migration at the end of `store::MIGRATIONS` when it needs records of its own. Its data goes
 under the person's instance folder.
 
 ## License
 
-MIT OR Apache-2.0, like the rest of this repository.
+MIT OR Apache-2.0, like the Rivet apps: [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).

@@ -4,8 +4,8 @@ a scratch Burrow Bubble server with a real rootless Podman socket and the image 
 apps. Nothing of a real server is touched: the server's data is in a temporary folder, and its
 computer is removed at the end.
 
-    cargo build -p burrow-bubble
-    apps/burrow-bubble/tests/send-live.py SOCKET IMAGE [target/debug/burrow-bubble]
+    cargo build
+    tests/send-live.py SOCKET IMAGE [target/debug/burrow-bubble]
 
 SOCKET is the rootless Podman socket (/run/user/1000/podman/podman.sock), IMAGE the image with
 the Rivet apps at this build's version, already on that Podman.

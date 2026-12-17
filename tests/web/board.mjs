@@ -22,9 +22,9 @@
 // With BOARD_SHOTS=FOLDER it also saves the board, an open card, a Needs you card and New Card,
 // on a phone and wide, light and dark. Due days are set from today, so no check hangs on a date.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/board.mjs [target/debug/burrow-bubble]
+//   node tests/web/board.mjs [target/debug/burrow-bubble]
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -52,7 +52,7 @@ const REPLY = path.join(data, "tools/bin/reply");
 const reply = (text) => fs.writeFileSync(REPLY, text);
 fs.mkdirSync(path.join(data, "tools/bin"), { recursive: true });
 reply("On it.");
-fs.writeFileSync(path.join(data, "tools/bin/claude"), "#!/bin/bash\nRIVET_ENGINE_FAKE_REPLY=\"$(cat '" + REPLY + "')\"\nexport RIVET_ENGINE_FAKE_REPLY\nexec python3 '" + path.resolve(here, "../../../../crates/rivet-engine/tests/fake.py") + "' claude talk \"$@\"\n", { mode: 0o755 });
+fs.writeFileSync(path.join(data, "tools/bin/claude"), "#!/bin/bash\nRIVET_ENGINE_FAKE_REPLY=\"$(cat '" + REPLY + "')\"\nexport RIVET_ENGINE_FAKE_REPLY\nexec python3 '" + path.resolve(here, "../from-apps/fake.py") + "' claude talk \"$@\"\n", { mode: 0o755 });
 
 let log = "";
 const server = spawn(bin, ["serve", "--data", data, "--listen", "127.0.0.1:" + port], { stdio: ["ignore", "pipe", "pipe"] });

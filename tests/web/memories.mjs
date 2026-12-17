@@ -7,9 +7,9 @@
 // routines line, the phone's header buttons and Back, a phone reading without changing, and
 // what a guest sees of a shared room.
 //
-//   cargo build -p burrow-bubble
+//   cargo build
 //   npm install --no-save playwright && npx playwright install chromium
-//   node apps/burrow-bubble/tests/web/memories.mjs [target/debug/burrow-bubble]
+//   node tests/web/memories.mjs [target/debug/burrow-bubble]
 //
 // BURROW_BUBBLE_MEMORIES_SHOTS=FOLDER also saves pictures there, light and dark.
 
