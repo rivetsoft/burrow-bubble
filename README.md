@@ -20,24 +20,6 @@ notes, calendar and bookmarks, with Preferences for the server. On your phone, t
 No Rivet app needs Burrow Bubble, and none connects to one unless you add a server. Rivetsoft
 doesn't run Burrow Bubble for anyone; it's yours to run, free, with nothing held back.
 
-## Coming from Rivet Cloud
-
-Burrow Bubble was called Rivet Cloud until December 2026. A server and the computers paired with it
-carry on as they were:
-
-- **The image** is `ghcr.io/rivetsoft/burrow-bubble:edge`. For one release the same image is also
-  published as `ghcr.io/rivetsoft/rivet-cloud:edge`, so switch the image name before then.
-- **Settings** are `BURROW_BUBBLE_*` now. For one release each `RIVET_CLOUD_*` setting still
-  works, and the server's log names the ones in use when it starts; rename them, keeping their
-  values. The compose files read the old names too, so `BURROW_BUBBLE_SECRET_KEY` keeps the key
-  you had.
-- **Your data** stays where it is: keep the `rivet-cloud-data` volume, which the compose files
-  still use. On its first start the server renames `rivet-cloud.db` to `burrow-bubble.db`.
-  Without `--data`, an existing `~/.local/share/rivet-cloud` is still used.
-- **Computers** move their pairing from `~/.config/rivet-cloud` to `~/.config/burrow-bubble`, and
-  their token to the keyring entry for Burrow Bubble, the first time an app reaches the server.
-  Browsers and phones stay signed in.
-
 ## What's here, and what isn't yet
 
 Here now:

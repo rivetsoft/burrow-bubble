@@ -1,7 +1,6 @@
 # Burrow Bubble: notes for agents
 
-Burrow Bubble is the Rivet server people host themselves (called Rivet Cloud until December 2026;
-old settings, data and pairings carry over). It is one Rust program, `burrow-bubble`, shipped as a
+Burrow Bubble is the Rivet server people host themselves. It is one Rust program, `burrow-bubble`, shipped as a
 Docker image (`ghcr.io/rivetsoft/burrow-bubble`, with compose files for Coolify) or a plain program.
 It sets up the owner, pairs devices by code and keeps their tokens, keeps its own records in
 SQLite and a folder per person (an instance) for their data, and runs each person's Rivets through
@@ -68,8 +67,7 @@ CI (`.github/workflows/ci.yml`) runs these with `--locked`, the files from rivet
 the pin, and the web app's browser checks. The image (`.github/workflows/image.yml`) is built for
 amd64 and arm64 on every pull request and push to main, started once and checked; from main, while
 the repository variable `BURROW_BUBBLE_PUBLISH` is `1`, it is published as `:edge` and
-`:sha-<short commit>` under `ghcr.io/rivetsoft/burrow-bubble` and, for one release, under the old
-name `ghcr.io/rivetsoft/rivet-cloud`. Never `:latest`. Rivet's Google and Microsoft client IDs are
+`:sha-<short commit>` under `ghcr.io/rivetsoft/burrow-bubble`. Never `:latest`. Rivet's Google and Microsoft client IDs are
 compiled in from the repository's secrets `RIVET_GOOGLE_CLIENT_ID`, `RIVET_GOOGLE_CLIENT_SECRET`
 and `RIVET_MICROSOFT_CLIENT_ID`; locally, set them in the environment.
 
@@ -77,6 +75,10 @@ A build needs about 4 GB of RAM. On a shared machine, keep it to two jobs (`CARG
 
 ## Conventions
 
+- A few stored names still say `rivet-cloud`, from before the server was called Burrow Bubble:
+  the web app's settings (`rivet-cloud-web`), the compose files' volume (`rivet-cloud-data`), the
+  derivation and check of sealed integration keys, and the Incus remote. They are data, not words:
+  never rename them, or a running server loses what it keeps under them.
 - Rust 2024. The code isn't formatted with default rustfmt settings: never run plain `cargo fmt`.
   Format only the files you touch, with `rustfmt --config max_width=300,use_small_heuristics=Max FILE`.
 - Comments say what a thing is for or why it is so, in plain sentences. No comments that restate

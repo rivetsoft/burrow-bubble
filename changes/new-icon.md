@@ -1,0 +1,1 @@
+- **A new icon.** A sealed bubble over a burrow, with a Rivet coming up through the ground, in Retro and Modern, in the web app's sidebar, on the pairing page, in the browser tab and on a phone's home screen. Under 64 px the Modern one is shown in both styles.

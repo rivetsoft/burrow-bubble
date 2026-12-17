@@ -158,7 +158,7 @@ pub(crate) fn download(url: &str, max: usize, allow: fn(IpAddr) -> bool) -> Opti
     for _ in 0..=HOPS {
         let pin = pin(&url, allow).ok()?;
         let quoted = format!("\"{}\"", url.replace('\\', "\\\\").replace('"', "\\\"").replace(['\n', '\r'], ""));
-        let cfg = format!("url = {quoted}\n{pin}silent\nproto = \"=http,https\"\nmax-time = {SECONDS}\nconnect-timeout = 4\nmax-filesize = {max}\nuser-agent = \"Mozilla/5.0 (X11; Linux x86_64) RivetCloud/{}\"\nwrite-out = \"\\n%{{http_code}} %{{redirect_url}}\"\n", env!("CARGO_PKG_VERSION"));
+        let cfg = format!("url = {quoted}\n{pin}silent\nproto = \"=http,https\"\nmax-time = {SECONDS}\nconnect-timeout = 4\nmax-filesize = {max}\nuser-agent = \"Mozilla/5.0 (X11; Linux x86_64) BurrowBubble/{}\"\nwrite-out = \"\\n%{{http_code}} %{{redirect_url}}\"\n", env!("CARGO_PKG_VERSION"));
         let mut child = Command::new("curl").args(["-K", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
         child.stdin.take()?.write_all(cfg.as_bytes()).ok()?;
         let room = max + 2048;

@@ -11,6 +11,6 @@
 services:
   burrow-bubble:
     build:
-      context: ${BURROW_BUBBLE_SOURCE:-${RIVET_CLOUD_SOURCE:-https://github.com/rivetsoft/burrow-bubble.git#main}}
+      context: ${BURROW_BUBBLE_SOURCE:-https://github.com/rivetsoft/burrow-bubble.git#main}
       dockerfile: Dockerfile
     image: burrow-bubble:local
