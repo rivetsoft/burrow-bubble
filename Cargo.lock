@@ -124,7 +124,7 @@ dependencies = [
 [[package]]
 name = "burrow-bubble-client"
 version = "0.1.0"
-source = "git+https://github.com/rivetsoft/apps?rev=5a501e369ce2352f2a990ba30bff8db71f8b64bf#5a501e369ce2352f2a990ba30bff8db71f8b64bf"
+source = "git+https://github.com/rivetsoft/apps?rev=d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f#d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f"
 dependencies = [
  "rivet-marks",
  "rivet-xdg",
@@ -672,7 +672,7 @@ dependencies = [
 [[package]]
 name = "rivet-accounts"
 version = "0.1.0"
-source = "git+https://github.com/rivetsoft/apps?rev=5a501e369ce2352f2a990ba30bff8db71f8b64bf#5a501e369ce2352f2a990ba30bff8db71f8b64bf"
+source = "git+https://github.com/rivetsoft/apps?rev=d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f#d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f"
 dependencies = [
  "rivet-xdg",
  "serde_json",
@@ -681,7 +681,7 @@ dependencies = [
 [[package]]
 name = "rivet-cal"
 version = "0.1.0"
-source = "git+https://github.com/rivetsoft/apps?rev=5a501e369ce2352f2a990ba30bff8db71f8b64bf#5a501e369ce2352f2a990ba30bff8db71f8b64bf"
+source = "git+https://github.com/rivetsoft/apps?rev=d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f#d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f"
 dependencies = [
  "burrow-bubble-client",
  "chrono",
@@ -695,7 +695,7 @@ dependencies = [
 [[package]]
 name = "rivet-computer"
 version = "0.1.0"
-source = "git+https://github.com/rivetsoft/apps?rev=5a501e369ce2352f2a990ba30bff8db71f8b64bf#5a501e369ce2352f2a990ba30bff8db71f8b64bf"
+source = "git+https://github.com/rivetsoft/apps?rev=d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f#d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f"
 dependencies = [
  "rivet-tools",
  "rivet-xdg",
@@ -705,7 +705,7 @@ dependencies = [
 [[package]]
 name = "rivet-engine"
 version = "0.1.0"
-source = "git+https://github.com/rivetsoft/apps?rev=5a501e369ce2352f2a990ba30bff8db71f8b64bf#5a501e369ce2352f2a990ba30bff8db71f8b64bf"
+source = "git+https://github.com/rivetsoft/apps?rev=d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f#d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f"
 dependencies = [
  "libc",
  "serde_json",
@@ -714,7 +714,7 @@ dependencies = [
 [[package]]
 name = "rivet-integrations"
 version = "0.1.0"
-source = "git+https://github.com/rivetsoft/apps?rev=5a501e369ce2352f2a990ba30bff8db71f8b64bf#5a501e369ce2352f2a990ba30bff8db71f8b64bf"
+source = "git+https://github.com/rivetsoft/apps?rev=d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f#d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f"
 dependencies = [
  "ring",
  "rivet-accounts",
@@ -725,7 +725,7 @@ dependencies = [
 [[package]]
 name = "rivet-marks"
 version = "0.1.0"
-source = "git+https://github.com/rivetsoft/apps?rev=5a501e369ce2352f2a990ba30bff8db71f8b64bf#5a501e369ce2352f2a990ba30bff8db71f8b64bf"
+source = "git+https://github.com/rivetsoft/apps?rev=d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f#d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f"
 dependencies = [
  "rivet-xdg",
 ]
@@ -733,17 +733,17 @@ dependencies = [
 [[package]]
 name = "rivet-md"
 version = "0.1.0"
-source = "git+https://github.com/rivetsoft/apps?rev=5a501e369ce2352f2a990ba30bff8db71f8b64bf#5a501e369ce2352f2a990ba30bff8db71f8b64bf"
+source = "git+https://github.com/rivetsoft/apps?rev=d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f#d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f"
 
 [[package]]
 name = "rivet-merge"
 version = "0.1.0"
-source = "git+https://github.com/rivetsoft/apps?rev=5a501e369ce2352f2a990ba30bff8db71f8b64bf#5a501e369ce2352f2a990ba30bff8db71f8b64bf"
+source = "git+https://github.com/rivetsoft/apps?rev=d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f#d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f"
 
 [[package]]
 name = "rivet-team"
 version = "0.1.0"
-source = "git+https://github.com/rivetsoft/apps?rev=5a501e369ce2352f2a990ba30bff8db71f8b64bf#5a501e369ce2352f2a990ba30bff8db71f8b64bf"
+source = "git+https://github.com/rivetsoft/apps?rev=d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f#d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -755,7 +755,7 @@ dependencies = [
 [[package]]
 name = "rivet-tools"
 version = "0.1.0"
-source = "git+https://github.com/rivetsoft/apps?rev=5a501e369ce2352f2a990ba30bff8db71f8b64bf#5a501e369ce2352f2a990ba30bff8db71f8b64bf"
+source = "git+https://github.com/rivetsoft/apps?rev=d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f#d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f"
 dependencies = [
  "rivet-xdg",
  "serde_json",
@@ -764,7 +764,7 @@ dependencies = [
 [[package]]
 name = "rivet-xdg"
 version = "0.1.0"
-source = "git+https://github.com/rivetsoft/apps?rev=5a501e369ce2352f2a990ba30bff8db71f8b64bf#5a501e369ce2352f2a990ba30bff8db71f8b64bf"
+source = "git+https://github.com/rivetsoft/apps?rev=d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f#d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f"
 dependencies = [
  "libc",
 ]

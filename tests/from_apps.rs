@@ -18,7 +18,7 @@ const COPIES: &[(&str, &[&str])] = &[
     ("tests/from-apps/fake.py", &["crates/rivet-engine/tests/fake.py"]),
     ("tests/from-apps/editor-vectors.json", &["apps/rivet-notes/tests/editor-vectors.json"]),
     ("tests/from-apps/services_sample.json", &["crates/rivet-team/src/services_sample.json"]),
-    ("tests/web/look-vectors.json", &["crates/rivet-look/tests/web-look-vectors.json", "apps/burrow-bubble/tests/web/look-vectors.json"]),
+    ("tests/web/look-vectors.json", &["crates/rivet-look/tests/web-look-vectors.json"]),
 ];
 
 #[test]

@@ -46,7 +46,6 @@ jobs:
             crates/rivet-engine/tests
             crates/rivet-team/src
             apps/rivet-notes/tests
-            apps/burrow-bubble/tests/web
 
       - uses: dtolnay/rust-toolchain@stable
         with:
