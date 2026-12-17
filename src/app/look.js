@@ -125,7 +125,21 @@ const RivetLook = (function () {
       if (luminance(c) >= target) raised = c;
     }
     pop = raised || mix(pop, toward, 0.3);
-    return { dark, view, chrome, pop, faint: mix(view, fg, 0.035), fg, weak: mix(fg, view, dark ? 0.4 : 0.32) };
+    const faint = mix(view, fg, 0.035);
+    // Secondary text, moved toward the text until it reads on all four surfaces, never past it
+    // (theme::readable).
+    const surfaces = [view, faint, chrome, pop];
+    const ok = (c) => surfaces.every((s) => ratio(c, s) >= AA);
+    const start = mix(fg, view, dark ? 0.4 : 0.32);
+    let weak = fg;
+    for (let i = 0; i <= 100; i++) {
+      const c = mix(start, fg, f(i / 100));
+      if (ok(c)) {
+        weak = c;
+        break;
+      }
+    }
+    return { dark, view, chrome, pop, faint, fg, weak };
   }
 
   // ---- Reading: WCAG contrast, which the desktop leaves to each palette ----
