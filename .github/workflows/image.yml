@@ -2,9 +2,7 @@ name: Burrow Bubble image
 
 # Builds Burrow Bubble's image on GitHub's runners, for amd64 and arm64, so a server never has to
 # compile it. From main (a push or a manual run), and only while the repository variable BURROW_BUBBLE_PUBLISH is 1, it
-# is pushed to ghcr.io/rivetsoft/burrow-bubble as :edge and :sha-<short commit>; never :latest. For one
-# release the same image is also tagged under its old name, ghcr.io/rivetsoft/rivet-cloud, so a deploy
-# that still pulls that name keeps getting updates. Remove OLD_IMAGE after that release. Without
+# is pushed to ghcr.io/rivetsoft/burrow-bubble as :edge and :sha-<short commit>; never :latest. Without
 # the variable, and on pull requests, the image is built and started once to check it, then dropped.
 
 on:
@@ -30,7 +28,6 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/rivetsoft/burrow-bubble
-  OLD_IMAGE: ghcr.io/rivetsoft/rivet-cloud
   PUBLISH: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.BURROW_BUBBLE_PUBLISH == '1' }}
 
 jobs:
@@ -89,7 +86,6 @@ jobs:
           for i in $(seq 30); do
             if curl -fsS http://127.0.0.1:8080/health; then
               docker exec burrow-bubble burrow-bubble health
-              docker exec burrow-bubble rivet-cloud health
               exit 0
             fi
             sleep 1
@@ -146,10 +142,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Tag both architectures as :edge and :sha-<short commit>, under both names
+      - name: Tag both architectures as :edge and :sha-<short commit>
         working-directory: /tmp/digests
         run: |
           docker buildx imagetools create -t "$IMAGE:edge" -t "$IMAGE:sha-${GITHUB_SHA::7}" $(printf "$IMAGE@sha256:%s " *)
           docker buildx imagetools inspect "$IMAGE:edge"
-          docker buildx imagetools create -t "$OLD_IMAGE:edge" -t "$OLD_IMAGE:sha-${GITHUB_SHA::7}" "$IMAGE:edge"
-          docker buildx imagetools inspect "$OLD_IMAGE:edge"

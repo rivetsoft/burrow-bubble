@@ -7,4 +7,4 @@
 services:
   burrow-bubble:
     ports:
-      - "127.0.0.1:${BURROW_BUBBLE_PORT:-${RIVET_CLOUD_PORT:-8080}}:8080"
+      - "127.0.0.1:${BURROW_BUBBLE_PORT:-8080}:8080"

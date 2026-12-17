@@ -294,27 +294,6 @@ pub fn db_path(data: &Path) -> PathBuf {
     data.join("burrow-bubble.db")
 }
 
-/// The database's name while the server was Rivet Cloud.
-const OLD_DB: &str = "rivet-cloud.db";
-
-/// Renames Rivet Cloud's database to Burrow Bubble's, with its write-ahead log and shared memory
-/// file, before anything opens it. Only when the new one isn't there; the database itself moves
-/// last, so a rename cut short is finished on the next start.
-fn carry_old_db(data: &Path) -> Result<(), String> {
-    let (old, new) = (data.join(OLD_DB), db_path(data));
-    if new.exists() || !old.exists() {
-        return Ok(());
-    }
-    for end in ["-wal", "-shm", ""] {
-        let (from, to) = (data.join(format!("{OLD_DB}{end}")), data.join(format!("burrow-bubble.db{end}")));
-        if from.exists() {
-            std::fs::rename(&from, &to).map_err(|e| format!("Couldn't rename {} to {}: {e}", from.display(), to.display()))?;
-        }
-    }
-    eprintln!("Renamed {OLD_DB} to burrow-bubble.db.");
-    Ok(())
-}
-
 /// Where an instance keeps its files.
 pub fn instance_dir(data: &Path, instance: &str) -> PathBuf {
     data.join("instances").join(instance)
@@ -325,7 +304,6 @@ pub fn open(data: &Path, now: i64) -> Result<Connection, String> {
     for dir in [data.to_path_buf(), data.join("instances"), data.join("backups")] {
         make_private_dir(&dir)?;
     }
-    carry_old_db(data)?;
     let path = db_path(data);
     let conn = Connection::open(&path).map_err(|e| format!("Couldn't open {}: {e}", path.display()))?;
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;").map_err(|e| format!("Couldn't set up {}: {e}", path.display()))?;
@@ -386,23 +364,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    #[test]
-    fn rivet_clouds_database_is_renamed_with_its_records() {
-        let data = scratch("old-name");
-        drop(open(&data, 100).unwrap());
-        std::fs::rename(db_path(&data), data.join(OLD_DB)).unwrap();
-        Connection::open(data.join(OLD_DB)).unwrap().execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE kept (x); INSERT INTO kept VALUES (7);").unwrap();
-        let conn = open(&data, 200).unwrap();
-        assert!(!data.join(OLD_DB).exists(), "the old database is gone");
-        assert_eq!(conn.query_row("SELECT x FROM kept", [], |r| r.get::<_, i64>(0)).unwrap(), 7, "its records came along");
-        assert_eq!(version(&conn), MIGRATIONS.len() as i64);
-        drop(conn);
-        std::fs::write(data.join(OLD_DB), b"stale").unwrap();
-        let conn = open(&data, 300).unwrap();
-        assert_eq!(conn.query_row("SELECT x FROM kept", [], |r| r.get::<_, i64>(0)).unwrap(), 7, "an old file never replaces the new one");
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

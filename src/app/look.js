@@ -1,16 +1,4 @@
 "use strict";
-// Burrow Bubble was Rivet Cloud until December 2026: what this device kept under the old names
-// moves to the new ones once, before anything reads them.
-(function () {
-  try {
-    for (const k of Object.keys(localStorage)) {
-      if (!k.startsWith("rivet-cloud-") || k === "rivet-cloud-web") continue;
-      const now = "burrow-bubble-" + k.slice("rivet-cloud-".length);
-      if (localStorage.getItem(now) === null) localStorage.setItem(now, localStorage.getItem(k));
-      localStorage.removeItem(k);
-    }
-  } catch (_) {}
-})();
 // The look, set before the page draws so it never flashes another one: Modern or Retro, light or
 // dark, and the colors. The colors come from one of four places, as in Rivet Shell's Settings:
 // your computer's apps (the look Rivet Notes, Rivet Edit or Rivet Terminal sync, which the server

@@ -13,7 +13,7 @@
   paired computers sync, which it does by default once one has synced, or use one of the color
   schemes every Rivet app offers, such as Nord or Gruvbox, or an accent in light or dark. Modern or
   Retro goes with the palette or the accent.
-- **Add to home screen on every phone.** Preferences, Devices now shows how to add Rivet Cloud to
+- **Add to home screen on every phone.** Preferences, Devices now shows how to add Burrow Bubble to
   your home screen on an iPhone or iPad (Share, then Add to Home Screen), keeps the Install button
   where the browser offers one, and otherwise points to the browser's menu. On a server reached
   without https, it says to open its https address instead, since phones only install from there.
@@ -23,7 +23,7 @@
   Rivets, attachments and reactions; rooms offer @names; search finds messages in a chat. Add
   Rivets, make and change rooms, archive and restore Rivets, and read and change a Rivet's or a
   room's memory, from a browser paired as a computer.
-- **A web app in your browser.** Your server's address opens Rivet Cloud as an app: in a wide
+- **A web app in your browser.** Your server's address opens Burrow Bubble as an app: in a wide
   window, a ribbon down the left edge holds Rivets, Notes, Calendar and Bookmarks, and each
   uses the width. Rivets shows your chats beside the open one, and Notes shows the notes beside
   the open note. A narrow window and the phone keep the tabs. The board
@@ -45,12 +45,12 @@
   carried a broken clock.
 - **Share a vault.** Under Shares on the server's page, share a Notes vault with someone on your
   server, or with anyone through an invite, to read or to read and change. Someone who joins
-  through a share is a guest: they see only what's shared with them and get no Rivet Cloud of
-  their own. The vault stays in your Rivet Cloud and counts toward your storage. Change what they
+  through a share is a guest: they see only what's shared with them and get no Burrow Bubble of
+  their own. The vault stays in your Burrow Bubble and counts toward your storage. Change what they
   may do or stop sharing at any time, and their access ends at once; they can leave a share too.
   Rooms, calendars, address books and bookmarks groups can't be shared yet.
 - **Teammates.** Invite someone with a link, a QR code or an eight-letter code, and they get a
-  Rivet Cloud of their own on your server: their own Rivets, notes, calendars and bookmarks, kept
+  Burrow Bubble of their own on your server: their own Rivets, notes, calendars and bookmarks, kept
   apart from yours, with their own provider sign-ins. The server's page lists everyone with how
   much they keep (never what's in it) and the invites still open. Set each teammate's storage,
   devices, Rivets and providers, make one an admin, or hand the server to an admin. Removing
@@ -89,9 +89,9 @@
   and removing bookmarks. It keeps the last list it saw, and changes made with no connection wait
   and sync when the server answers. On Android, sharing a page to the installed app adds it as a
   bookmark.
-- **Your calendars and contacts on your server.** Rivet Cloud is now a calendar and contacts server
+- **Your calendars and contacts on your server.** Burrow Bubble is now a calendar and contacts server
   (CalDAV and CardDAV) at your server's address followed by /dav. Rivet Calendar adds it as a
-  Rivet Cloud account with no password. Phones' calendar and contacts apps, DAVx5 and Thunderbird
+  Burrow Bubble account with no password. Phones' calendar and contacts apps, DAVx5 and Thunderbird
   sign in with your name and an app password made on the server's page, one for each app, shown
   once and revocable. Calendars are kept as plain .ics folders that khal and vdirsyncer can read,
   and a deleted one is kept in the server's trash for 30 days. Free/busy and invitations between
@@ -124,7 +124,7 @@
   with a switch at the top to pick one. Setup asks for the code first, then your name. Pairing a
   device shows a QR code the phone's camera can open, with a countdown to when the code stops
   working, and the new device shows up in your list as soon as it's paired.
-- **First version, held back from release.** Rivet Cloud runs as a Docker image, with a compose
+- **First version, held back from release.** Burrow Bubble runs as a Docker image, with a compose
   file that works pasted into Coolify, or as a plain program. On first start it prints a setup code
   to its log: enter it on the server's page to become its owner. From a paired computer you pair
   other computers and phones with a six-digit code or a link, see your devices and forget any of
@@ -138,9 +138,9 @@
   on, since the server has no browser.
 - **Nothing is compiled on your server.** The compose file pulls a ready-made image instead of
   building one, and holds the server to 2 GB of memory and two processors by default, so it can't
-  crowd out other sites on the same host. Change them with `RIVET_CLOUD_MEMORY` and
-  `RIVET_CLOUD_CPUS`. Building from source moved to its own file, meant for a computer
+  crowd out other sites on the same host. Change them with `BURROW_BUBBLE_MEMORY` and
+  `BURROW_BUBBLE_CPUS`. Building from source moved to its own file, meant for a computer
   of your own.
 - **You can't lock yourself out.** Your last paired computer can't be forgotten. If you lose every
-  computer anyway, `rivet-cloud reset-owner-pairing` on the server prints a code that pairs a new
+  computer anyway, `burrow-bubble reset-owner-pairing` on the server prints a code that pairs a new
   one.

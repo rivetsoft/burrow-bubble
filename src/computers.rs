@@ -1825,8 +1825,7 @@ pub(crate) mod tests {
                 for name in [RUNNING_ENV, MEMORY_ENV] {
                     let Some((_, value)) = line.split_once(&format!("{name}=")) else { continue };
                     seen += 1;
-                    let old = name.replacen("BURROW_BUBBLE_", "RIVET_CLOUD_", 1);
-                    assert_eq!(value, format!("${{{name}:-${{{old}:-}}}}"), "{file} passes {name} (or its old name) through with nothing when it isn't set");
+                    assert_eq!(value, format!("${{{name}:-}}"), "{file} passes {name} through with nothing when it isn't set");
                 }
             }
         }

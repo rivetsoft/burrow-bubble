@@ -126,12 +126,8 @@ BURROW_BUBBLE_INTEGRATIONS_PRIVATE
 ";
 
 fn main() {
-    let old = carry_old_env();
     secrets::take();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if !old.is_empty() && args.first().is_some_and(|a| a == "serve") {
-        eprintln!("Burrow Bubble was called Rivet Cloud. These settings still use the old names and work for now: {}. Rename each to start with BURROW_BUBBLE_ instead.", old.join(", "));
-    }
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let listen = flag("--listen").or_else(|| std::env::var("BURROW_BUBBLE_LISTEN").ok()).unwrap_or_else(|| DEFAULT_LISTEN.to_string());
     let result = match args.first().map(String::as_str) {
@@ -157,36 +153,12 @@ fn main() {
     }
 }
 
-/// Burrow Bubble was Rivet Cloud until December 2026. Each RIVET_CLOUD_* setting with no
-/// BURROW_BUBBLE_* one of the same name is carried over, so an install set up under the old name
-/// keeps working; the names carried are returned for the log. Runs first, before any thread.
-fn carry_old_env() -> Vec<String> {
-    let mut carried = Vec::new();
-    for (name, value) in std::env::vars_os() {
-        let Some(rest) = name.to_str().and_then(|n| n.strip_prefix("RIVET_CLOUD_")) else { continue };
-        let new = format!("BURROW_BUBBLE_{rest}");
-        if std::env::var_os(&new).is_none() {
-            // SAFETY: called at the top of main, before the server starts any thread.
-            unsafe { std::env::set_var(&new, value) };
-        }
-        carried.push(format!("RIVET_CLOUD_{rest}"));
-    }
-    carried.sort();
-    carried
-}
-
 fn data_folder(flag: Option<String>) -> PathBuf {
     if let Some(dir) = flag.or_else(|| std::env::var("BURROW_BUBBLE_DATA").ok()).filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
     }
     let share = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"));
-    default_folder(&share)
-}
-
-/// The folder in `share`: Rivet Cloud's, when it's there and Burrow Bubble's isn't yet.
-fn default_folder(share: &std::path::Path) -> PathBuf {
-    let (new, old) = (share.join("burrow-bubble"), share.join("rivet-cloud"));
-    if !new.exists() && old.is_dir() { old } else { new }
+    share.join("burrow-bubble")
 }
 
 fn trusted_proxies(flag: Option<String>) -> Result<usize, String> {
@@ -296,36 +268,4 @@ fn health(listen: &str) -> Result<(), String> {
     let mut reply = String::new();
     stream.read_to_string(&mut reply).map_err(|e| e.to_string())?;
     if reply.starts_with("HTTP/1.1 200") && reply.contains("\"status\":\"ok\"") { Ok(()) } else { Err(format!("Burrow Bubble on {addr} answered, but not as healthy: {}", reply.lines().next().unwrap_or(""))) }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rivet_cloud_settings_carry_over_without_replacing_new_ones() {
-        // SAFETY: names only this test uses.
-        unsafe {
-            std::env::set_var("RIVET_CLOUD_CARRY_TEST_OLD", "old");
-            std::env::set_var("RIVET_CLOUD_CARRY_TEST_BOTH", "old");
-            std::env::set_var("BURROW_BUBBLE_CARRY_TEST_BOTH", "new");
-        }
-        let carried = carry_old_env();
-        assert!(carried.contains(&"RIVET_CLOUD_CARRY_TEST_OLD".to_string()) && carried.contains(&"RIVET_CLOUD_CARRY_TEST_BOTH".to_string()), "the log names them");
-        assert_eq!(std::env::var("BURROW_BUBBLE_CARRY_TEST_OLD").as_deref(), Ok("old"));
-        assert_eq!(std::env::var("BURROW_BUBBLE_CARRY_TEST_BOTH").as_deref(), Ok("new"), "a new name set too wins");
-    }
-
-    #[test]
-    fn rivet_clouds_data_folder_is_used_until_there_is_a_new_one() {
-        let share = std::env::temp_dir().join(format!("burrow-bubble-share-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&share);
-        std::fs::create_dir_all(&share).unwrap();
-        assert_eq!(default_folder(&share), share.join("burrow-bubble"), "a new install");
-        std::fs::create_dir(share.join("rivet-cloud")).unwrap();
-        assert_eq!(default_folder(&share), share.join("rivet-cloud"), "an install from before the rename");
-        std::fs::create_dir(share.join("burrow-bubble")).unwrap();
-        assert_eq!(default_folder(&share), share.join("burrow-bubble"));
-        let _ = std::fs::remove_dir_all(&share);
-    }
 }

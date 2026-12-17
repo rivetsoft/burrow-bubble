@@ -31,8 +31,6 @@ impl FromRef<App> for Shared {
 }
 
 const COOKIE: &str = "burrow_bubble";
-/// The cookie's name while the server was Rivet Cloud, still taken so no browser is signed out.
-const OLD_COOKIE: &str = "rivet_cloud";
 
 pub fn router(cloud: Shared, rivetings: Arc<crate::riveting::Rivetings>) -> Router {
     let app = App { cloud, rivetings };
@@ -148,14 +146,12 @@ pub(crate) fn token_of(headers: &HeaderMap) -> Option<String> {
         return Some(bearer.trim().to_string());
     }
     let jar = || headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';'));
-    [COOKIE, OLD_COOKIE].into_iter().find_map(|name| jar().find_map(|c| c.trim().strip_prefix(&format!("{name}=")).filter(|t| !t.is_empty()).map(str::to_string)))
+    jar().find_map(|c| c.trim().strip_prefix(&format!("{COOKIE}=")).filter(|t| !t.is_empty()).map(str::to_string))
 }
 
-/// Signs this browser out: the cookie emptied, under its old name too.
+/// Signs this browser out: the cookie emptied.
 pub(crate) fn clear_cookies(headers: &HeaderMap, res: &mut Response) {
     res.headers_mut().insert(header::SET_COOKIE, cookie(headers, "", 0));
-    let old = cookie(headers, "", 0).to_str().expect("a plain cookie").replacen(COOKIE, OLD_COOKIE, 1);
-    res.headers_mut().append(header::SET_COOKIE, HeaderValue::from_str(&old).expect("a plain cookie"));
 }
 
 pub(crate) fn session(cloud: &Shared, headers: &HeaderMap) -> Result<Session, Error> {
@@ -267,19 +263,6 @@ async fn revoke_app_password(State(cloud): State<Shared>, headers: HeaderMap, Pa
 pub(crate) mod tests {
     use super::*;
     use std::io::{Read, Write};
-
-    #[test]
-    fn a_browser_signed_in_as_rivet_cloud_stays_signed_in_and_signs_out_of_both() {
-        let mut headers = HeaderMap::new();
-        headers.insert(header::COOKIE, HeaderValue::from_static("theme=dark; rivet_cloud=old-token"));
-        assert_eq!(token_of(&headers).as_deref(), Some("old-token"));
-        headers.insert(header::COOKIE, HeaderValue::from_static("rivet_cloud=old-token; burrow_bubble=new-token"));
-        assert_eq!(token_of(&headers).as_deref(), Some("new-token"), "the new name wins");
-        let mut res = StatusCode::NO_CONTENT.into_response();
-        clear_cookies(&headers, &mut res);
-        let set: Vec<_> = res.headers().get_all(header::SET_COOKIE).iter().map(|v| v.to_str().unwrap().to_string()).collect();
-        assert!(set.iter().any(|c| c.starts_with("burrow_bubble=;") && c.contains("Max-Age=0")) && set.iter().any(|c| c.starts_with("rivet_cloud=;") && c.contains("Max-Age=0")), "{set:?}");
-    }
 
     /// A real server on a free port, in its own runtime, for the life of the test. Returns its
     /// address and the setup code it would print.
