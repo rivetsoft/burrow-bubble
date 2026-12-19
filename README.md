@@ -3,7 +3,7 @@
 # Burrow Bubble
 
 <!-- copy:lead -->
-**Your own cloud, on your own server.** A server for the Rivet apps and your Rivets that you run yourself. Your data never reaches our servers, because we don't have any.
+**Your own cloud, on your own server.** A server you run yourself, for the Rivet apps and your Rivets (the AI bots you chat with in Riveting). Your data never reaches our servers, because we don't have any.
 <!-- /copy:lead -->
 
 It runs on a VPS, a box at home or a Coolify host. **Early alpha**: held back from release, and
