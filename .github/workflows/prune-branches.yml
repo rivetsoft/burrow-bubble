@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Only print the branches that would be deleted"
+        description: "Only list the branches that would be deleted"
         type: boolean
         default: true
 
@@ -14,9 +14,15 @@ permissions:
   contents: write
   pull-requests: read
 
+concurrency:
+  group: prune-branches
+  cancel-in-progress: false
+
 jobs:
   prune:
+    if: github.repository_owner == 'rivetsoft'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Delete merged branches
         env:
@@ -26,84 +32,106 @@ jobs:
           KEEP_LIST: main gh-pages arch catalog
         run: |
           set -euo pipefail
-          
+
           REPO="${REPO:?REPO is required}"
           OWNER="${REPO%%/*}"
-          DRY_RUN="${DRY_RUN:-true}"
           KEEP_LIST="${KEEP_LIST:-main gh-pages arch catalog}"
           MAX_IDLE_DAYS=7
-          
-          if [ "$DRY_RUN" = "false" ]; then mode="DELETE"; else mode="DRY RUN"; fi
+
+          if [ "${DRY_RUN:-true}" = "false" ]; then mode="DELETE"; else mode="DRY RUN"; fi
           echo "Repo: $REPO  mode: $mode"
-          
+
+          enc() { jq -rn --arg s "$1" '$s | split("/") | map(@uri) | join("/")'; }
+
           default_branch="$(gh api "repos/$REPO" --jq .default_branch)"
+          [ -n "$default_branch" ] || { echo "Could not read the default branch"; exit 1; }
           cutoff="$(date -u -d "-${MAX_IDLE_DAYS} days" +%s)"
-          
-          open_prs="$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | "\(.number) \(.head.ref) \(.base.ref)"')"
-          
+
+          branches="$(gh api --paginate "repos/$REPO/branches?per_page=100" --jq '.[] | "\(.name) \(.protected) \(.commit.sha)"')"
+          open_refs="$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | .base.ref, (select(.head.repo.full_name == "'"$REPO"'") | .head.ref)' | sort -u)"
+
+          in_open_pr() { printf '%s\n' "$open_refs" | grep -Fxq -- "$1"; }
+
+          still_open_pr() {
+            local n
+            n="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f head="$OWNER:$1" -f per_page=1 --jq length)"
+            [ "$n" != "0" ] && return 0
+            n="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f base="$1" -f per_page=1 --jq length)"
+            [ "$n" != "0" ]
+          }
+
+          has_rules() {
+            [ "$(gh api "repos/$REPO/rules/branches/$(enc "$1")" --jq length)" != "0" ]
+          }
+
           deleted=()
           would_delete=()
           kept=()
-          
+          failed=()
+
           while read -r name protected tip; do
+            [ -n "$name" ] || continue
             if [ "$name" = "$default_branch" ] || [[ " $KEEP_LIST " == *" $name "* ]]; then
-              kept+=("$name (keep-list or default)")
-              continue
+              kept+=("$name (keep-list or default)"); continue
             fi
-            if [ "$protected" = "true" ]; then
-              kept+=("$name (protected)")
-              continue
+            if [ "$protected" != "false" ]; then
+              kept+=("$name (protected)"); continue
             fi
-            if printf '%s\n' "$open_prs" | awk -v b="$name" '$2 == b || $3 == b { found = 1 } END { exit !found }'; then
-              kept+=("$name (open PR uses it as head or base)")
-              continue
+            if in_open_pr "$name"; then
+              kept+=("$name (head or base of an open PR)"); continue
             fi
-            newest_pr="$(gh api -X GET "repos/$REPO/pulls" -f state=all -f sort=created -f direction=desc -f per_page=1 -f head="$OWNER:$name" --jq '.[0] // empty | "\(.number) \(.merged_at // "") \(.head.sha)"')"
+            newest_pr="$(gh api -X GET "repos/$REPO/pulls" -f state=all -f sort=created -f direction=desc -f per_page=30 -f head="$OWNER:$name" \
+              --jq '[.[] | select(.head.repo.full_name == "'"$REPO"'")][0] // empty | "\(.number) \(.merged_at // "-") \(.head.sha)"')"
             if [ -z "$newest_pr" ]; then
-              kept+=("$name (no PR)")
-              continue
+              kept+=("$name (no PR)"); continue
             fi
             read -r pr_number merged_at merged_head <<< "$newest_pr"
-            if [ -z "$merged_at" ]; then
-              kept+=("$name (newest PR #$pr_number not merged)")
-              continue
+            if [ "$merged_at" = "-" ]; then
+              kept+=("$name (newest PR #$pr_number not merged)"); continue
             fi
             if [ "$merged_head" != "$tip" ]; then
-              kept+=("$name (commits pushed after PR #$pr_number merged)")
-              continue
+              kept+=("$name (commits after PR #$pr_number merged)"); continue
             fi
             tip_date="$(gh api "repos/$REPO/commits/$tip" --jq .commit.committer.date)"
             if [ "$(date -u -d "$tip_date" +%s)" -ge "$cutoff" ]; then
-              kept+=("$name (tip committed within ${MAX_IDLE_DAYS} days)")
-              continue
+              kept+=("$name (tip committed within ${MAX_IDLE_DAYS} days)"); continue
             fi
-            if [ "$mode" = "DELETE" ]; then
-              if gh api -X DELETE "repos/$REPO/git/refs/heads/$name" >/dev/null; then
-                deleted+=("$name (PR #$pr_number, tip $tip)")
-              else
-                kept+=("$name (delete failed)")
-              fi
+            if has_rules "$name"; then
+              kept+=("$name (ruleset applies)"); continue
+            fi
+            if [ "$mode" != "DELETE" ]; then
+              would_delete+=("$name (PR #$pr_number, tip ${tip:0:12})"); continue
+            fi
+            current="$(gh api "repos/$REPO/git/ref/heads/$(enc "$name")" --jq .object.sha)"
+            if [ "$current" != "$tip" ]; then
+              kept+=("$name (moved during this run)"); continue
+            fi
+            if still_open_pr "$name"; then
+              kept+=("$name (open PR appeared during this run)"); continue
+            fi
+            if gh api -X DELETE "repos/$REPO/git/refs/heads/$(enc "$name")" >/dev/null; then
+              deleted+=("$name (PR #$pr_number, tip ${tip:0:12})")
             else
-              would_delete+=("$name (PR #$pr_number, tip $tip)")
+              failed+=("$name")
             fi
-          done < <(gh api --paginate "repos/$REPO/branches?per_page=100" --jq '.[] | "\(.name) \(.protected) \(.commit.sha)"')
-          
+          done <<< "$branches"
+
+          section() {
+            local title="$1" prefix="$2"; shift 2
+            echo "### $title ($#)"
+            [ "$#" -eq 0 ] || printf -- "$prefix%s\n" "$@"
+          }
+
+          report() {
+            section "Deleted" "$1" "${deleted[@]}"
+            section "Would delete" "$1" "${would_delete[@]}"
+            section "Delete failed" "$1" "${failed[@]}"
+            section "Kept" "$1" "${kept[@]}"
+          }
+
           echo
-          echo "### Deleted (${#deleted[@]})"
-          printf '  %s\n' "${deleted[@]}"
-          echo "### Would delete (${#would_delete[@]})"
-          printf '  %s\n' "${would_delete[@]}"
-          echo "### Kept (${#kept[@]})"
-          printf '  %s\n' "${kept[@]}"
-          
+          report "  "
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-            {
-              echo "## Branch prune: $REPO ($mode)"
-              echo "### Deleted (${#deleted[@]})"
-              printf -- '- %s\n' "${deleted[@]}"
-              echo "### Would delete (${#would_delete[@]})"
-              printf -- '- %s\n' "${would_delete[@]}"
-              echo "### Kept (${#kept[@]})"
-              printf -- '- %s\n' "${kept[@]}"
-            } >> "$GITHUB_STEP_SUMMARY"
+            { echo "## Branch prune: $REPO ($mode)"; report "- "; } >> "$GITHUB_STEP_SUMMARY"
           fi
+          [ "${#failed[@]}" -eq 0 ]
