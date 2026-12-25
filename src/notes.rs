@@ -370,7 +370,7 @@ pub(crate) fn summary(path: &str, text: &str) -> (String, String, Vec<String>) {
         }
         body = rest[end + 4..].trim_start_matches(['-', '\r', '\n']);
     }
-    let snippet: String = body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(FENCE)).take(3).map(plain).collect::<Vec<_>>().join(" ").chars().take(160).collect();
+    let snippet: String = body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(FENCE)).take(3).map(|l| plain(&crate::todos::parse(0, l).map_or(l.to_string(), |t| t.title))).collect::<Vec<_>>().join(" ").chars().take(160).collect();
     (if title.is_empty() { stem } else { title }, snippet, tags)
 }
 
@@ -987,6 +987,7 @@ pub(crate) mod tests {
         assert_eq!(standup["tags"], json!(["team", "meetings"]));
         assert_eq!(standup["snippet"], "Talked about the release. Write the notes Book a room");
         assert_eq!(standup["open_tasks"], 1);
+        assert_eq!(crate::notes::summary("Shop.md", "- [ ] Coffee **beans** #task #shopping due:2026-12-01 priority:high\nA #tag in a sentence stays.\n").1, "Coffee beans A #tag in a sentence stays.", "a todo's line is its title, not its tags and dates");
         let ideas = list["notes"].as_array().unwrap().iter().find(|n| n["path"] == "Ideas.md").unwrap().clone();
         assert_eq!((ideas["title"].as_str(), ideas["tags"].clone()), (Some("Ideas"), json!(["garden"])));
         let (_, _, found) = call(&addr, "GET", "/api/v1/notes/Work/notes?q=TOMATOES%20april", &[("Authorization", &phone)], None);

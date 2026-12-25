@@ -393,7 +393,7 @@ button.bcard:hover { border-color: var(--btn-h); }
 [data-look="retro"] .sheet h2 { font-family: var(--mono); font-size: calc(18px * var(--ts)); }
 .sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--btn-h); margin: -6px auto 14px; }
 .sheet .acts { display: flex; gap: 8px; margin-top: 18px; flex-direction: column-reverse; }
-#toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 40; max-width: min(92vw, 440px); padding: 10px 14px; border-radius: var(--r-md); background: var(--strong); color: var(--view); font-size: calc(14px * var(--ts)); box-shadow: var(--shadow); }
+#toast { position: fixed; left: 0; right: 0; margin-inline: auto; width: fit-content; bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 40; max-width: min(92vw, 440px); padding: 10px 14px; border-radius: var(--r-md); background: var(--strong); color: var(--view); font-size: calc(14px * var(--ts)); box-shadow: var(--shadow); }
 [data-look="retro"] #toast { border: 2px solid var(--ink-line); background: var(--yellow); color: var(--on-yellow); box-shadow: 4px 4px 0 var(--ink-hard); }
 .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
