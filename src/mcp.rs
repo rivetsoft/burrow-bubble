@@ -65,11 +65,17 @@ async fn rpc(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Respons
         return with_cors((StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": format!("At most {PER_MINUTE} calls a minute. Try again in a minute.") }))).into_response());
     }
     let Ok(msg) = serde_json::from_slice::<Value>(&body) else { return with_cors(Json(fail(Value::Null, -32700, "That isn't JSON.")).into_response()) };
-    let answers: Vec<Value> = match &msg {
-        Value::Array(batch) => batch.iter().filter_map(|m| one(&app, &agent, m)).collect(),
-        m => one(&app, &agent, m).into_iter().collect(),
-    };
-    with_cors(match (msg.is_array(), answers.len()) {
+    // Tools read and write files, so a request is answered off the async workers.
+    let answered = tokio::task::spawn_blocking(move || {
+        let answers: Vec<Value> = match &msg {
+            Value::Array(batch) => batch.iter().filter_map(|m| one(&app, &agent, m)).collect(),
+            m => one(&app, &agent, m).into_iter().collect(),
+        };
+        (msg.is_array(), answers)
+    })
+    .await;
+    let Ok((batch, answers)) = answered else { return with_cors(StatusCode::INTERNAL_SERVER_ERROR.into_response()) };
+    with_cors(match (batch, answers.len()) {
         (_, 0) => StatusCode::ACCEPTED.into_response(),
         (false, _) => Json(answers.into_iter().next().expect("one answer")).into_response(),
         (true, _) => Json(Value::Array(answers)).into_response(),
@@ -100,11 +106,11 @@ fn one(app: &App, agent: &Agent, m: &Value) -> Option<Value> {
         "tools/call" => {
             let name = m["params"]["name"].as_str().unwrap_or_default();
             let args = m["params"]["arguments"].clone();
-            let cloud = lock_cloud(&app.cloud);
-            if !tools_for(&cloud, agent).iter().any(|t| t["name"] == name) {
+            if !tools_for(&lock_cloud(&app.cloud), agent).iter().any(|t| t["name"] == name) {
                 return Some(fail(id, -32602, &format!("There's no tool {name} for this agent.")));
             }
-            match call(&cloud, agent, name, &args) {
+            let answer = if READS_MANY.contains(&name) { read_many(&app.cloud, agent, name, &args) } else { call(&lock_cloud(&app.cloud), agent, name, &args) };
+            match answer {
                 Ok(text) => json!({ "content": [{ "type": "text", "text": text }] }),
                 Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
             }
@@ -226,12 +232,76 @@ fn save(cloud: &Cloud, agent: &Agent, vault: &str, path: &str, base: i64, text: 
     }
 }
 
-/// The notes of the vaults asked for, with their text.
-fn notes(cloud: &Cloud, agent: &Agent, vault: Option<&str>) -> Result<Vec<(String, String, String)>, String> {
+/// Where the notes of the vaults asked for are: each one's vault, its place in it and its file.
+fn places(cloud: &Cloud, agent: &Agent, vault: Option<&str>) -> Result<Vec<(String, String, std::path::PathBuf)>, String> {
     let mut stmt = cloud.db().prepare("SELECT vault, path FROM note_files WHERE instance = ?1 AND (?2 IS NULL OR vault = ?2) AND deleted = 0 AND path LIKE '%.md' ORDER BY modified DESC, path LIMIT 5000").map_err(|e| e.to_string())?;
     let open = vaults(cloud, agent)?.0;
     let rows: Vec<(String, String)> = stmt.query_map(params![agent.instance, vault], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?.filter_map(Result::ok).filter(|(v, _)| open.contains(v)).collect();
-    Ok(rows.into_iter().map(|(v, p)| (std::fs::read_to_string(vault_dir(&cloud.data, &agent.instance, &v).join(&p)).unwrap_or_default(), v, p)).map(|(t, v, p)| (v, p, t)).collect())
+    Ok(rows.into_iter().map(|(v, p)| (vault_dir(&cloud.data, &agent.instance, &v).join(&p), v, p)).map(|(file, v, p)| (v, p, file)).collect())
+}
+
+/// The tools that read every note of a vault, or of all of them.
+const READS_MANY: &[&str] = &["notes_list", "notes_search", "notes_open_tasks", "notes_backlinks"];
+
+/// One of [`READS_MANY`]. The server's lock is held to check the vault and read its records,
+/// then let go while the notes' files are read, so a search through a big vault never holds up
+/// anyone else's requests.
+fn read_many(shared: &crate::http::Shared, agent: &Agent, name: &str, args: &Value) -> Result<String, String> {
+    let (vault, places) = {
+        let cloud = lock_cloud(shared);
+        let vault = if args["vault"].is_string() || matches!(name, "notes_list" | "notes_backlinks") { Some(vault_of(&cloud, agent, args)?) } else { None };
+        let places = places(&cloud, agent, vault.as_deref())?;
+        (vault, places)
+    };
+    let notes = places.into_iter().map(|(v, p, file)| (v, p, std::fs::read_to_string(file).unwrap_or_default()));
+    let text = match name {
+        "notes_list" => {
+            let folder = args["folder"].as_str().map(|f| format!("{}/", f.trim_matches('/')));
+            let list: Vec<Value> = notes
+                .filter(|(_, p, _)| folder.as_ref().is_none_or(|f| p.starts_with(f.as_str())))
+                .take(MAX_RESULTS)
+                .map(|(_, p, t)| {
+                    let (title, _, tags) = summary(&p, &t);
+                    json!({ "path": p, "title": title, "tags": tags })
+                })
+                .collect();
+            return Ok(pretty(json!(list)));
+        }
+        "notes_search" => {
+            let words: Vec<String> = arg(args, "query")?.to_lowercase().split_whitespace().map(String::from).collect();
+            let tag = args["tag"].as_str().map(|t| t.trim_start_matches('#').to_lowercase());
+            let found: Vec<Value> = notes
+                .filter_map(|(v, p, t)| {
+                    let (title, snippet, tags) = summary(&p, &t);
+                    let hay = format!("{title}\n{}\n{t}", tags.join(" ")).to_lowercase();
+                    (words.iter().all(|w| hay.contains(w.as_str())) && tag.as_ref().is_none_or(|g| tags.iter().any(|x| x.to_lowercase() == *g))).then(|| json!({ "vault": v, "path": p, "title": title, "snippet": snippet, "tags": tags }))
+                })
+                .take(MAX_RESULTS)
+                .collect();
+            if found.is_empty() { "No notes match.".into() } else { pretty(json!(found)) }
+        }
+        "notes_open_tasks" => {
+            let tasks: Vec<Value> = notes.flat_map(|(v, p, t)| t.lines().enumerate().filter_map(|(i, l)| l.trim_start().strip_prefix("- [ ]").map(|task| json!({ "vault": v, "path": p, "line": i + 1, "task": task.trim() }))).collect::<Vec<_>>()).take(MAX_RESULTS * 2).collect();
+            if tasks.is_empty() { "No open todos.".into() } else { pretty(json!(tasks)) }
+        }
+        _ => {
+            let path = note_path(args, "path")?;
+            let stem = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".md").to_lowercase();
+            let wiki = [format!("[[{stem}]]"), format!("[[{stem}|"), format!("[[{stem}#")];
+            let md = [format!("]({})", path.to_lowercase()), format!("]({})", path.to_lowercase().replace(' ', "%20"))];
+            let links: Vec<Value> = notes
+                .filter(|(_, p, t)| {
+                    *p != path && {
+                        let low = t.to_lowercase();
+                        wiki.iter().chain(md.iter()).any(|l| low.contains(l.as_str()))
+                    }
+                })
+                .map(|(_, p, t)| json!({ "path": p, "title": summary(&p, &t).0 }))
+                .collect();
+            return Ok(if links.is_empty() { format!("No notes link to {path}.") } else { pretty(json!(links)) });
+        }
+    };
+    with_hidden(text, &lock_cloud(shared), agent, vault.is_none())
 }
 
 fn pretty(v: Value) -> String {
@@ -266,65 +336,9 @@ fn call(cloud: &Cloud, agent: &Agent, name: &str, args: &Value) -> Result<String
             let list: Vec<Value> = stmt.query_map([&agent.instance], |r| Ok(json!({ "vault": r.get::<_, String>(0)?, "notes": r.get::<_, i64>(1)? }))).map_err(|e| e.to_string())?.filter_map(Result::ok).filter(|v| open.iter().any(|o| v["vault"] == o.as_str())).collect();
             with_hidden(if list.is_empty() { "No vaults AI can read.".into() } else { pretty(json!(list)) }, cloud, agent, true)
         }
-        "notes_list" => {
-            let vault = vault_of(cloud, agent, args)?;
-            let folder = args["folder"].as_str().map(|f| format!("{}/", f.trim_matches('/')));
-            let list: Vec<Value> = notes(cloud, agent, Some(&vault))?
-                .into_iter()
-                .filter(|(_, p, _)| folder.as_ref().is_none_or(|f| p.starts_with(f.as_str())))
-                .take(MAX_RESULTS)
-                .map(|(_, p, t)| {
-                    let (title, _, tags) = summary(&p, &t);
-                    json!({ "path": p, "title": title, "tags": tags })
-                })
-                .collect();
-            Ok(pretty(json!(list)))
-        }
         "notes_read" => {
             let vault = vault_of(cloud, agent, args)?;
             Ok(read(cloud, agent, &vault, &note_path(args, "path")?)?.0)
-        }
-        "notes_search" => {
-            let vault = if args["vault"].is_string() { Some(vault_of(cloud, agent, args)?) } else { None };
-            let words: Vec<String> = arg(args, "query")?.to_lowercase().split_whitespace().map(String::from).collect();
-            let tag = args["tag"].as_str().map(|t| t.trim_start_matches('#').to_lowercase());
-            let found: Vec<Value> = notes(cloud, agent, vault.as_deref())?
-                .into_iter()
-                .filter_map(|(v, p, t)| {
-                    let (title, snippet, tags) = summary(&p, &t);
-                    let hay = format!("{title}\n{}\n{t}", tags.join(" ")).to_lowercase();
-                    (words.iter().all(|w| hay.contains(w.as_str())) && tag.as_ref().is_none_or(|g| tags.iter().any(|x| x.to_lowercase() == *g))).then(|| json!({ "vault": v, "path": p, "title": title, "snippet": snippet, "tags": tags }))
-                })
-                .take(MAX_RESULTS)
-                .collect();
-            with_hidden(if found.is_empty() { "No notes match.".into() } else { pretty(json!(found)) }, cloud, agent, vault.is_none())
-        }
-        "notes_open_tasks" => {
-            let vault = if args["vault"].is_string() { Some(vault_of(cloud, agent, args)?) } else { None };
-            let tasks: Vec<Value> = notes(cloud, agent, vault.as_deref())?
-                .into_iter()
-                .flat_map(|(v, p, t)| t.lines().enumerate().filter_map(|(i, l)| l.trim_start().strip_prefix("- [ ]").map(|task| json!({ "vault": v, "path": p, "line": i + 1, "task": task.trim() }))).collect::<Vec<_>>())
-                .take(MAX_RESULTS * 2)
-                .collect();
-            with_hidden(if tasks.is_empty() { "No open todos.".into() } else { pretty(json!(tasks)) }, cloud, agent, vault.is_none())
-        }
-        "notes_backlinks" => {
-            let vault = vault_of(cloud, agent, args)?;
-            let path = note_path(args, "path")?;
-            let stem = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".md").to_lowercase();
-            let wiki = [format!("[[{stem}]]"), format!("[[{stem}|"), format!("[[{stem}#")];
-            let md = [format!("]({})", path.to_lowercase()), format!("]({})", path.to_lowercase().replace(' ', "%20"))];
-            let links: Vec<Value> = notes(cloud, agent, Some(&vault))?
-                .into_iter()
-                .filter(|(_, p, t)| {
-                    *p != path && {
-                        let low = t.to_lowercase();
-                        wiki.iter().chain(md.iter()).any(|l| low.contains(l.as_str()))
-                    }
-                })
-                .map(|(_, p, t)| json!({ "path": p, "title": summary(&p, &t).0 }))
-                .collect();
-            Ok(if links.is_empty() { format!("No notes link to {path}.") } else { pretty(json!(links)) })
         }
         "notes_create" => {
             let vault = vault_of(cloud, agent, args)?;
@@ -423,6 +437,37 @@ mod tests {
     fn tool(addr: &str, auth: &str, name: &str, args: Value) -> (bool, String) {
         let (_, b) = rpc(addr, auth, "tools/call", json!({ "name": name, "arguments": args }));
         (b["error"].is_object() || b["result"]["isError"].as_bool().unwrap_or(false), b["result"]["content"][0]["text"].as_str().or(b["error"]["message"].as_str()).unwrap_or_default().to_string())
+    }
+
+    /// A search that is still reading a vault's files holds nobody else up: the note here is a
+    /// pipe nothing has written to yet, so the search waits on it for as long as the test likes.
+    #[test]
+    fn a_search_reading_a_big_vault_holds_up_no_other_request() {
+        let (addr, code, data) = start_in("mcp-lock");
+        let (_, _, owner) = call(&addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Latitude" })));
+        let me = bearer(&owner["token"]);
+        let (_, _, agent) = call(&addr, "POST", "/api/v1/agents", &[("Authorization", &me)], Some(json!({ "name": "Claude", "rights": ["notes:read", "notes:change"] })));
+        let agent = format!("Bearer {}", agent["token"].as_str().unwrap());
+        call(&addr, "POST", "/api/v1/notes", &[("Authorization", &me)], Some(json!({ "name": "Work" })));
+        call(&addr, "PUT", "/api/v1/ai/notes/Work", &[("Authorization", &me)], Some(json!({ "on": true })));
+        assert!(!tool(&addr, &agent, "notes_create", json!({ "vault": "Work", "path": "Slow.md", "text": "x" })).0);
+        let home = std::fs::read_dir(data.join("instances")).unwrap().next().unwrap().unwrap().path();
+        let note = home.join("notes/Work/Slow.md");
+        std::fs::remove_file(&note).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&note).status().unwrap().success());
+
+        let (a, g) = (addr.clone(), agent.clone());
+        let search = std::thread::spawn(move || tool(&a, &g, "notes_search", json!({ "query": "lisbon" })));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (a, m) = (addr.clone(), me.clone());
+        std::thread::spawn(move || tx.send(call(&a, "GET", "/api/v1/me", &[("Authorization", &m)], None).0));
+        let answered = rx.recv_timeout(std::time::Duration::from_secs(5));
+        // Lets the search finish, whatever happened.
+        std::fs::write(&note, "A week in Lisbon.\n").unwrap();
+        assert_eq!(answered, Ok(200), "another request waited for the search");
+        let (failed, found) = search.join().unwrap();
+        assert!(!failed && found.contains("Slow.md"), "{found}");
     }
 
     #[test]

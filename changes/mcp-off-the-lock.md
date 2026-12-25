@@ -1,0 +1,1 @@
+- **An AI agent searching a big vault no longer holds up everyone else.** A search, a list, open todos or backlinks through `/mcp` read every note in the vault while holding the server's lock, so the web app, sync and sign-in waited until it finished. The lock is held only to read the vault's records now, and agents' requests run off the workers that answer everyone else.
