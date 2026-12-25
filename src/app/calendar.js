@@ -146,14 +146,16 @@ function calGroups() {
       const a = accounts.find((x) => x.id === c.account);
       const label = a ? (a.user && a.user.includes("@") ? a.user : a.name || a.user || "Account") : "Account";
       group("acct:" + c.account, label).rows.push({ c, i });
-    } else group("local", "On this computer").rows.push({ c, i });
+    } else group("local", "On this server").rows.push({ c, i });
   });
   return groups;
 }
 
+// The sync line under the calendars. With nothing syncing, a phone gets Accounts here; a wide
+// window has it beside Calendars already.
 function calFootHtml() {
   const foot = calSyncFoot();
-  if (!foot) return guest() ? "" : '<div class="cal-foot"><span class="grow"></span><button class="btn ghost small" data-act="cal-settings">Accounts</button></div>';
+  if (!foot) return guest() || S.wide ? "" : '<div class="cal-foot"><span class="grow"></span><button class="btn ghost small" data-act="cal-settings">Accounts</button></div>';
   return '<div class="cal-foot"><button class="cal-sync' + (foot.problem ? " bad" : "") + '" data-act="cal-settings">' + esc(foot.text) + '</button><button class="btn ghost small" data-act="cal-sync"' + (foot.can ? "" : " disabled") + ">Sync Now</button></div>";
 }
 

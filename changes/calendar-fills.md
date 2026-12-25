@@ -1,0 +1,3 @@
+- **The month fills the window.** In a wide window the month's weeks share the whole height, in place of short rows over an empty half.
+- **Calendar says things once.** A wide window has one Accounts button, a phone's month isn't named twice, and calendars kept on the server are listed as On this server.
+- **Home's coming events read cleanly.** An event on another day shows its day over its time, so "Sat 2:00 PM" is no longer cut in two.
