@@ -288,6 +288,9 @@ pub const MIGRATIONS: &[&str] = &[
         room TEXT NOT NULL,
         PRIMARY KEY (instance, room)
     );",
+    // 18: when an agent's sign-in app last got a token. One that has is kept, since the agent
+    // keeps its client id and signs in with it again; one that never has is cleared after a day.
+    "ALTER TABLE oauth_clients ADD COLUMN used INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub fn db_path(data: &Path) -> PathBuf {

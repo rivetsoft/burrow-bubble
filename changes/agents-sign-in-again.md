@@ -1,0 +1,2 @@
+- **An AI agent that signed in can sign in again.** The server forgot an agent's sign-in app a day after it signed in, so signing the same agent in again (after you removed it under AI access, or it lost its token) ended on a page saying the server didn't know it. A sign-in app that got a token is kept now.
+- **One address can't crowd out agents' sign-ins.** An address registers at most 20 sign-in apps an hour, and only apps that never got a token count toward the server's limit.

@@ -25,8 +25,25 @@ use std::collections::HashMap;
 pub const RIGHTS: &[&str] = &["notes:read", "notes:change"];
 /// How long a sign-in's code works.
 const CODE_SECONDS: i64 = 600;
-/// The most sign-in apps kept; registering more is refused until old ones are cleared.
+/// The most sign-in apps that have never got a token kept; registering more is refused until
+/// old ones are cleared.
 const MAX_CLIENTS: i64 = 1000;
+/// Sign-in apps one address may register in an hour, so one stranger can't fill the room every
+/// agent's first connection needs.
+const REGISTRATIONS_AN_HOUR: u32 = 20;
+
+static REGISTERED: std::sync::Mutex<Option<HashMap<String, (i64, u32)>>> = std::sync::Mutex::new(None);
+
+/// Counts a registration from an address, and says whether it's one too many this hour.
+pub(crate) fn too_many_registrations(from: &str, at: i64) -> bool {
+    let hour = at / 3600;
+    let mut all = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
+    let all = all.get_or_insert_with(HashMap::new);
+    all.retain(|_, (h, _)| *h == hour);
+    let n = all.entry(from.to_string()).or_insert((hour, 0));
+    n.1 += 1;
+    n.1 > REGISTRATIONS_AN_HOUR
+}
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -103,7 +120,7 @@ fn redirect_ok(uri: &str) -> bool {
 
 /// Dynamic client registration (RFC 7591): any agent may register, as MCP clients do on their
 /// first connection. Registering grants nothing; the person approves each sign-in.
-async fn register(State(app): State<App>, body: Bytes) -> Response {
+async fn register(State(app): State<App>, crate::http::Client(from): crate::http::Client, body: Bytes) -> Response {
     let Ok(body) = serde_json::from_slice::<Value>(&body) else { return oauth_error(StatusCode::BAD_REQUEST, "invalid_client_metadata", "The registration isn't JSON.") };
     let redirects: Vec<String> = body["redirect_uris"].as_array().into_iter().flatten().filter_map(|u| u.as_str().map(str::to_string)).collect();
     if redirects.is_empty() || redirects.len() > 10 || !redirects.iter().all(|u| redirect_ok(u)) {
@@ -111,12 +128,16 @@ async fn register(State(app): State<App>, body: Bytes) -> Response {
     }
     let name: String = body["client_name"].as_str().unwrap_or("An AI agent").trim().chars().filter(|c| !c.is_control()).take(100).collect();
     let name = if name.is_empty() { "An AI agent".to_string() } else { name };
+    let at = now();
+    if too_many_registrations(&from, at) {
+        return oauth_error(StatusCode::TOO_MANY_REQUESTS, "invalid_client_metadata", "Too many sign-ins were started from this address. Try again in an hour.");
+    }
     let cloud = lock_cloud(&app.cloud);
     let db = cloud.db();
-    let at = now();
-    // Sign-in apps that never got a token are cleared after a day.
-    let _ = db.execute("DELETE FROM oauth_clients WHERE created < ?1 AND id NOT IN (SELECT client FROM oauth_codes)", [at - 24 * 60 * 60]);
-    let count: i64 = db.query_row("SELECT count(*) FROM oauth_clients", [], |r| r.get(0)).unwrap_or(MAX_CLIENTS);
+    // Sign-in apps that never got a token are cleared after a day. One that has is kept: the
+    // agent remembers its client id and signs in with it again.
+    let _ = db.execute("DELETE FROM oauth_clients WHERE used = 0 AND created < ?1 AND id NOT IN (SELECT client FROM oauth_codes)", [at - 24 * 60 * 60]);
+    let count: i64 = db.query_row("SELECT count(*) FROM oauth_clients WHERE used = 0", [], |r| r.get(0)).unwrap_or(MAX_CLIENTS);
     if count >= MAX_CLIENTS {
         return oauth_error(StatusCode::TOO_MANY_REQUESTS, "invalid_client_metadata", "Too many sign-ins are waiting. Try again tomorrow.");
     }
@@ -274,7 +295,10 @@ async fn exchange(State(app): State<App>, body: Bytes) -> Response {
     let name: String = cloud.db().query_row("SELECT name FROM oauth_clients WHERE id = ?1", [&client], |r| r.get(0)).unwrap_or_else(|_| "An AI agent".into());
     let rights: Vec<String> = rights.split_whitespace().map(str::to_string).collect();
     match add_agent(&cloud, &person, &name, &rights, "sign-in", now()) {
-        Ok((_, token)) => with_cors(([(header::CACHE_CONTROL, "no-store")], Json(json!({ "access_token": token, "token_type": "Bearer", "scope": rights.join(" ") }))).into_response()),
+        Ok((_, token)) => {
+            let _ = cloud.db().execute("UPDATE oauth_clients SET used = ?1 WHERE id = ?2", params![now(), client]);
+            with_cors(([(header::CACHE_CONTROL, "no-store")], Json(json!({ "access_token": token, "token_type": "Bearer", "scope": rights.join(" ") }))).into_response())
+        }
         Err(_) => oauth_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "The server couldn't save the agent."),
     }
 }
