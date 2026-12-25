@@ -1,0 +1,1 @@
+- **The server writes to its disk less.** When a device, an app password or an AI agent was last seen is noted once a minute, where every request wrote it before. That's kinder to a server on an SD card. The program in the image is about 5 MB smaller, too.
