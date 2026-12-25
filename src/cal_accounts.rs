@@ -292,7 +292,7 @@ fn hold(dir: &Path, sealer: &Sealer, incoming: &Incoming<'_>, now: i64) -> Resul
         }
         Err(e) => {
             rec.state = "error".into();
-            rec.detail = e.chars().take(240).collect();
+            rec.detail = e.message.chars().take(240).collect();
             rec.fails = 1;
             rec.next = now + backoff(1);
         }
@@ -305,7 +305,7 @@ fn hold(dir: &Path, sealer: &Sealer, incoming: &Incoming<'_>, now: i64) -> Resul
     Ok(rec)
 }
 
-fn bring(rec: &mut Rec, dir: &Path, sealer: &Sealer, now: i64) -> Result<(), String> {
+fn bring(rec: &mut Rec, dir: &Path, sealer: &Sealer, now: i64) -> Result<(), rivet_accounts::Error> {
     let secrets = read_secrets(dir);
     let secret = open_secret(sealer, &rec.id, "secret", &secrets).ok_or("Its sign-in couldn't be opened. Move the account again.")?;
     let client_secret = open_secret(sealer, &rec.id, "client", &secrets).unwrap_or_default();
@@ -578,7 +578,7 @@ fn sync_instance(dir: &Path, sealer: &Sealer, now: i64) -> Result<(), String> {
             Err(e) => {
                 rec.fails = rec.fails.saturating_add(1);
                 rec.state = "error".into();
-                rec.detail = e.chars().take(240).collect();
+                rec.detail = e.message.chars().take(240).collect();
                 rec.next = now + backoff(rec.fails);
                 eprintln!("Burrow Bubble: calendar {}: {e}", rec.name);
             }

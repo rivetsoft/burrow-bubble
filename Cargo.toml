@@ -31,27 +31,27 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 ring = "0.17.14"
 serde_json = "1"
 # Riveting on the server: the same Rivets, rooms, board and memory as the window, and the engines.
-rivet-team = { git = "https://github.com/rivetsoft/apps", rev = "d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f" }
-rivet-engine = { git = "https://github.com/rivetsoft/apps", rev = "d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f" }
+rivet-team = { git = "https://github.com/rivetsoft/apps", rev = "aaa7ab12ae5fc26fb78bfdec906e7f3bce73357d" }
+rivet-engine = { git = "https://github.com/rivetsoft/apps", rev = "aaa7ab12ae5fc26fb78bfdec906e7f3bce73357d" }
 # The Rivets' computers: the providers that run them and the tools their engines get.
-rivet-computer = { git = "https://github.com/rivetsoft/apps", rev = "d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f" }
+rivet-computer = { git = "https://github.com/rivetsoft/apps", rev = "aaa7ab12ae5fc26fb78bfdec906e7f3bce73357d" }
 # Calendars and contacts: the XML /dav reads, and the phone's agenda from the same .ics folders
 # Rivet Calendar keeps.
-rivet-cal = { git = "https://github.com/rivetsoft/apps", rev = "d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f" }
+rivet-cal = { git = "https://github.com/rivetsoft/apps", rev = "aaa7ab12ae5fc26fb78bfdec906e7f3bce73357d" }
 chrono = "0.4.45"
 # Bookmarks: the same file as Rivet Bookmarks, synced field by field, and the start page.
-rivet-marks = { git = "https://github.com/rivetsoft/apps", rev = "d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f" }
+rivet-marks = { git = "https://github.com/rivetsoft/apps", rev = "aaa7ab12ae5fc26fb78bfdec906e7f3bce73357d" }
 # Notes: the merge for a note changed on two devices, conflict copies' names and comparing them.
-rivet-merge = { git = "https://github.com/rivetsoft/apps", rev = "d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f" }
+rivet-merge = { git = "https://github.com/rivetsoft/apps", rev = "aaa7ab12ae5fc26fb78bfdec906e7f3bce73357d" }
 # Shared notes' page: Markdown read as Rivet Notes reads it.
-rivet-md = { git = "https://github.com/rivetsoft/apps", rev = "d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f" }
+rivet-md = { git = "https://github.com/rivetsoft/apps", rev = "aaa7ab12ae5fc26fb78bfdec906e7f3bce73357d" }
 # Integrations: the same catalog, records and tool server as Riveting on a computer.
-rivet-integrations = { git = "https://github.com/rivetsoft/apps", rev = "d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f" }
+rivet-integrations = { git = "https://github.com/rivetsoft/apps", rev = "aaa7ab12ae5fc26fb78bfdec906e7f3bce73357d" }
 # Home's own picture in the web app: read as a PNG, JPEG or WebP, made smaller and kept as a JPEG
 # (MIT OR Apache-2.0; already in the lockfile through the apps).
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # HTTP through curl and URL encoding, for signing in to Activepieces from the web app.
-rivet-accounts = { git = "https://github.com/rivetsoft/apps", rev = "d458a2ce194d28e557e7fdd1bfa9caa0fb4fb56f" }
+rivet-accounts = { git = "https://github.com/rivetsoft/apps", rev = "aaa7ab12ae5fc26fb78bfdec906e7f3bce73357d" }
 
 
 # Debug builds run close to release speed and still rebuild as fast, as in rivetsoft/apps: this

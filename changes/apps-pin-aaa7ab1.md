@@ -1,0 +1,4 @@
+- **Calendar accounts the server syncs lose nothing to a bad connection.** A listing the other server cuts short, or an event file that can't be read, no longer deletes events on either side, an event deleted elsewhere is no longer sent back, and a sync stops as soon as the other server is out of reach.
+- **Repeating events land on the right days.** A repeat that ends on a date ends on that day in the event's own time zone, a repeat with a count is counted right when its first day isn't one the rule names, and events from Outlook's time zone names are read.
+- **Keys stay out of what a Rivet reads.** An integration's key is taken out of a tool's result however the result writes it, and out of 1Password's errors.
+- **A screen or terminal at Boat keeps following** when Boat starts its program again.
