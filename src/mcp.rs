@@ -529,4 +529,33 @@ mod tests {
         let (_, _, list) = call(&addr, "GET", "/api/v1/agents", &[("Authorization", &me)], None);
         assert_eq!((list["agents"][0]["name"].as_str(), list["agents"][0]["made"].as_str()), (Some("Claude"), Some("sign-in")));
     }
+
+    #[test]
+    fn an_agent_that_signed_in_can_sign_in_again_with_the_client_id_it_kept() {
+        let (addr, code, _, app) = crate::http::tests::start_app("mcp-oauth-again", |r, _| r);
+        let (_, _, owner) = call(&addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Latitude" })));
+        let me = bearer(&owner["token"]);
+        let register = |name: &str| call(&addr, "POST", "/oauth/register", &[], Some(json!({ "client_name": name, "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"] }))).2["client_id"].as_str().unwrap().to_string();
+        let query = |id: &str| format!("response_type=code&client_id={id}&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&scope=notes%3Aread");
+        let asks = |id: &str| call(&addr, "GET", &format!("/oauth/authorize?{}", query(id)), &[], None).0;
+        let (kept, never) = (register("Claude"), register("Passing by"));
+        let (_, _, yes) = call(&addr, "POST", "/api/v1/agents/approve", &[("Authorization", &me)], Some(json!({ "query": query(&kept), "rights": ["notes:read"], "approve": true })));
+        let code = yes["go"].as_str().unwrap().split("code=").nth(1).unwrap().split('&').next().unwrap().to_string();
+        let body = format!("grant_type=authorization_code&code={code}&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback&client_id={kept}&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
+        assert_eq!(form_post(&addr, "/oauth/token", &body).0, 200);
+        // Two days on, another agent's first connection clears what was never used.
+        crate::http::lock_cloud(&app.cloud).db().execute("UPDATE oauth_clients SET created = created - 2 * 24 * 60 * 60", []).unwrap();
+        register("Another");
+        assert_eq!(asks(&never), 400, "a sign-in app that never got a token is cleared after a day");
+        assert_eq!(asks(&kept), 302, "the agent signs in again with the client id it kept");
+    }
+
+    #[test]
+    fn one_address_registers_only_so_many_sign_in_apps_an_hour() {
+        let at = 1_800_000_000;
+        assert!((0..20).all(|_| !crate::agents::too_many_registrations("203.0.113.9", at)));
+        assert!(crate::agents::too_many_registrations("203.0.113.9", at + 60));
+        assert!(!crate::agents::too_many_registrations("203.0.113.10", at + 60), "another address isn't held back");
+        assert!(!crate::agents::too_many_registrations("203.0.113.9", at + 3600), "the next hour starts over");
+    }
 }
