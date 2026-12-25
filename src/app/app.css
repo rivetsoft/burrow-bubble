@@ -1685,6 +1685,9 @@ button.hm-th:hover { background: var(--faint); }
 .hm-cols .hm-body > .item { height: calc(var(--hm-row) * var(--ts)); min-height: 0; }
 .hm-cols .hm-body > .tqa { margin-top: auto; }
 .hm-cols .tmeta { flex-wrap: nowrap; overflow: hidden; }
+/* On one line the note's name gives way first, and says so with an ellipsis. */
+.hm-cols .tmeta .tnote { display: block; flex: 0 1 auto; }
+.hm-cols .tmeta .tnote .i { display: inline-block; vertical-align: -2px; margin-right: 4px; }
 .wide .hm-server { margin: 24px 24px; width: calc(100% - 48px); }
 /* Conflict copies: the marks in the tree, the line over it, the banner over a note, and the view
    comparing a note with its copy: stacked on a phone, side by side when wide. The note's side is
@@ -2063,7 +2066,10 @@ button.hm-th:hover { background: var(--faint); }
 .cal-app .cal-title { display: none; }
 .cal-cell { min-height: 72px; background: var(--surface); border-radius: var(--r-sm, 6px); padding: 4px; }
 .cal-cell.dim { opacity: .45; }
+.cal-cell.today .num { display: inline-block; min-width: 24px; padding: 0 6px; margin-left: -4px; border-radius: 12px; background: var(--tint); color: var(--link); font-weight: 700; text-align: center; }
+[data-look="retro"] .cal-cell.today .num { border-radius: var(--r-xs); }
 .cal-chip { display: block; width: 100%; text-align: left; border: 0; border-radius: 4px; color: #fff; font-size: calc(12px * var(--ts)); padding: 2px 4px; margin-top: 2px; cursor: pointer; }
+.cal-more { display: block; margin-top: 2px; padding: 0 4px; font-size: calc(12px * var(--ts)); color: var(--weak); cursor: pointer; }
 .cal-week-head, .cal-hour, .cal-allday { display: grid; grid-template-columns: 36px repeat(7, 1fr); }
 .days-1.cal-week-head, .days-1.cal-allday, .days-1 .cal-hour { grid-template-columns: 36px 1fr; }
 .cal-week-head { color: var(--weak); font-size: calc(12px * var(--ts)); }

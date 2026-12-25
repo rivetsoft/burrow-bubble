@@ -1,0 +1,3 @@
+- **A busy day says so.** The month showed a day's first three events and dropped the rest without a word. A day with more shows two and "3 more", which opens the day.
+- **Today is marked in the month.**
+- **Home's todos name their note with an ellipsis** when the line runs out, where the name was cut mid-letter.
