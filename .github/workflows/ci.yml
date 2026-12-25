@@ -114,6 +114,11 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: node "$GITHUB_WORKSPACE/tests/web/look.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
 
+      # Setting the server up with its code, then pairing a phone with a code and a computer with a link.
+      - name: Check setup and pairing
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/first-run.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
       - name: Check Home and the bar
         working-directory: ${{ runner.temp }}
         run: node "$GITHUB_WORKSPACE/tests/web/home.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
