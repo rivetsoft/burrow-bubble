@@ -1,0 +1,2 @@
+- **A note's line in the list reads as words.** A note that starts with todos showed their tags and dates ("Coffee beans #task #shopping due:2026…"); it shows the todos' titles.
+- **Messages on a phone take the screen's width**, so one is two lines where it was five and covers less of the page.
