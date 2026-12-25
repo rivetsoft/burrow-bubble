@@ -1,0 +1,1 @@
+- **A calendar app that asks for a span of days gets that span.** Asked for the events between two dates (CalDAV's time range), the server sent every event in the calendar. It leaves out the events with no occurrence near the span now, repeats worked out, so an app that looks at a week or a month fetches less. Tasks are sent as before.

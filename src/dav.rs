@@ -25,9 +25,10 @@
 //! never holds up sign-in or anyone else's requests. Changes to one person's things take turns.
 //!
 //! What's kept is the protocols' common core: collections, items, multiget, sync-collection,
-//! and calendar-query and addressbook-query by component. A query's time range isn't applied:
-//! the app gets every event of the kind it asked for and picks its own. Scheduling between people
-//! and free/busy aren't here.
+//! and calendar-query and addressbook-query by component. A calendar-query's time range for
+//! events leaves out the events that have no occurrence near it, with a day to spare either
+//! side, so the app still picks its own from what it gets; it isn't applied to tasks, and
+//! events aren't expanded. Scheduling between people and free/busy aren't here.
 
 use crate::auth::{Cloud, Error};
 use crate::http::{App, Client, Shared, lock_cloud, now, session};
@@ -311,6 +312,32 @@ fn turn(instance: &str) -> Arc<Mutex<()>> {
     let all = all.get_or_insert_with(HashMap::new);
     all.retain(|_, t| Arc::strong_count(t) > 1);
     all.entry(instance.to_string()).or_default().clone()
+}
+
+/// The span a calendar-query asks events in: the time-range of its VEVENT filter, on this
+/// computer's clock with a day to spare either side, which covers events with no zone and whole
+/// days wherever the app is. None when it gives no range, or only one end of it.
+fn event_span(doc: &xml::Node) -> Option<(chrono::NaiveDateTime, chrono::NaiveDateTime)> {
+    let filters = doc.all("comp-filter");
+    let range = filters.iter().filter(|f| f.attr("name").is_some_and(|n| n.eq_ignore_ascii_case("VEVENT"))).find_map(|f| f.children.iter().find(|c| c.name == "time-range"))?;
+    let at = |end: &str| match rivet_cal::When::parse(range.attr(end)?, None)? {
+        rivet_cal::When::Date(_) => None,
+        w => Some(w.local()),
+    };
+    let day = chrono::Duration::days(1);
+    let (from, to) = (at("start")?, at("end")?);
+    (from < to).then(|| (from - day, to + day))
+}
+
+/// Whether an item has an event with an occurrence in the span. An item with no event, or one
+/// that can't be read, counts: the range is only there to leave out what surely isn't wanted.
+fn near(text: &str, from: chrono::NaiveDateTime, to: chrono::NaiveDateTime) -> bool {
+    let calendars = rivet_cal::ics::parse(text);
+    let mut events = calendars.iter().flat_map(|c| c.subs("VEVENT")).peekable();
+    if events.peek().is_none() {
+        return true;
+    }
+    events.any(|c| rivet_cal::Event::from_component(c).is_none_or(|ev| !rivet_cal::expand::hits(&ev, from, to).is_empty()))
 }
 
 /// A request's view of one person's calendars and contacts, and of those shared with them.
@@ -774,10 +801,17 @@ impl Dav<'_> {
             let Res::Collection(k, c) = res else { return Err(Error::Forbidden("Ask a calendar or an address book.".into())) };
             let comps: Vec<String> = doc.all("comp-filter").iter().filter_map(|n| n.attr("name")).map(str::to_ascii_uppercase).filter(|n| n != "VCALENDAR").collect();
             let dir = self.place(*k, c)?.dir;
+            let span = if *k == Kind::Calendars { event_span(&doc) } else { None };
             for (name, etag) in self.items(*k, c)? {
-                if !comps.is_empty() {
-                    let text = std::fs::read_to_string(dir.join(&name)).unwrap_or_default().to_ascii_uppercase();
-                    if !comps.iter().any(|comp| text.contains(&format!("BEGIN:{comp}"))) {
+                if !comps.is_empty() || span.is_some() {
+                    let text = std::fs::read_to_string(dir.join(&name)).unwrap_or_default();
+                    let upper = text.to_ascii_uppercase();
+                    if !comps.is_empty() && !comps.iter().any(|comp| upper.contains(&format!("BEGIN:{comp}"))) {
+                        continue;
+                    }
+                    if let Some((from, to)) = span
+                        && !near(&text, from, to)
+                    {
                         continue;
                     }
                 }
@@ -1216,6 +1250,40 @@ mod tests {
         assert!(!body.contains("a.ics"), "{body}");
         let (_, _, body) = raw(&addr, "REPORT", "/dav/calendars/personal/", &a, &q.replace("VTODO", "VEVENT"));
         assert!(body.contains("a.ics"), "{body}");
+    }
+
+    #[test]
+    fn a_calendar_query_with_a_time_range_leaves_out_events_far_from_it() {
+        let (addr, code, _) = start_in("dav-range");
+        let auth = owner(&addr, &code);
+        let a = [("Authorization", auth.as_str())];
+        raw(&addr, "PROPFIND", "/dav/calendars/", &[("Authorization", &auth), ("Depth", "1")], "");
+        let put = |name: &str, text: &str| assert_eq!(raw(&addr, "PUT", &format!("/dav/calendars/personal/{name}.ics"), &a, text).0, 201, "{name}");
+        put("standup", EVENT);
+        put("long-ago", &EVENT.replace("standup-1", "long-ago").replace("20261203T14", "20200610T14"));
+        put("weekly", &EVENT.replace("standup-1", "weekly").replace("20261203T14", "20260105T14").replace("SUMMARY:", "RRULE:FREQ=WEEKLY\r\nSUMMARY:"));
+        put("ended", &EVENT.replace("standup-1", "ended").replace("20261203T14", "20260105T14").replace("SUMMARY:", "RRULE:FREQ=WEEKLY;UNTIL=20260301T000000Z\r\nSUMMARY:"));
+        put("whole-day", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:whole-day\r\nDTSTART;VALUE=DATE:20261207\r\nDTEND;VALUE=DATE:20261208\r\nSUMMARY:Holiday\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        put("task", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:task\r\nDUE:20200101T090000Z\r\nSUMMARY:File taxes\r\nEND:VTODO\r\nEND:VCALENDAR\r\n");
+        let asked = |comp: &str, range: &str| {
+            let q = format!(r#"<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="{comp}">{range}</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>"#);
+            let (status, _, body) = raw(&addr, "REPORT", "/dav/calendars/personal/", &a, &q);
+            assert_eq!(status, 207, "{body}");
+            let mut names: Vec<&str> = ["standup", "long-ago", "weekly", "ended", "whole-day", "task"].into_iter().filter(|n| body.contains(&format!("/{n}.ics"))).collect();
+            names.sort();
+            names.join(" ")
+        };
+        // The first week of December 2026: what happens in it, and the repeat still running.
+        assert_eq!(asked("VEVENT", r#"<c:time-range start="20261201T000000Z" end="20261208T000000Z"/>"#), "standup weekly whole-day");
+        // June 2020, before the repeats began.
+        assert_eq!(asked("VEVENT", r#"<c:time-range start="20200601T000000Z" end="20200701T000000Z"/>"#), "long-ago");
+        // February 2026: both repeats; a year on, only the one that never ends.
+        assert_eq!(asked("VEVENT", r#"<c:time-range start="20260201T000000Z" end="20260208T000000Z"/>"#), "ended weekly");
+        assert_eq!(asked("VEVENT", r#"<c:time-range start="20270201T000000Z" end="20270208T000000Z"/>"#), "weekly");
+        // No range, or half of one, leaves nothing out; and a range is never applied to tasks.
+        assert_eq!(asked("VEVENT", ""), "ended long-ago standup weekly whole-day");
+        assert_eq!(asked("VEVENT", r#"<c:time-range start="20270201T000000Z"/>"#), "ended long-ago standup weekly whole-day");
+        assert_eq!(asked("VTODO", r#"<c:time-range start="20270201T000000Z" end="20270208T000000Z"/>"#), "task");
     }
 
     #[test]
