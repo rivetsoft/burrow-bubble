@@ -209,9 +209,13 @@ function calMonth() {
     const day = new Date(span.from);
     day.setDate(span.from.getDate() + i);
     const here = day.getMonth() === calStart().getMonth();
-    const events = calEvents().filter((ev) => calOn(day, ev)).slice(0, 3);
-    const chips = events.map((ev) => '<button class="cal-chip" data-act="cal-open" data-uid="' + esc(ev.uid || "") + '" data-cal="' + esc(ev.calendar_id || "") + '" data-color="' + calColor(ev.calendar) + '">' + esc(ev.summary || "Untitled event") + "</button>").join("");
-    h += '<div class="cal-cell' + (here ? "" : " dim") + '" data-act="cal-day" data-day="' + calDay(day) + '"><span class="num">' + day.getDate() + "</span>" + chips + "</div>";
+    // A day shows three events, or two and how many more there are; the day itself opens them all.
+    const all = calEvents().filter((ev) => calOn(day, ev));
+    const events = all.length > 3 ? all.slice(0, 2) : all;
+    const more = all.length > events.length ? '<span class="cal-more">' + (all.length - events.length) + " more</span>" : "";
+    const chips = events.map((ev) => '<button class="cal-chip" data-act="cal-open" data-uid="' + esc(ev.uid || "") + '" data-cal="' + esc(ev.calendar_id || "") + '" data-color="' + calColor(ev.calendar) + '">' + esc(ev.summary || "Untitled event") + "</button>").join("") + more;
+    const today = calDay(day) === calDay(new Date());
+    h += '<div class="cal-cell' + (here ? "" : " dim") + (today ? " today" : "") + '"' + (today ? ' aria-current="date"' : "") + ' data-act="cal-day" data-day="' + calDay(day) + '"><span class="num">' + day.getDate() + "</span>" + chips + "</div>";
   }
   return h + "</div>";
 }
