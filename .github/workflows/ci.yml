@@ -123,6 +123,11 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: node "$GITHUB_WORKSPACE/tests/web/home.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
 
+      # The list and search, a contact's details, a change that keeps the rest of the card, a new contact, and a phone.
+      - name: Check Contacts
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/contacts.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
       # A picture of the person's own behind Home, and Home's text at WCAG AA over it.
       - name: Check Home's picture
         working-directory: ${{ runner.temp }}
