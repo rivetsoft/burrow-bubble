@@ -64,3 +64,6 @@ opt-level = 2
 
 [profile.release]
 opt-level = 3
+# Without the symbol table and debug sections, which a server's log never reads: a panic still
+# says its message and where in the source it was. About 5 MB less in the image.
+strip = true

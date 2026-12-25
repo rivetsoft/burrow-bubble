@@ -355,7 +355,7 @@ impl Agent {
 pub fn agent_of(cloud: &Cloud, token: &str) -> Option<Agent> {
     let (id, name, rights, instance): (String, String, String, Option<String>) =
         cloud.db().query_row("SELECT a.id, a.name, a.rights, p.instance FROM agents a JOIN people p ON p.id = a.person WHERE a.digest = ?1", [hash(token)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().ok().flatten()?;
-    let _ = cloud.db().execute("UPDATE agents SET last_used = ?1 WHERE id = ?2", params![now(), id]);
+    let _ = cloud.db().execute("UPDATE agents SET last_used = ?1 WHERE id = ?2 AND last_used <= ?3", params![now(), id, now() - crate::auth::SEEN_EVERY]);
     Some(Agent { id, name, instance: instance?, rights: rights.split_whitespace().map(str::to_string).collect() })
 }
 

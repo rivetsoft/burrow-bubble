@@ -33,6 +33,9 @@ const LOCKOUT: i64 = 15 * 60;
 const CEILING: u32 = 100;
 /// Addresses with wrong codes kept before the ones whose misses have run out are dropped.
 const CLIENTS: usize = 4096;
+/// How stale "last seen" and "last used" may be, in seconds. They're written at most this
+/// often, so a device's requests read the database without each one writing to it.
+pub(crate) const SEEN_EVERY: i64 = 60;
 /// The longest name a person or device may have, in characters.
 const NAME_MAX: usize = 60;
 /// The fewest letters and digits a setup token of the owner's own may have.
@@ -387,7 +390,7 @@ impl Cloud {
         Ok(Joined { session: self.session(&token, now)?, token })
     }
 
-    /// Checks a device's token and notes that it was seen.
+    /// Checks a device's token and notes that it was seen, to the minute.
     pub fn session(&self, token: &str, now: i64) -> Result<Session, Error> {
         let session = self
             .db
@@ -399,7 +402,7 @@ impl Cloud {
             )
             .optional()?
             .ok_or(Error::Unauthorized)?;
-        self.db.execute("UPDATE devices SET last_seen = ?1 WHERE id = ?2", params![now, session.device])?;
+        self.db.execute("UPDATE devices SET last_seen = ?1 WHERE id = ?2 AND last_seen <= ?3", params![now, session.device, now - SEEN_EVERY])?;
         Ok(session)
     }
 
@@ -661,7 +664,7 @@ impl Cloud {
             && name.to_lowercase() == key
         {
             self.password_misses.clear(client);
-            self.db.execute("UPDATE app_passwords SET last_used = ?1 WHERE id = ?2", params![now, id])?;
+            self.db.execute("UPDATE app_passwords SET last_used = ?1 WHERE id = ?2 AND last_used <= ?3", params![now, id, now - SEEN_EVERY])?;
             return Ok((person, name, instance));
         }
         self.password_misses.check_address(client, now)?;
@@ -835,6 +838,21 @@ mod tests {
         // The token itself is never stored.
         let stored: String = c.db.query_row("SELECT token FROM devices", [], |r| r.get(0)).unwrap();
         assert_ne!(stored, joined.token);
+    }
+
+    #[test]
+    fn a_device_is_noted_as_seen_once_a_minute() {
+        let (mut c, _s) = cloud("seen");
+        let token = owner(&mut c).token;
+        let seen = |c: &Cloud| c.db.query_row("SELECT last_seen FROM devices", [], |r| r.get::<_, i64>(0)).unwrap();
+        let changes = |c: &Cloud| c.db.query_row("SELECT total_changes()", [], |r| r.get::<_, i64>(0)).unwrap();
+        let before = changes(&c);
+        for at in 1001..1060 {
+            c.session(&token, at).unwrap();
+        }
+        assert_eq!((seen(&c), changes(&c)), (1000, before), "a minute's requests write nothing");
+        c.session(&token, 1060).unwrap();
+        assert_eq!((seen(&c), changes(&c)), (1060, before + 1));
     }
 
     #[test]
