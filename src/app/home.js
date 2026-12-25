@@ -180,9 +180,10 @@ function hmEventRow(e) {
   const color = /^#[0-9a-f]{6}$/i.test(cal.color || "") ? cal.color : "";
   const at = new Date(e.at);
   const time = e.ev.all_day ? "All day" : at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const when = e.day === 0 ? time : WEEKDAYS[at.getDay()].slice(0, 3) + (e.ev.all_day ? "" : " " + time);
+  // Another day's event says the day over the time, so neither is cut in two.
+  const when = e.day === 0 ? esc(time) : "<span>" + esc(WEEKDAYS[at.getDay()].slice(0, 3)) + "</span>" + (e.ev.all_day ? "" : "<span>" + esc(time) + "</span>");
   const from = cal.shared_by ? cal.name + ", shared by " + cal.shared_by : cal.name;
-  return '<div class="item calev"><span class="when">' + esc(when) + '</span><span class="dot" data-color="' + color + '"></span><span class="grow"><span class="ttl ell block">' + esc(e.ev.summary || "Untitled event") + '</span><span class="sub ell block">' + esc([e.ev.location, from].filter(Boolean).join(" · ")) + "</span></span></div>";
+  return '<div class="item calev"><span class="when">' + when + '</span><span class="dot" data-color="' + color + '"></span><span class="grow"><span class="ttl ell block">' + esc(e.ev.summary || "Untitled event") + '</span><span class="sub ell block">' + esc([e.ev.location, from].filter(Boolean).join(" · ")) + "</span></span></div>";
 }
 
 // Routines that ran today, newest first, then the ones due next.

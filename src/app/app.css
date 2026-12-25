@@ -1652,8 +1652,9 @@ button.hm-th:hover { background: var(--faint); }
 .hm-trow .tbox.p1 { border-color: var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); }
 .hm-trow .tbox[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
 .hm-tile .tqa { background: none; border: 0; padding: 8px 10px 10px; }
-.hm-tile .calev .when { width: 64px; flex: none; font-size: calc(13px * var(--ts)); color: var(--weak); font-variant-numeric: tabular-nums; text-align: right; }
+.hm-tile .calev .when { min-width: 64px; flex: none; white-space: nowrap; font-size: calc(13px * var(--ts)); color: var(--weak); font-variant-numeric: tabular-nums; text-align: right; }
 [data-look="retro"] .hm-tile .calev .when { font-family: var(--mono); font-size: calc(12px * var(--ts)); }
+.hm-tile .calev .when span { display: block; }
 .hm-tile .calev .dot { margin: 0; }
 .hm-marks { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; padding: 8px; }
 .hm-mark { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 2px; border-radius: var(--r-md); color: var(--fg); font-size: calc(12px * var(--ts)); text-decoration: none; min-width: 0; }
@@ -2055,6 +2056,11 @@ button.hm-th:hover { background: var(--faint); }
 .cal-grid:has(.cal-hours) { overflow: hidden; }
 .cal-heads, .cal-month { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
 .cal-heads { color: var(--weak); font-size: calc(12px * var(--ts)); padding: 0 0 4px; }
+/* The month takes the height the window has, in rows of one size. */
+.cal-month { flex: 1; grid-auto-rows: minmax(72px, 1fr); }
+.cal-app .cal-month { grid-auto-rows: minmax(52px, auto); }
+/* A phone's bar says the month already. */
+.cal-app .cal-title { display: none; }
 .cal-cell { min-height: 72px; background: var(--surface); border-radius: var(--r-sm, 6px); padding: 4px; }
 .cal-cell.dim { opacity: .45; }
 .cal-chip { display: block; width: 100%; text-align: left; border: 0; border-radius: 4px; color: #fff; font-size: calc(12px * var(--ts)); padding: 2px 4px; margin-top: 2px; cursor: pointer; }
