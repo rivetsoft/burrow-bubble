@@ -439,6 +439,37 @@ mod tests {
         (b["error"].is_object() || b["result"]["isError"].as_bool().unwrap_or(false), b["result"]["content"][0]["text"].as_str().or(b["error"]["message"].as_str()).unwrap_or_default().to_string())
     }
 
+    /// A search that is still reading a vault's files holds nobody else up: the note here is a
+    /// pipe nothing has written to yet, so the search waits on it for as long as the test likes.
+    #[test]
+    fn a_search_reading_a_big_vault_holds_up_no_other_request() {
+        let (addr, code, data) = start_in("mcp-lock");
+        let (_, _, owner) = call(&addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Latitude" })));
+        let me = bearer(&owner["token"]);
+        let (_, _, agent) = call(&addr, "POST", "/api/v1/agents", &[("Authorization", &me)], Some(json!({ "name": "Claude", "rights": ["notes:read", "notes:change"] })));
+        let agent = format!("Bearer {}", agent["token"].as_str().unwrap());
+        call(&addr, "POST", "/api/v1/notes", &[("Authorization", &me)], Some(json!({ "name": "Work" })));
+        call(&addr, "PUT", "/api/v1/ai/notes/Work", &[("Authorization", &me)], Some(json!({ "on": true })));
+        assert!(!tool(&addr, &agent, "notes_create", json!({ "vault": "Work", "path": "Slow.md", "text": "x" })).0);
+        let home = std::fs::read_dir(data.join("instances")).unwrap().next().unwrap().unwrap().path();
+        let note = home.join("notes/Work/Slow.md");
+        std::fs::remove_file(&note).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&note).status().unwrap().success());
+
+        let (a, g) = (addr.clone(), agent.clone());
+        let search = std::thread::spawn(move || tool(&a, &g, "notes_search", json!({ "query": "lisbon" })));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (a, m) = (addr.clone(), me.clone());
+        std::thread::spawn(move || tx.send(call(&a, "GET", "/api/v1/me", &[("Authorization", &m)], None).0));
+        let answered = rx.recv_timeout(std::time::Duration::from_secs(5));
+        // Lets the search finish, whatever happened.
+        std::fs::write(&note, "A week in Lisbon.\n").unwrap();
+        assert_eq!(answered, Ok(200), "another request waited for the search");
+        let (failed, found) = search.join().unwrap();
+        assert!(!failed && found.contains("Slow.md"), "{found}");
+    }
+
     #[test]
     fn an_agent_only_gets_the_tools_it_was_given() {
         let (addr, code, data) = start_in("mcp-notes");
@@ -542,35 +573,5 @@ mod tests {
         assert_eq!(rpc(&addr, &auth, "ping", json!({})).1["result"], json!({}));
         let (_, _, list) = call(&addr, "GET", "/api/v1/agents", &[("Authorization", &me)], None);
         assert_eq!((list["agents"][0]["name"].as_str(), list["agents"][0]["made"].as_str()), (Some("Claude"), Some("sign-in")));
-    }
-    /// A search that is still reading a vault's files holds nobody else up: the note here is a
-    /// pipe nothing has written to yet, so the search waits on it for as long as the test likes.
-    #[test]
-    fn a_search_reading_a_big_vault_holds_up_no_other_request() {
-        let (addr, code, data) = start_in("mcp-lock");
-        let (_, _, owner) = call(&addr, "POST", "/api/v1/setup", &[], Some(json!({ "code": code, "name": "Aaron", "device": "Latitude" })));
-        let me = bearer(&owner["token"]);
-        let (_, _, agent) = call(&addr, "POST", "/api/v1/agents", &[("Authorization", &me)], Some(json!({ "name": "Claude", "rights": ["notes:read", "notes:change"] })));
-        let agent = format!("Bearer {}", agent["token"].as_str().unwrap());
-        call(&addr, "POST", "/api/v1/notes", &[("Authorization", &me)], Some(json!({ "name": "Work" })));
-        call(&addr, "PUT", "/api/v1/ai/notes/Work", &[("Authorization", &me)], Some(json!({ "on": true })));
-        assert!(!tool(&addr, &agent, "notes_create", json!({ "vault": "Work", "path": "Slow.md", "text": "x" })).0);
-        let home = std::fs::read_dir(data.join("instances")).unwrap().next().unwrap().unwrap().path();
-        let note = home.join("notes/Work/Slow.md");
-        std::fs::remove_file(&note).unwrap();
-        assert!(std::process::Command::new("mkfifo").arg(&note).status().unwrap().success());
-
-        let (a, g) = (addr.clone(), agent.clone());
-        let search = std::thread::spawn(move || tool(&a, &g, "notes_search", json!({ "query": "lisbon" })));
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (a, m) = (addr.clone(), me.clone());
-        std::thread::spawn(move || tx.send(call(&a, "GET", "/api/v1/me", &[("Authorization", &m)], None).0));
-        let answered = rx.recv_timeout(std::time::Duration::from_secs(5));
-        // Lets the search finish, whatever happened.
-        std::fs::write(&note, "A week in Lisbon.\n").unwrap();
-        assert_eq!(answered, Ok(200), "another request waited for the search");
-        let (failed, found) = search.join().unwrap();
-        assert!(!failed && found.contains("Slow.md"), "{found}");
     }
 }
