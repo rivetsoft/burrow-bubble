@@ -242,13 +242,12 @@ pub fn note_name(title: &str) -> String {
 }
 
 /// A place for a new note in the folder, with a number after its name when that's taken.
-fn free_path(cloud: &crate::auth::Cloud, instance: &str, vault: &str, folder: &str, name: &str) -> Result<String, Error> {
-    let dir = notes::vault_dir(&cloud.data, instance, vault);
+fn free_path(cloud: &mut notes::Held, instance: &str, vault: &str, folder: &str, name: &str) -> Result<String, Error> {
     let mut n = 1;
     loop {
         let file = if n == 1 { format!("{name}.md") } else { format!("{name} {n}.md") };
         let path = if folder.is_empty() { file } else { format!("{folder}/{file}") };
-        let taken = matches!(notes::row(cloud.db(), instance, vault, &path)?, Some((_, _, false))) || dir.join(&path).exists();
+        let taken = matches!(notes::row(cloud.db(), instance, vault, &path)?, Some((_, _, false))) || cloud.on_disk(&path);
         if !taken {
             return Ok(path);
         }
@@ -258,16 +257,16 @@ fn free_path(cloud: &crate::auth::Cloud, instance: &str, vault: &str, folder: &s
 
 /// A note's text and version on the server: empty and the version of its delete, or 0, when it
 /// isn't there.
-fn read_note(cloud: &crate::auth::Cloud, instance: &str, vault: &str, path: &str) -> Result<(String, i64), Error> {
+fn read_note(cloud: &mut notes::Held, instance: &str, vault: &str, path: &str) -> Result<(String, i64), Error> {
     match notes::row(cloud.db(), instance, vault, path)? {
-        Some((v, _, false)) => Ok((std::fs::read_to_string(notes::vault_dir(&cloud.data, instance, vault).join(path)).map_err(|_| Error::NotFound)?, v)),
+        Some((v, _, false)) => Ok((cloud.text(path).map_err(|_| Error::NotFound)?, v)),
         Some((v, _, true)) => Ok((String::new(), v)),
         None => Ok((String::new(), 0)),
     }
 }
 
-fn save(cloud: &crate::auth::Cloud, t: &Target, path: &str, base: i64, text: String) -> Result<i64, Error> {
-    match notes::put_file(cloud, &t.instance, &t.vault, path, base, text.into_bytes(), &t.who.device)? {
+fn save(cloud: &mut notes::Held, t: &Target, path: &str, base: i64, text: String) -> Result<i64, Error> {
+    match cloud.put(path, base, text.into_bytes(), &t.who.device)? {
         Put::Saved { version, .. } => Ok(version),
         Put::Conflict(_) => Err(changed()),
     }
@@ -335,11 +334,15 @@ fn note_path(v: &str) -> Result<String, Error> {
     if notes::path_ok(v) && v.ends_with(".md") { Ok(v.to_string()) } else { Err(Error::BadRequest("A todo goes in a note: a .md file in the vault.".into())) }
 }
 
-/// Every todo in a vault, each with its note's path, title and version.
-pub(crate) fn in_vault(cloud: &crate::auth::Cloud, instance: &str, vault: &str, triggers: &[String]) -> Result<Vec<Value>, Error> {
-    let dir = notes::vault_dir(&cloud.data, instance, vault);
-    let mut stmt = cloud.db().prepare("SELECT path, version FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0 AND path LIKE '%.md' ORDER BY path LIMIT ?3")?;
-    let rows: Vec<(String, i64)> = stmt.query_map(params![instance, vault, notes::MAX_LISTED as i64], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+/// Every todo in a vault, each with its note's path, title and version. The server's lock is
+/// held to read the vault's records, then let go while its notes are read.
+pub(crate) fn in_vault(shared: &crate::http::Shared, instance: &str, vault: &str, triggers: &[String]) -> Result<Vec<Value>, Error> {
+    let (dir, rows) = {
+        let cloud = lock_cloud(shared);
+        let mut stmt = cloud.db().prepare("SELECT path, version FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0 AND path LIKE '%.md' ORDER BY path LIMIT ?3")?;
+        let rows: Vec<(String, i64)> = stmt.query_map(params![instance, vault, notes::MAX_LISTED as i64], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        (notes::vault_dir(&cloud.data, instance, vault), rows)
+    };
     let mut todos = Vec::new();
     for (path, version) in rows {
         let text = std::fs::read_to_string(dir.join(&path)).unwrap_or_default();
@@ -355,45 +358,52 @@ pub(crate) fn in_vault(cloud: &crate::auth::Cloud, instance: &str, vault: &str, 
 
 /// Every todo in the vault asked for.
 pub async fn list(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>) -> Result<Json<Value>, Error> {
-    let t = target_for(&app, &headers, &at)?;
-    let cloud = lock_cloud(&app.cloud);
-    notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
-    let triggers = notes::todo_tags(cloud.db(), t.who.instance.as_deref());
-    let todos = in_vault(&cloud, &t.instance, &t.vault, &triggers)?;
-    Ok(Json(json!({ "todos": todos, "todo_tags": triggers, "read_only": t.edit.is_some() })))
+    notes::blocking(move || {
+        let t = target_for(&app, &headers, &at)?;
+        let triggers = {
+            let cloud = lock_cloud(&app.cloud);
+            notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
+            notes::todo_tags(cloud.db(), t.who.instance.as_deref())
+        };
+        let todos = in_vault(&app.cloud, &t.instance, &t.vault, &triggers)?;
+        Ok(Json(json!({ "todos": todos, "todo_tags": triggers, "read_only": t.edit.is_some() })))
+    })
+    .await
 }
 
 /// Adds a todo: at the end of the note asked for (path), else in a note of its own in the
 /// todos folder (folder), which is made then.
 pub async fn add(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
-    let t = target_for(&app, &headers, &at)?;
-    t.may_change()?;
-    let cloud = lock_cloud(&app.cloud);
-    notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
-    cloud.has_room(&t.instance)?;
-    let triggers = notes::todo_tags(cloud.db(), t.who.instance.as_deref());
-    let w = wanted(&body, &triggers)?;
-    let path = match body["path"].as_str().filter(|p| !p.is_empty()) {
-        Some(p) => note_path(p)?,
-        None => free_path(&cloud, &t.instance, &t.vault, &folder_of(body["folder"].as_str())?, &note_name(&w.title))?,
-    };
-    let (text, base) = read_note(&cloud, &t.instance, &t.vault, &path)?;
-    let todo = w.onto(Todo { line: 0, raw: String::new(), indent: String::new(), bullet: '-', done: false, doing: false, title: String::new(), tags: Vec::new(), due: None, priority: 0 });
-    let mut block = vec![todo.write()];
-    block.extend(notes_lines("", &w.notes));
-    let text = append(&text, &block);
-    let version = save(&cloud, &t, &path, base, text.clone())?;
-    let todo = parse(text.lines().count() - block.len(), &block[0]).expect("a todo line");
-    let (title, _, _) = notes::summary(&path, &text);
-    Ok(Json(json!({ "todo": todo_json(&path, &title, version, &todo, &notes_text(&w.notes)) })))
+    notes::blocking(move || {
+        let t = target_for(&app, &headers, &at)?;
+        t.may_change()?;
+        let mut cloud = notes::hold(&app.cloud, &t.instance, &t.vault)?;
+        cloud.room_for(0)?;
+        let triggers = notes::todo_tags(cloud.db(), t.who.instance.as_deref());
+        let w = wanted(&body, &triggers)?;
+        let path = match body["path"].as_str().filter(|p| !p.is_empty()) {
+            Some(p) => note_path(p)?,
+            None => free_path(&mut cloud, &t.instance, &t.vault, &folder_of(body["folder"].as_str())?, &note_name(&w.title))?,
+        };
+        let (text, base) = read_note(&mut cloud, &t.instance, &t.vault, &path)?;
+        let todo = w.onto(Todo { line: 0, raw: String::new(), indent: String::new(), bullet: '-', done: false, doing: false, title: String::new(), tags: Vec::new(), due: None, priority: 0 });
+        let mut block = vec![todo.write()];
+        block.extend(notes_lines("", &w.notes));
+        let text = append(&text, &block);
+        let version = save(&mut cloud, &t, &path, base, text.clone())?;
+        let todo = parse(text.lines().count() - block.len(), &block[0]).expect("a todo line");
+        let (title, _, _) = notes::summary(&path, &text);
+        Ok(Json(json!({ "todo": todo_json(&path, &title, version, &todo, &notes_text(&w.notes)) })))
+    })
+    .await
 }
 
 /// Saves what's left of a note a todo left. A note of the todos folder with nothing left goes
 /// to the trash. Gives the note's version after.
-fn put_or_trash(cloud: &crate::auth::Cloud, t: &Target, path: &str, base: i64, left: String, folder: &str) -> Result<i64, Error> {
+fn put_or_trash(cloud: &mut notes::Held, t: &Target, path: &str, base: i64, left: String, folder: &str) -> Result<i64, Error> {
     let own = path.rsplit_once('/').map(|(f, _)| f).unwrap_or("") == folder;
     if own && left.trim().is_empty() {
-        return notes::delete_file(cloud, &t.instance, &t.vault, path, base, &t.who.device)?.map_err(|_| changed());
+        return cloud.delete(path, base, &t.who.device)?.map_err(|_| changed());
     }
     save(cloud, t, path, base, left)
 }
@@ -403,68 +413,72 @@ fn put_or_trash(cloud: &crate::auth::Cloud, t: &Target, path: &str, base: i64, l
 /// note of the todos folder left with nothing in it goes to the trash. The answer has each note
 /// as it was, to undo it.
 pub async fn edit(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
-    let t = target_for(&app, &headers, &at)?;
-    t.may_change()?;
-    let cloud = lock_cloud(&app.cloud);
-    notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
-    cloud.has_room(&t.instance)?;
-    let triggers = notes::todo_tags(cloud.db(), t.who.instance.as_deref());
-    let path = note_path(body["path"].as_str().unwrap_or_default())?;
-    let folder = folder_of(body["folder"].as_str())?;
-    let (text, base) = read_note(&cloud, &t.instance, &t.vault, &path)?;
-    let lines: Vec<&str> = text.lines().collect();
-    let n = find(&lines, body["line"].as_u64().unwrap_or(0) as usize, body["raw"].as_str().unwrap_or_default())?;
-    let was = parse(n, lines[n]).ok_or_else(changed)?;
-    let len = notes_len(&lines, n, was.indent.len());
-    // A tick sends only the box, and everything else stays as it is.
-    let w = if body.get("title").is_some() { wanted(&body, &triggers)? } else { Wanted { title: was.title.clone(), notes: lines[n + 1..n + 1 + len].iter().map(|l| l.trim()).collect::<Vec<_>>().join("\n"), tags: was.tags.clone(), due: was.due, priority: was.priority, mark: mark_of(&body) } };
-    let to = match body.get("to").and_then(Value::as_str) {
-        None => path.clone(),
-        Some("") => free_path(&cloud, &t.instance, &t.vault, &folder, &note_name(&w.title))?,
-        Some(p) => note_path(p)?,
-    };
-    let todo = w.onto(was);
-    if to == path {
-        let mut block = vec![todo.write()];
-        block.extend(notes_lines(&todo.indent, &w.notes));
-        let after = splice(&text, n, n + 1 + len, &block);
-        let version = save(&cloud, &t, &path, base, after.clone())?;
-        let (title, _, _) = notes::summary(&path, &after);
-        return Ok(Json(json!({ "todo": todo_json(&path, &title, version, &Todo { line: n, raw: block[0].clone(), ..todo }, &notes_text(&w.notes)), "undo": [{ "path": path, "text": text, "version": version }] })));
-    }
-    // Moved: out of one note, onto the end of the other.
-    let (into, into_base) = read_note(&cloud, &t.instance, &t.vault, &to)?;
-    let moved = Todo { indent: String::new(), ..todo };
-    let mut block = vec![moved.write()];
-    block.extend(notes_lines("", &w.notes));
-    let into_text = append(&into, &block);
-    let into_version = save(&cloud, &t, &to, into_base, into_text.clone())?;
-    let from_version = put_or_trash(&cloud, &t, &path, base, splice(&text, n, n + 1 + len, &[]), &folder)?;
-    let (title, _, _) = notes::summary(&to, &into_text);
-    let line = into_text.lines().count() - block.len();
-    Ok(Json(json!({
-        "todo": todo_json(&to, &title, into_version, &Todo { line, raw: block[0].clone(), ..moved }, &notes_text(&w.notes)),
-        "undo": [{ "path": path, "text": text, "version": from_version }, { "path": to, "text": into, "version": into_version }],
-    })))
+    notes::blocking(move || {
+        let t = target_for(&app, &headers, &at)?;
+        t.may_change()?;
+        let mut cloud = notes::hold(&app.cloud, &t.instance, &t.vault)?;
+        cloud.room_for(0)?;
+        let triggers = notes::todo_tags(cloud.db(), t.who.instance.as_deref());
+        let path = note_path(body["path"].as_str().unwrap_or_default())?;
+        let folder = folder_of(body["folder"].as_str())?;
+        let (text, base) = read_note(&mut cloud, &t.instance, &t.vault, &path)?;
+        let lines: Vec<&str> = text.lines().collect();
+        let n = find(&lines, body["line"].as_u64().unwrap_or(0) as usize, body["raw"].as_str().unwrap_or_default())?;
+        let was = parse(n, lines[n]).ok_or_else(changed)?;
+        let len = notes_len(&lines, n, was.indent.len());
+        // A tick sends only the box, and everything else stays as it is.
+        let w = if body.get("title").is_some() { wanted(&body, &triggers)? } else { Wanted { title: was.title.clone(), notes: lines[n + 1..n + 1 + len].iter().map(|l| l.trim()).collect::<Vec<_>>().join("\n"), tags: was.tags.clone(), due: was.due, priority: was.priority, mark: mark_of(&body) } };
+        let to = match body.get("to").and_then(Value::as_str) {
+            None => path.clone(),
+            Some("") => free_path(&mut cloud, &t.instance, &t.vault, &folder, &note_name(&w.title))?,
+            Some(p) => note_path(p)?,
+        };
+        let todo = w.onto(was);
+        if to == path {
+            let mut block = vec![todo.write()];
+            block.extend(notes_lines(&todo.indent, &w.notes));
+            let after = splice(&text, n, n + 1 + len, &block);
+            let version = save(&mut cloud, &t, &path, base, after.clone())?;
+            let (title, _, _) = notes::summary(&path, &after);
+            return Ok(Json(json!({ "todo": todo_json(&path, &title, version, &Todo { line: n, raw: block[0].clone(), ..todo }, &notes_text(&w.notes)), "undo": [{ "path": path, "text": text, "version": version }] })));
+        }
+        // Moved: out of one note, onto the end of the other.
+        let (into, into_base) = read_note(&mut cloud, &t.instance, &t.vault, &to)?;
+        let moved = Todo { indent: String::new(), ..todo };
+        let mut block = vec![moved.write()];
+        block.extend(notes_lines("", &w.notes));
+        let into_text = append(&into, &block);
+        let into_version = save(&mut cloud, &t, &to, into_base, into_text.clone())?;
+        let from_version = put_or_trash(&mut cloud, &t, &path, base, splice(&text, n, n + 1 + len, &[]), &folder)?;
+        let (title, _, _) = notes::summary(&to, &into_text);
+        let line = into_text.lines().count() - block.len();
+        Ok(Json(json!({
+            "todo": todo_json(&to, &title, into_version, &Todo { line, raw: block[0].clone(), ..moved }, &notes_text(&w.notes)),
+            "undo": [{ "path": path, "text": text, "version": from_version }, { "path": to, "text": into, "version": into_version }],
+        })))
+    })
+    .await
 }
 
 /// Deletes a todo and its notes, if its line still reads as shown. A note of the todos folder
 /// left with nothing in it goes to the trash. The answer has the note as it was, to undo it.
 pub async fn remove(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, uri: Uri) -> Result<Json<Value>, Error> {
-    let t = target_for(&app, &headers, &at)?;
-    t.may_change()?;
-    let q = notes::query(&uri);
-    let cloud = lock_cloud(&app.cloud);
-    notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
-    let path = note_path(q.get("path").map(String::as_str).unwrap_or_default())?;
-    let folder = folder_of(q.get("folder").map(String::as_str))?;
-    let (text, base) = read_note(&cloud, &t.instance, &t.vault, &path)?;
-    let lines: Vec<&str> = text.lines().collect();
-    let n = find(&lines, q.get("line").and_then(|l| l.parse().ok()).unwrap_or(0), q.get("raw").map(String::as_str).unwrap_or_default())?;
-    let was = parse(n, lines[n]).ok_or_else(changed)?;
-    let len = notes_len(&lines, n, was.indent.len());
-    let version = put_or_trash(&cloud, &t, &path, base, splice(&text, n, n + 1 + len, &[]), &folder)?;
-    Ok(Json(json!({ "undo": [{ "path": path, "text": text, "version": version }] })))
+    notes::blocking(move || {
+        let t = target_for(&app, &headers, &at)?;
+        t.may_change()?;
+        let q = notes::query(&uri);
+        let mut cloud = notes::hold(&app.cloud, &t.instance, &t.vault)?;
+        let path = note_path(q.get("path").map(String::as_str).unwrap_or_default())?;
+        let folder = folder_of(q.get("folder").map(String::as_str))?;
+        let (text, base) = read_note(&mut cloud, &t.instance, &t.vault, &path)?;
+        let lines: Vec<&str> = text.lines().collect();
+        let n = find(&lines, q.get("line").and_then(|l| l.parse().ok()).unwrap_or(0), q.get("raw").map(String::as_str).unwrap_or_default())?;
+        let was = parse(n, lines[n]).ok_or_else(changed)?;
+        let len = notes_len(&lines, n, was.indent.len());
+        let version = put_or_trash(&mut cloud, &t, &path, base, splice(&text, n, n + 1 + len, &[]), &folder)?;
+        Ok(Json(json!({ "undo": [{ "path": path, "text": text, "version": version }] })))
+    })
+    .await
 }
 
 #[cfg(test)]

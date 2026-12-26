@@ -6,7 +6,7 @@
 //! included, and the answer says how to put it back with the tree's own Undo (restore, move).
 
 use crate::auth::Error;
-use crate::http::{App, lock_cloud};
+use crate::http::App;
 use crate::notes::{self, Put, Target};
 use axum::extract::{Json, Path, State};
 use axum::http::HeaderMap;
@@ -53,45 +53,49 @@ fn shown(lines: &[&str], range: std::ops::Range<usize>) -> Vec<String> {
 /// and the blocks where they're the same or differ, with their lines, so the page draws the
 /// comparison without comparing anything itself. The note is the first side, the copy the second.
 pub async fn list(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>) -> Result<Json<Value>, Error> {
-    let t = notes::target(&app, &headers, &at)?;
-    let cloud = lock_cloud(&app.cloud);
-    notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
-    let db = cloud.db();
-    let mut stmt = db.prepare("SELECT path FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0 ORDER BY path")?;
-    let paths: Vec<String> = stmt.query_map(params![t.instance, t.vault], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    drop(stmt);
-    let dir = notes::vault_dir(&cloud.data, &t.instance, &t.vault);
-    let mut out = Vec::new();
-    for path in paths.iter().filter(|p| p.to_ascii_lowercase().ends_with(".md")) {
-        let Some(c) = copy::parse(path) else { continue };
-        let Some(mut copy_side) = side(db, &t, path)? else { continue };
-        // The copy holds the text of the device in its name, whichever device last moved or wrote it.
-        copy_side["device"] = json!(c.device);
-        copy_side["this"] = json!(c.device == t.who.device_name.replace(['/', '\\'], "-"));
-        let note_side = side(db, &t, &c.note)?;
-        let copy_bytes = std::fs::read(dir.join(path)).unwrap_or_default();
-        let note_bytes = if note_side.is_some() { std::fs::read(dir.join(&c.note)).unwrap_or_default() } else { Vec::new() };
-        let mut item = json!({ "copy": path, "note": c.note, "note_exists": note_side.is_some(), "device": c.device, "day": c.day, "sides": { "note": note_side, "copy": copy_side } });
-        match (text_of(&note_bytes), text_of(&copy_bytes)) {
-            (Some(note), Some(theirs)) => {
-                let relation = compare::relation(note, theirs);
-                let (a, b) = (rivet_merge::lines(note), rivet_merge::lines(theirs));
-                let blocks: Vec<Value> = compare::blocks(note, theirs).into_iter().map(|k| if k.same { json!({ "same": true, "lines": shown(&a, k.first) }) } else { json!({ "same": false, "note": shown(&a, k.first), "copy": shown(&b, k.second) }) }).collect();
-                item["relation"] = json!(relation_word(relation));
-                item["obvious"] = json!(relation != Relation::Differ);
-                item["comparable"] = json!(true);
-                item["blocks"] = json!(blocks);
+    notes::blocking(move || {
+        let t = notes::target(&app, &headers, &at)?;
+        // The vault is held, so each copy and its note are read as the versions listed here, which
+        // resolve is then given. Only the copies and their notes are read, never the whole vault.
+        let mut cloud = notes::look(&app.cloud, &t.instance, &t.vault)?;
+        notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
+        let paths: Vec<String> = {
+            let mut stmt = cloud.db().prepare("SELECT path FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0 ORDER BY path")?;
+            stmt.query_map(params![t.instance, t.vault], |r| r.get(0))?.collect::<Result<_, _>>()?
+        };
+        let mut out = Vec::new();
+        for path in paths.iter().filter(|p| p.to_ascii_lowercase().ends_with(".md")) {
+            let Some(c) = copy::parse(path) else { continue };
+            let Some(mut copy_side) = side(cloud.db(), &t, path)? else { continue };
+            // The copy holds the text of the device in its name, whichever device last moved or wrote it.
+            copy_side["device"] = json!(c.device);
+            copy_side["this"] = json!(c.device == t.who.device_name.replace(['/', '\\'], "-"));
+            let note_side = side(cloud.db(), &t, &c.note)?;
+            let copy_bytes = cloud.read(path).unwrap_or_default();
+            let note_bytes = if note_side.is_some() { cloud.read(&c.note).unwrap_or_default() } else { Vec::new() };
+            let mut item = json!({ "copy": path, "note": c.note, "note_exists": note_side.is_some(), "device": c.device, "day": c.day, "sides": { "note": note_side, "copy": copy_side } });
+            match (text_of(&note_bytes), text_of(&copy_bytes)) {
+                (Some(note), Some(theirs)) => {
+                    let relation = compare::relation(note, theirs);
+                    let (a, b) = (rivet_merge::lines(note), rivet_merge::lines(theirs));
+                    let blocks: Vec<Value> = compare::blocks(note, theirs).into_iter().map(|k| if k.same { json!({ "same": true, "lines": shown(&a, k.first) }) } else { json!({ "same": false, "note": shown(&a, k.first), "copy": shown(&b, k.second) }) }).collect();
+                    item["relation"] = json!(relation_word(relation));
+                    item["obvious"] = json!(relation != Relation::Differ);
+                    item["comparable"] = json!(true);
+                    item["blocks"] = json!(blocks);
+                }
+                _ => {
+                    item["relation"] = json!("differ");
+                    item["obvious"] = json!(false);
+                    item["comparable"] = json!(false);
+                    item["blocks"] = json!([]);
+                }
             }
-            _ => {
-                item["relation"] = json!("differ");
-                item["obvious"] = json!(false);
-                item["comparable"] = json!(false);
-                item["blocks"] = json!([]);
-            }
+            out.push(item);
         }
-        out.push(item);
-    }
-    Ok(Json(json!({ "conflicts": out, "read_only": t.edit.is_some() })))
+        Ok(Json(json!({ "conflicts": out, "read_only": t.edit.is_some() })))
+    })
+    .await
 }
 
 fn pick_of(v: &Value) -> Option<Pick> {
@@ -114,96 +118,99 @@ fn pick_of(v: &Value) -> Option<Pick> {
 /// so the answer's undo is what the tree's Undo already sends: restore (files back from the trash),
 /// remove (a note that wasn't there before) or move (the copy back from its new name).
 pub async fn resolve(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
-    let t = notes::target(&app, &headers, &at)?;
-    t.may_change()?;
-    let path = body["copy"].as_str().unwrap_or_default().to_string();
-    let c = copy::parse(&path).filter(|_| notes::path_ok(&path)).ok_or_else(|| Error::BadRequest("That isn't a conflict copy.".into()))?;
-    let keep = body["keep"].as_str().unwrap_or_default();
-    if !["note", "copy", "both", "parts", "auto"].contains(&keep) {
-        return Err(Error::BadRequest("Say what to keep: note, copy, both, parts or auto.".into()));
-    }
-    let cloud = lock_cloud(&app.cloud);
-    notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
-    cloud.has_room(&t.instance)?;
-    let db = cloud.db();
-    let changed = || Error::Conflict("This changed on another device since it was shown here. Look at it again, then choose.".into());
-    let copy_v = match notes::row(db, &t.instance, &t.vault, &path)? {
-        Some((v, _, false)) => v,
-        _ => return Err(Error::Conflict("This copy isn't there any more. It may have been resolved on another device.".into())),
-    };
-    let note_row = notes::row(db, &t.instance, &t.vault, &c.note)?;
-    let note_v = match note_row {
-        Some((v, _, false)) => Some(v),
-        _ => None,
-    };
-    if body["copy_version"].as_i64() != Some(copy_v) || body["note_version"].as_i64() != Some(note_v.unwrap_or(0)) {
-        return Err(changed());
-    }
-    let dir = notes::vault_dir(&cloud.data, &t.instance, &t.vault);
-    let read = |p: &str| std::fs::read(dir.join(p)).map_err(|e| Error::Internal(e.to_string()));
-    let copy_bytes = read(&path)?;
-    let note_bytes = if note_v.is_some() { read(&c.note)? } else { Vec::new() };
-    let texts = text_of(&note_bytes).zip(text_of(&copy_bytes));
-
-    let relation = texts.map(|(a, b)| compare::relation(a, b));
-    let keep = match (keep, relation) {
-        ("auto", Some(Relation::Same | Relation::FirstHasAll)) => "note",
-        ("auto", Some(Relation::SecondHasAll)) => "copy",
-        ("auto", _) => return Err(Error::Conflict("The note and its copy each have lines the other doesn't, so choose what to keep.".into())),
-        (k, _) => k,
-    };
-    let by = t.who.device.as_str();
-    let mut restore = Vec::new();
-    let mut undo = json!({});
-    // The note's new text, for copy and parts: its old text goes to the trash, then the new is written.
-    let new_note = match keep {
-        "copy" => Some(copy_bytes.clone()),
-        "parts" => {
-            let (a, b) = texts.ok_or_else(|| Error::BadRequest("These are too long to compare, so keep one or both.".into()))?;
-            let blocks = compare::blocks(a, b);
-            let picks: Option<Vec<Pick>> = body["picks"].as_array().map(|p| p.iter().map(pick_of).collect()).unwrap_or(None);
-            let picks = picks.filter(|p| p.len() == blocks.iter().filter(|k| !k.same).count()).ok_or_else(|| Error::BadRequest("Choose a side for each change, then keep the chosen parts.".into()))?;
-            Some(compare::picked(a, b, &blocks, &picks).into_bytes())
+    notes::blocking(move || {
+        let t = notes::target(&app, &headers, &at)?;
+        t.may_change()?;
+        let path = body["copy"].as_str().unwrap_or_default().to_string();
+        let c = copy::parse(&path).filter(|_| notes::path_ok(&path)).ok_or_else(|| Error::BadRequest("That isn't a conflict copy.".into()))?;
+        let keep = body["keep"].as_str().unwrap_or_default();
+        if !["note", "copy", "both", "parts", "auto"].contains(&keep) {
+            return Err(Error::BadRequest("Say what to keep: note, copy, both, parts or auto.".into()));
         }
-        _ => None,
-    };
-    let mut kept_as = None;
-    if let Some(text) = new_note {
-        let base = match note_v {
-            Some(v) => match notes::delete_file(&cloud, &t.instance, &t.vault, &c.note, v, by)? {
-                Ok(gone) => Some((v, gone)),
-                Err(_) => return Err(changed()),
-            },
-            None => None,
+        let mut cloud = notes::hold(&app.cloud, &t.instance, &t.vault)?;
+        notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
+        cloud.room_for(0)?;
+        let changed = || Error::Conflict("This changed on another device since it was shown here. Look at it again, then choose.".into());
+        let copy_v = match notes::row(cloud.db(), &t.instance, &t.vault, &path)? {
+            Some((v, _, false)) => v,
+            _ => return Err(Error::Conflict("This copy isn't there any more. It may have been resolved on another device.".into())),
         };
-        let written = match notes::put_file(&cloud, &t.instance, &t.vault, &c.note, base.map_or(note_row.map_or(0, |r| r.0), |b| b.1), text, by)? {
-            Put::Saved { version, .. } => version,
-            Put::Conflict(_) => return Err(changed()),
+        let note_row = notes::row(cloud.db(), &t.instance, &t.vault, &c.note)?;
+        let note_v = match note_row {
+            Some((v, _, false)) => Some(v),
+            _ => None,
         };
-        match base {
-            Some((was, _)) => restore.push(json!({ "path": c.note, "was": was, "version": written })),
-            None => undo["remove"] = json!(c.note),
-        }
-    }
-    if keep == "both" {
-        let taken = |p: &str| matches!(notes::row(db, &t.instance, &t.vault, p), Ok(Some((_, _, false))));
-        let to = copy::kept(&c, &taken);
-        let base = notes::row(db, &t.instance, &t.vault, &to)?.map_or(0, |r| r.0);
-        if let Put::Conflict(_) = notes::put_file(&cloud, &t.instance, &t.vault, &to, base, copy_bytes, by)? {
+        if body["copy_version"].as_i64() != Some(copy_v) || body["note_version"].as_i64() != Some(note_v.unwrap_or(0)) {
             return Err(changed());
         }
-        undo["move"] = json!({ "from": to, "to": path });
-        kept_as = Some(to);
-    }
-    match notes::delete_file(&cloud, &t.instance, &t.vault, &path, copy_v, by)? {
-        Ok(gone) if keep != "both" => restore.push(json!({ "path": path, "was": copy_v, "version": gone })),
-        Ok(_) => {}
-        Err(_) => return Err(changed()),
-    }
-    if !restore.is_empty() {
-        undo["restore"] = json!(restore);
-    }
-    Ok(Json(json!({ "kept": keep, "relation": relation.map(relation_word), "note": c.note, "kept_as": kept_as, "undo": undo })))
+        let copy_bytes = cloud.read(&path).map_err(|e| Error::Internal(e.to_string()))?;
+        let note_bytes = if note_v.is_some() { cloud.read(&c.note).map_err(|e| Error::Internal(e.to_string()))? } else { Vec::new() };
+        let texts = text_of(&note_bytes).zip(text_of(&copy_bytes));
+
+        let relation = texts.map(|(a, b)| compare::relation(a, b));
+        let keep = match (keep, relation) {
+            ("auto", Some(Relation::Same | Relation::FirstHasAll)) => "note",
+            ("auto", Some(Relation::SecondHasAll)) => "copy",
+            ("auto", _) => return Err(Error::Conflict("The note and its copy each have lines the other doesn't, so choose what to keep.".into())),
+            (k, _) => k,
+        };
+        let by = t.who.device.as_str();
+        let mut restore = Vec::new();
+        let mut undo = json!({});
+        // The note's new text, for copy and parts: its old text goes to the trash, then the new is written.
+        let new_note = match keep {
+            "copy" => Some(copy_bytes.clone()),
+            "parts" => {
+                let (a, b) = texts.ok_or_else(|| Error::BadRequest("These are too long to compare, so keep one or both.".into()))?;
+                let blocks = compare::blocks(a, b);
+                let picks: Option<Vec<Pick>> = body["picks"].as_array().map(|p| p.iter().map(pick_of).collect()).unwrap_or(None);
+                let picks = picks.filter(|p| p.len() == blocks.iter().filter(|k| !k.same).count()).ok_or_else(|| Error::BadRequest("Choose a side for each change, then keep the chosen parts.".into()))?;
+                Some(compare::picked(a, b, &blocks, &picks).into_bytes())
+            }
+            _ => None,
+        };
+        let mut kept_as = None;
+        if let Some(text) = new_note {
+            let base = match note_v {
+                Some(v) => match cloud.delete(&c.note, v, by)? {
+                    Ok(gone) => Some((v, gone)),
+                    Err(_) => return Err(changed()),
+                },
+                None => None,
+            };
+            let written = match cloud.put(&c.note, base.map_or(note_row.map_or(0, |r| r.0), |b| b.1), text, by)? {
+                Put::Saved { version, .. } => version,
+                Put::Conflict(_) => return Err(changed()),
+            };
+            match base {
+                Some((was, _)) => restore.push(json!({ "path": c.note, "was": was, "version": written })),
+                None => undo["remove"] = json!(c.note),
+            }
+        }
+        if keep == "both" {
+            let to = {
+                let db = cloud.db();
+                let taken = |p: &str| matches!(notes::row(db, &t.instance, &t.vault, p), Ok(Some((_, _, false))));
+                copy::kept(&c, &taken)
+            };
+            let base = notes::row(cloud.db(), &t.instance, &t.vault, &to)?.map_or(0, |r| r.0);
+            if let Put::Conflict(_) = cloud.put(&to, base, copy_bytes, by)? {
+                return Err(changed());
+            }
+            undo["move"] = json!({ "from": to, "to": path });
+            kept_as = Some(to);
+        }
+        match cloud.delete(&path, copy_v, by)? {
+            Ok(gone) if keep != "both" => restore.push(json!({ "path": path, "was": copy_v, "version": gone })),
+            Ok(_) => {}
+            Err(_) => return Err(changed()),
+        }
+        if !restore.is_empty() {
+            undo["restore"] = json!(restore);
+        }
+        Ok(Json(json!({ "kept": keep, "relation": relation.map(relation_word), "note": c.note, "kept_as": kept_as, "undo": undo })))
+    })
+    .await
 }
 
 #[cfg(test)]

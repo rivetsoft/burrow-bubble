@@ -96,12 +96,12 @@ impl Cloud {
         Ok(())
     }
 
-    /// A link as the owner sees it: the note, its title now, and whether the note is still there.
+    /// A link as the owner sees it: the note, and whether the note is still there. Its title is
+    /// the file's name here; [`titled`] reads the note for the title it has now.
     #[allow(clippy::too_many_arguments)]
     fn link_json(&self, instance: &str, id: &str, token: &str, vault: &str, path: &str, created: i64, expires: Option<i64>) -> Value {
-        let file = notes::vault_dir(&self.data, instance, vault).join(path);
         let here = matches!(notes::row(self.db(), instance, vault, path), Ok(Some((_, _, false))));
-        let title = notes::summary(path, &std::fs::read_to_string(&file).unwrap_or_default()).0;
+        let title = notes::summary(path, "").0;
         json!({ "id": id, "token": token, "vault": vault, "path": path, "title": title, "created": created, "expires": expires, "gone": !here })
     }
 
@@ -248,6 +248,17 @@ pub fn routes() -> Router<App> {
     Router::new().route("/api/v1/note-links", get(list).post(make)).route("/api/v1/note-links/{id}", patch(change).delete(end)).route("/s/{token}", get(page)).route("/s/{token}/file", get(file))
 }
 
+/// A link with its note's title as the note has it now. The note is read here, with the server's
+/// lock let go.
+fn titled(data: &std::path::Path, by: &Session, mut link: Value) -> Value {
+    if let (Some(instance), Some(vault), Some(path)) = (&by.instance, link["vault"].as_str(), link["path"].as_str())
+        && let Ok(text) = std::fs::read_to_string(notes::vault_dir(data, instance, vault).join(path))
+    {
+        link["title"] = json!(notes::summary(path, &text).0);
+    }
+    link
+}
+
 fn with_url(mut link: Value, origin: &str) -> Value {
     link["url"] = json!(format!("{origin}/s/{}", link["token"].as_str().unwrap_or_default()));
     link
@@ -258,25 +269,44 @@ fn with_url(mut link: Value, origin: &str) -> Value {
 async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Response, Error> {
     let by = session(&app.cloud, &headers)?;
     let (origin, outside) = address(&headers);
-    let links: Vec<Value> = lock_cloud(&app.cloud).note_links(&by, now())?.into_iter().map(|l| with_url(l, &origin)).collect();
-    let may = by.instance.is_some() && by.scope == Scope::Full;
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(json!({ "links": links, "address": { "outside": outside }, "may_share": may }))).into_response())
+    notes::blocking(move || {
+        let (links, data) = {
+            let cloud = lock_cloud(&app.cloud);
+            (cloud.note_links(&by, now())?, cloud.data.clone())
+        };
+        let links: Vec<Value> = links.into_iter().map(|l| with_url(titled(&data, &by, l), &origin)).collect();
+        let may = by.instance.is_some() && by.scope == Scope::Full;
+        Ok(([(header::CACHE_CONTROL, "no-store")], Json(json!({ "links": links, "address": { "outside": outside }, "may_share": may }))).into_response())
+    })
+    .await
 }
 
 /// Shares a note by link ("vault", "path", "days"), or changes how long its link works.
 async fn make(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, Error> {
     let by = session(&app.cloud, &headers)?;
     let (origin, ..) = address(&headers);
-    let text = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-    let link = lock_cloud(&app.cloud).make_note_link(&by, &text("vault"), &text("path"), body["days"].as_i64().unwrap_or(0), now())?;
-    Ok((StatusCode::CREATED, [(header::CACHE_CONTROL, "no-store")], Json(with_url(link, &origin))).into_response())
+    notes::blocking(move || {
+        let text = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let (link, data) = {
+            let mut cloud = lock_cloud(&app.cloud);
+            (cloud.make_note_link(&by, &text("vault"), &text("path"), body["days"].as_i64().unwrap_or(0), now())?, cloud.data.clone())
+        };
+        Ok((StatusCode::CREATED, [(header::CACHE_CONTROL, "no-store")], Json(with_url(titled(&data, &by, link), &origin))).into_response())
+    })
+    .await
 }
 
 async fn change(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Result<Response, Error> {
     let by = session(&app.cloud, &headers)?;
     let (origin, ..) = address(&headers);
-    let link = lock_cloud(&app.cloud).change_note_link(&by, &id, &body, now())?;
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(with_url(link, &origin))).into_response())
+    notes::blocking(move || {
+        let (link, data) = {
+            let mut cloud = lock_cloud(&app.cloud);
+            (cloud.change_note_link(&by, &id, &body, now())?, cloud.data.clone())
+        };
+        Ok(([(header::CACHE_CONTROL, "no-store")], Json(with_url(titled(&data, &by, link), &origin))).into_response())
+    })
+    .await
 }
 
 async fn end(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Result<StatusCode, Error> {
@@ -331,49 +361,60 @@ fn busy(theme: &str) -> Response {
 async fn page(State(app): State<App>, Client(from): Client, Path(token): Path<String>, uri: Uri) -> Response {
     let theme = theme_of(&uri);
     let now = now();
-    let mut cloud = lock_cloud(&app.cloud);
-    if !cloud.link_hits.take(&from, now) {
-        return busy(theme);
-    }
-    let Ok(Some(s)) = cloud.link_target(&token, now) else { return gone(theme) };
-    let Ok(Some((_, _, false))) = notes::row(cloud.db(), &s.instance, &s.vault, &s.path) else { return gone(theme) };
-    let Ok(text) = std::fs::read_to_string(notes::vault_dir(&cloud.data, &s.instance, &s.vault).join(&s.path)) else { return gone(theme) };
-    let modified: i64 = cloud.db().query_row("SELECT modified FROM note_files WHERE instance = ?1 AND vault = ?2 AND path = ?3", params![s.instance, s.vault, s.path], |r| r.get(0)).unwrap_or(0);
-    let Ok(vault) = Vault::read(&cloud, &s, now) else { return gone(theme) };
-    drop(cloud);
-    let title = notes::summary(&s.path, &text).0;
-    let (body, _) = render(&text, &title, &s.path, &token, &vault);
-    let when = chrono::DateTime::from_timestamp(modified, 0).map(|d| format!("<p class=\"when\">Updated {}</p>", d.format("%B %-d, %Y"))).unwrap_or_default();
-    html(StatusCode::OK, theme, &title, &format!("<article class=\"note\">\n<header><h1>{}</h1>{when}</header>\n{body}</article>", esc(&title)))
+    let made = tokio::task::spawn_blocking(move || {
+        // The server's lock is held for the link and its vault's records, then let go while the note is read.
+        let mut cloud = lock_cloud(&app.cloud);
+        if !cloud.link_hits.take(&from, now) {
+            return busy(theme);
+        }
+        let Ok(Some(s)) = cloud.link_target(&token, now) else { return gone(theme) };
+        let Ok(Some((_, _, false))) = notes::row(cloud.db(), &s.instance, &s.vault, &s.path) else { return gone(theme) };
+        let file = notes::vault_dir(&cloud.data, &s.instance, &s.vault).join(&s.path);
+        let modified: i64 = cloud.db().query_row("SELECT modified FROM note_files WHERE instance = ?1 AND vault = ?2 AND path = ?3", params![s.instance, s.vault, s.path], |r| r.get(0)).unwrap_or(0);
+        let Ok(vault) = Vault::read(&cloud, &s, now) else { return gone(theme) };
+        drop(cloud);
+        let Ok(text) = std::fs::read_to_string(file) else { return gone(theme) };
+        let title = notes::summary(&s.path, &text).0;
+        let (body, _) = render(&text, &title, &s.path, &token, &vault);
+        let when = chrono::DateTime::from_timestamp(modified, 0).map(|d| format!("<p class=\"when\">Updated {}</p>", d.format("%B %-d, %Y"))).unwrap_or_default();
+        html(StatusCode::OK, theme, &title, &format!("<article class=\"note\">\n<header><h1>{}</h1>{when}</header>\n{body}</article>", esc(&title)))
+    })
+    .await;
+    made.unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 /// A picture the shared note shows, and nothing else in its vault.
 async fn file(State(app): State<App>, Client(from): Client, Path(token): Path<String>, uri: Uri) -> Response {
     let now = now();
-    let mut cloud = lock_cloud(&app.cloud);
-    if !cloud.link_hits.take(&from, now) {
-        let mut res = StatusCode::TOO_MANY_REQUESTS.into_response();
-        private(&mut res);
-        return res;
-    }
-    let missing = || {
-        let mut res = StatusCode::NOT_FOUND.into_response();
+    let made = tokio::task::spawn_blocking(move || {
+        let mut cloud = lock_cloud(&app.cloud);
+        if !cloud.link_hits.take(&from, now) {
+            let mut res = StatusCode::TOO_MANY_REQUESTS.into_response();
+            private(&mut res);
+            return res;
+        }
+        let missing = || {
+            let mut res = StatusCode::NOT_FOUND.into_response();
+            private(&mut res);
+            res
+        };
+        let Ok(Some(s)) = cloud.link_target(&token, now) else { return missing() };
+        let want = notes::query(&uri).get("path").cloned().unwrap_or_default();
+        let dir = notes::vault_dir(&cloud.data, &s.instance, &s.vault);
+        let Ok(vault) = Vault::read(&cloud, &s, now) else { return missing() };
+        drop(cloud);
+        let Ok(text) = std::fs::read_to_string(dir.join(&s.path)) else { return missing() };
+        let (_, pictures) = render(&text, "", &s.path, &token, &vault);
+        if !pictures.contains(&want) {
+            return missing();
+        }
+        let (Some(kind), Ok(bytes)) = (notes::picture_kind(&want), std::fs::read(dir.join(&want))) else { return missing() };
+        let mut res = ([(header::CONTENT_TYPE, kind), (header::CONTENT_SECURITY_POLICY, "sandbox")], bytes).into_response();
         private(&mut res);
         res
-    };
-    let Ok(Some(s)) = cloud.link_target(&token, now) else { return missing() };
-    let want = notes::query(&uri).get("path").cloned().unwrap_or_default();
-    let dir = notes::vault_dir(&cloud.data, &s.instance, &s.vault);
-    let Ok(text) = std::fs::read_to_string(dir.join(&s.path)) else { return missing() };
-    let Ok(vault) = Vault::read(&cloud, &s, now) else { return missing() };
-    let (_, pictures) = render(&text, "", &s.path, &token, &vault);
-    if !pictures.contains(&want) {
-        return missing();
-    }
-    let (Some(kind), Ok(bytes)) = (notes::picture_kind(&want), std::fs::read(dir.join(&want))) else { return missing() };
-    let mut res = ([(header::CONTENT_TYPE, kind), (header::CONTENT_SECURITY_POLICY, "sandbox")], bytes).into_response();
-    private(&mut res);
-    res
+    })
+    .await;
+    made.unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 /// What a shared note's page needs to know about its vault: its notes, which of them are shared

@@ -5,7 +5,7 @@
 //! a computer syncing the vault sees the same.
 
 use crate::auth::Error;
-use crate::http::{App, lock_cloud};
+use crate::http::App;
 use crate::notes::{self, MEMORIES, Put, Target};
 use axum::extract::{Json, Path, State};
 use axum::http::HeaderMap;
@@ -39,93 +39,99 @@ fn files_at(db: &rusqlite::Connection, t: &Target, at: &str) -> Result<Vec<(Stri
 /// Moves or renames a note or a folder (from, to): each file goes to its new place. Refused
 /// when something is there already, or a folder would go inside itself.
 pub async fn move_files(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
-    let t = target_for(&app, &headers, &at)?;
-    let (from, to) = (place(&body, "from")?, place(&body, "to")?);
-    let cloud = lock_cloud(&app.cloud);
-    notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
-    cloud.has_room(&t.instance)?;
-    if from == to {
-        return Ok(Json(json!({ "moved": [] })));
-    }
-    if to.starts_with(&format!("{from}/")) {
-        return Err(Error::BadRequest("A folder can't go inside itself.".into()));
-    }
-    let files = files_at(cloud.db(), &t, &from)?;
-    if files.is_empty() {
-        return Err(Error::NotFound);
-    }
-    let new_of = |p: &str| format!("{to}{}", &p[from.len()..]);
-    for (p, _) in &files {
-        let n = new_of(p);
-        if !notes::path_ok(&n) {
-            return Err(Error::BadRequest("That name won't work. Use names with no slash at either end, none starting with a dot.".into()));
+    notes::blocking(move || {
+        let t = target_for(&app, &headers, &at)?;
+        let (from, to) = (place(&body, "from")?, place(&body, "to")?);
+        let mut cloud = notes::hold(&app.cloud, &t.instance, &t.vault)?;
+        cloud.room_for(0)?;
+        if from == to {
+            return Ok(Json(json!({ "moved": [] })));
         }
-        if matches!(notes::row(cloud.db(), &t.instance, &t.vault, &n)?, Some((_, _, false))) || !files_at(cloud.db(), &t, &to)?.is_empty() {
-            return Err(Error::Conflict(format!("There's already something called {} there. Choose another name.", to.rsplit('/').next().unwrap_or(&to))));
+        if to.starts_with(&format!("{from}/")) {
+            return Err(Error::BadRequest("A folder can't go inside itself.".into()));
         }
-    }
-    let dir = notes::vault_dir(&cloud.data, &t.instance, &t.vault);
-    let mut moved = Vec::new();
-    for (p, v) in files {
-        let n = new_of(&p);
-        let bytes = std::fs::read(dir.join(&p)).map_err(|e| Error::Internal(e.to_string()))?;
-        let base = notes::row(cloud.db(), &t.instance, &t.vault, &n)?.map_or(0, |r| r.0);
-        if let Put::Conflict(_) = notes::put_file(&cloud, &t.instance, &t.vault, &n, base, bytes, &t.who.device)? {
-            return Err(Error::Conflict(format!("{n} changed on another device while it moved.")));
+        let files = files_at(cloud.db(), &t, &from)?;
+        if files.is_empty() {
+            return Err(Error::NotFound);
         }
-        // The link goes with the note before its old place is deleted, which would end it.
-        crate::note_links::moved(cloud.db(), &t.instance, &t.vault, &p, &n)?;
-        if notes::delete_file(&cloud, &t.instance, &t.vault, &p, v, &t.who.device)?.is_err() {
-            return Err(Error::Conflict(format!("{p} changed on another device while it moved, so it's kept in both places.")));
+        let new_of = |p: &str| format!("{to}{}", &p[from.len()..]);
+        for (p, _) in &files {
+            let n = new_of(p);
+            if !notes::path_ok(&n) {
+                return Err(Error::BadRequest("That name won't work. Use names with no slash at either end, none starting with a dot.".into()));
+            }
+            if matches!(notes::row(cloud.db(), &t.instance, &t.vault, &n)?, Some((_, _, false))) || !files_at(cloud.db(), &t, &to)?.is_empty() {
+                return Err(Error::Conflict(format!("There's already something called {} there. Choose another name.", to.rsplit('/').next().unwrap_or(&to))));
+            }
         }
-        moved.push(json!({ "from": p, "to": n }));
-    }
-    Ok(Json(json!({ "moved": moved })))
+        let mut moved = Vec::new();
+        for (p, v) in files {
+            let n = new_of(&p);
+            let bytes = cloud.read(&p).map_err(|e| Error::Internal(e.to_string()))?;
+            let base = notes::row(cloud.db(), &t.instance, &t.vault, &n)?.map_or(0, |r| r.0);
+            if let Put::Conflict(_) = cloud.put(&n, base, bytes, &t.who.device)? {
+                return Err(Error::Conflict(format!("{n} changed on another device while it moved.")));
+            }
+            // The link goes with the note before its old place is deleted, which would end it.
+            crate::note_links::moved(cloud.db(), &t.instance, &t.vault, &p, &n)?;
+            if cloud.delete(&p, v, &t.who.device)?.is_err() {
+                return Err(Error::Conflict(format!("{p} changed on another device while it moved, so it's kept in both places.")));
+            }
+            moved.push(json!({ "from": p, "to": n }));
+        }
+        Ok(Json(json!({ "moved": moved })))
+    })
+    .await
 }
 
 /// Deletes a note or a folder (path) into the server's trash. The answer lists each file with
 /// the version it had and the version of its delete, which restore takes to bring it back.
 pub async fn remove(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
-    let t = target_for(&app, &headers, &at)?;
-    let path = place(&body, "path")?;
-    let cloud = lock_cloud(&app.cloud);
-    notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
-    let files = files_at(cloud.db(), &t, &path)?;
-    if files.is_empty() {
-        return Err(Error::NotFound);
-    }
-    let mut undo = Vec::new();
-    for (p, v) in files {
-        match notes::delete_file(&cloud, &t.instance, &t.vault, &p, v, &t.who.device)? {
-            Ok(gone) => undo.push(json!({ "path": p, "was": v, "version": gone })),
-            Err(_) => return Err(Error::Conflict(format!("{p} changed on another device, so it's kept."))),
+    notes::blocking(move || {
+        let t = target_for(&app, &headers, &at)?;
+        let path = place(&body, "path")?;
+        let mut cloud = notes::hold(&app.cloud, &t.instance, &t.vault)?;
+        let files = files_at(cloud.db(), &t, &path)?;
+        if files.is_empty() {
+            return Err(Error::NotFound);
         }
-    }
-    Ok(Json(json!({ "undo": undo })))
+        let mut undo = Vec::new();
+        for (p, v) in files {
+            match cloud.delete(&p, v, &t.who.device)? {
+                Ok(gone) => undo.push(json!({ "path": p, "was": v, "version": gone })),
+                Err(_) => return Err(Error::Conflict(format!("{p} changed on another device, so it's kept."))),
+            }
+        }
+        Ok(Json(json!({ "undo": undo })))
+    })
+    .await
 }
 
 /// Brings back files deleted with remove, from the server's trash, each at its place: items as
 /// remove listed them. Through a share, only files deleted since it was shared.
 pub async fn restore(State(app): State<App>, headers: HeaderMap, Path(at): Path<HashMap<String, String>>, Json(body): Json<Value>) -> Result<Json<Value>, Error> {
-    let t = target_for(&app, &headers, &at)?;
-    let cloud = lock_cloud(&app.cloud);
-    notes::has_vault(cloud.db(), &t.instance, &t.vault)?;
-    cloud.has_room(&t.instance)?;
-    let since = t.shared.unwrap_or(i64::MIN);
-    let deleted_at = |d: &std::path::Path| d.file_name().and_then(|n| n.to_str()?.rsplit('-').next()?.parse::<i64>().ok());
-    let trash: Vec<std::path::PathBuf> = std::fs::read_dir(cloud.data.join("trash")).into_iter().flatten().flatten().map(|e| e.path()).filter(|d| deleted_at(d).is_some_and(|when| when >= since)).collect();
-    let mut back = Vec::new();
-    for item in body["items"].as_array().into_iter().flatten() {
-        let path = place(item, "path")?;
-        let (was, version) = (item["was"].as_i64().unwrap_or(-1), item["version"].as_i64().unwrap_or(-1));
-        let kept = format!("{}-note-{was}-", t.instance);
-        let bytes = trash.iter().filter(|d| d.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&kept))).find_map(|d| std::fs::read(d.join(&t.vault).join(&path)).ok()).ok_or_else(|| Error::Conflict(format!("{path} isn't in the server's trash any more.")))?;
-        match notes::put_file(&cloud, &t.instance, &t.vault, &path, version, bytes, &t.who.device)? {
-            Put::Saved { version, .. } => back.push(json!({ "path": path, "version": version })),
-            Put::Conflict(_) => return Err(Error::Conflict(format!("{path} was made again on another device, so it's kept as it is."))),
+    notes::blocking(move || {
+        let t = target_for(&app, &headers, &at)?;
+        let mut cloud = notes::hold(&app.cloud, &t.instance, &t.vault)?;
+        cloud.room_for(0)?;
+        let since = t.shared.unwrap_or(i64::MIN);
+        let deleted_at = |d: &std::path::Path| d.file_name().and_then(|n| n.to_str()?.rsplit('-').next()?.parse::<i64>().ok());
+        let trash_dir = cloud.data.join("trash");
+        let trash: Vec<std::path::PathBuf> = cloud.off(|| std::fs::read_dir(trash_dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|d| deleted_at(d).is_some_and(|when| when >= since)).collect());
+        let mut back = Vec::new();
+        for item in body["items"].as_array().into_iter().flatten() {
+            let path = place(item, "path")?;
+            let (was, version) = (item["was"].as_i64().unwrap_or(-1), item["version"].as_i64().unwrap_or(-1));
+            let kept = format!("{}-note-{was}-", t.instance);
+            let bytes = cloud.off(|| trash.iter().filter(|d| d.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&kept))).find_map(|d| std::fs::read(d.join(&t.vault).join(&path)).ok())).ok_or_else(|| Error::Conflict(format!("{path} isn't in the server's trash any more.")))?;
+            match cloud.put(&path, version, bytes, &t.who.device)? {
+                Put::Saved { version, .. } => back.push(json!({ "path": path, "version": version })),
+                Put::Conflict(_) => return Err(Error::Conflict(format!("{path} was made again on another device, so it's kept as it is."))),
+            }
         }
-    }
-    Ok(Json(json!({ "restored": back })))
+        Ok(Json(json!({ "restored": back })))
+    })
+    .await
 }
 
 #[cfg(test)]
