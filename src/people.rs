@@ -262,6 +262,12 @@ impl Cloud {
         Error::Forbidden(format!("Your Burrow is full ({}). Delete something or ask {owner} for more.", size(most)))
     }
 
+    /// What an instance's rows in the database hold, the part of [`Cloud::stored`] that needs the
+    /// server's lock; [`usage`] is the rest.
+    pub(crate) fn rows_of(&self, instance: &str) -> u64 {
+        rows(self.db(), instance).unwrap_or(0)
+    }
+
     /// How much an instance holds, as its limit counts it.
     pub fn stored(&self, instance: &str) -> u64 {
         usage(&self.data, instance) + rows(self.db(), instance).unwrap_or(0)

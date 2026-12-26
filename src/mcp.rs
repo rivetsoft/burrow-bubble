@@ -11,7 +11,7 @@ use crate::agents::{Agent, agent_of, origin, preflight, with_cors};
 use crate::ai;
 use crate::auth::Cloud;
 use crate::http::{App, lock_cloud};
-use crate::notes::{Put, delete_file, has_vault, path_ok, put_file, row, summary, vault_dir};
+use crate::notes::{Held, Put, has_vault, hold, path_ok, row, summary, vault_dir};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -109,7 +109,7 @@ fn one(app: &App, agent: &Agent, m: &Value) -> Option<Value> {
             if !tools_for(&lock_cloud(&app.cloud), agent).iter().any(|t| t["name"] == name) {
                 return Some(fail(id, -32602, &format!("There's no tool {name} for this agent.")));
             }
-            let answer = if READS_MANY.contains(&name) { read_many(&app.cloud, agent, name, &args) } else { call(&lock_cloud(&app.cloud), agent, name, &args) };
+            let answer = if READS_MANY.contains(&name) { read_many(&app.cloud, agent, name, &args) } else { call(&app.cloud, agent, name, &args) };
             match answer {
                 Ok(text) => json!({ "content": [{ "type": "text", "text": text }] }),
                 Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
@@ -218,15 +218,15 @@ fn note_path(args: &Value, k: &str) -> Result<String, String> {
 }
 
 /// A note's text and version, if it's there.
-fn read(cloud: &Cloud, agent: &Agent, vault: &str, path: &str) -> Result<(String, i64), String> {
+fn read(cloud: &mut Held, agent: &Agent, vault: &str, path: &str) -> Result<(String, i64), String> {
     match row(cloud.db(), &agent.instance, vault, path).map_err(|_| "The server couldn't read its records.".to_string())? {
-        Some((v, _, false)) => Ok((std::fs::read_to_string(vault_dir(&cloud.data, &agent.instance, vault).join(path)).map_err(|_| format!("{path} isn't text."))?, v)),
+        Some((v, _, false)) => Ok((cloud.text(path).map_err(|_| format!("{path} isn't text."))?, v)),
         _ => Err(format!("There's no note {path} in {vault}.")),
     }
 }
 
-fn save(cloud: &Cloud, agent: &Agent, vault: &str, path: &str, base: i64, text: String) -> Result<String, String> {
-    match put_file(cloud, &agent.instance, vault, path, base, text.into_bytes(), &format!("agent:{}", agent.id)).map_err(|_| "The server couldn't save it.".to_string())? {
+fn save(cloud: &mut Held, agent: &Agent, vault: &str, path: &str, base: i64, text: String) -> Result<String, String> {
+    match cloud.put(path, base, text.into_bytes(), &format!("agent:{}", agent.id)).map_err(|_| "The server couldn't save it.".to_string())? {
         Put::Saved { .. } => Ok(format!("Saved {path} in {vault}. Rivet Notes shows it on the person's computers once they sync.")),
         Put::Conflict(_) => Err(format!("{path} changed while this was being saved. Read it again and redo the change.")),
     }
@@ -328,20 +328,26 @@ fn replace_section(note: &str, section: &str, text: &str) -> Option<String> {
     Some(format!("{}{body}{}", lines[..=start].concat(), lines[end..].concat()))
 }
 
-fn call(cloud: &Cloud, agent: &Agent, name: &str, args: &Value) -> Result<String, String> {
-    match name {
-        "notes_list_vaults" => {
+/// One of the tools that read or change one note. The note's vault is held for the whole of it,
+/// so a change is made to the text it read; the server's lock is let go around each file.
+fn call(shared: &crate::http::Shared, agent: &Agent, name: &str, args: &Value) -> Result<String, String> {
+    if name == "notes_list_vaults" {
+        let cloud = &lock_cloud(shared);
+        return {
             let mut stmt = cloud.db().prepare("SELECT v.name, (SELECT COUNT(*) FROM note_files f WHERE f.instance = v.instance AND f.vault = v.name AND f.deleted = 0 AND f.path LIKE '%.md') FROM note_vaults v WHERE v.instance = ?1 ORDER BY v.name COLLATE NOCASE").map_err(|e| e.to_string())?;
             let open = vaults(cloud, agent)?.0;
             let list: Vec<Value> = stmt.query_map([&agent.instance], |r| Ok(json!({ "vault": r.get::<_, String>(0)?, "notes": r.get::<_, i64>(1)? }))).map_err(|e| e.to_string())?.filter_map(Result::ok).filter(|v| open.iter().any(|o| v["vault"] == o.as_str())).collect();
             with_hidden(if list.is_empty() { "No vaults AI can read.".into() } else { pretty(json!(list)) }, cloud, agent, true)
-        }
-        "notes_read" => {
-            let vault = vault_of(cloud, agent, args)?;
-            Ok(read(cloud, agent, &vault, &note_path(args, "path")?)?.0)
-        }
+        };
+    }
+    if !["notes_read", "notes_create", "notes_edit", "notes_move", "notes_add_task", "notes_tick_task"].contains(&name) {
+        return Err(format!("There's no tool {name}."));
+    }
+    let vault = vault_of(&lock_cloud(shared), agent, args)?;
+    let cloud = &mut hold(shared, &agent.instance, &vault).map_err(|_| format!("There's no vault called {vault}. notes_list_vaults lists them."))?;
+    match name {
+        "notes_read" => Ok(read(cloud, agent, &vault, &note_path(args, "path")?)?.0),
         "notes_create" => {
-            let vault = vault_of(cloud, agent, args)?;
             let path = note_path(args, "path")?;
             if read(cloud, agent, &vault, &path).is_ok() {
                 return Err(format!("{path} is there already. Use notes_edit to change it."));
@@ -350,7 +356,6 @@ fn call(cloud: &Cloud, agent: &Agent, name: &str, args: &Value) -> Result<String
             save(cloud, agent, &vault, &path, base, arg(args, "text")?)
         }
         "notes_edit" => {
-            let vault = vault_of(cloud, agent, args)?;
             let path = note_path(args, "path")?;
             let (now, v) = read(cloud, agent, &vault, &path)?;
             let text = arg(args, "text")?;
@@ -361,7 +366,6 @@ fn call(cloud: &Cloud, agent: &Agent, name: &str, args: &Value) -> Result<String
             save(cloud, agent, &vault, &path, v, new)
         }
         "notes_move" => {
-            let vault = vault_of(cloud, agent, args)?;
             let (from, to) = (note_path(args, "path")?, note_path(args, "to")?);
             let (text, v) = read(cloud, agent, &vault, &from)?;
             if read(cloud, agent, &vault, &to).is_ok() {
@@ -369,11 +373,10 @@ fn call(cloud: &Cloud, agent: &Agent, name: &str, args: &Value) -> Result<String
             }
             let base = row(cloud.db(), &agent.instance, &vault, &to).ok().flatten().map_or(0, |r| r.0);
             save(cloud, agent, &vault, &to, base, text)?;
-            delete_file(cloud, &agent.instance, &vault, &from, v, &format!("agent:{}", agent.id)).map_err(|_| "The server couldn't remove the old note.".to_string())?.map_err(|_| format!("{from} changed while it was moved; both are kept."))?;
+            cloud.delete(&from, v, &format!("agent:{}", agent.id)).map_err(|_| "The server couldn't remove the old note.".to_string())?.map_err(|_| format!("{from} changed while it was moved; both are kept."))?;
             Ok(format!("Moved {from} to {to} in {vault}."))
         }
         "notes_add_task" => {
-            let vault = vault_of(cloud, agent, args)?;
             let path = note_path(args, "path")?;
             let (mut now, v) = read(cloud, agent, &vault, &path)?;
             if !now.is_empty() && !now.ends_with('\n') {
@@ -383,7 +386,6 @@ fn call(cloud: &Cloud, agent: &Agent, name: &str, args: &Value) -> Result<String
             save(cloud, agent, &vault, &path, v, now)
         }
         "notes_tick_task" => {
-            let vault = vault_of(cloud, agent, args)?;
             let path = note_path(args, "path")?;
             let (now, v) = read(cloud, agent, &vault, &path)?;
             let done = args["done"].as_bool().unwrap_or(true);

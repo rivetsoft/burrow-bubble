@@ -26,50 +26,66 @@ pub fn routes() -> Router<App> {
 async fn home(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Result<Json<Value>, Error> {
     let who = session(&app.cloud, &headers)?;
     let today = notes::query(&uri).get("today").filter(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()).cloned().unwrap_or_else(|| chrono::Local::now().date_naive().to_string());
-    let cloud = lock_cloud(&app.cloud);
-    let db = cloud.db();
-    // Each vault as the web app knows it: its own by name, a shared one by "/" and its share.
-    let mut vaults: Vec<(String, String, String, bool)> = Vec::new();
-    if let Some(i) = &who.instance {
-        let mut stmt = db.prepare("SELECT name FROM note_vaults WHERE instance = ?1 ORDER BY name COLLATE NOCASE")?;
-        let names: Vec<String> = stmt.query_map([i], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        vaults.extend(names.into_iter().filter(|n| n != MEMORIES).map(|n| (n.clone(), i.clone(), n, false)));
-    }
-    for (id, g) in cloud.shared_with(&who.person, "vault")? {
-        vaults.push((format!("/{id}"), g.instance, g.thing, !g.edit));
-    }
-    let triggers = notes::todo_tags(db, who.instance.as_deref());
-    let (mut todos, mut recent, mut read_only) = (Vec::new(), Vec::new(), Vec::new());
-    for (key, instance, vault, to_read) in &vaults {
-        if *to_read {
-            read_only.push(key.clone());
+    notes::blocking(move || {
+        // The server's lock is held for its records only, and let go while notes are read.
+        let cloud = lock_cloud(&app.cloud);
+        let db = cloud.db();
+        // Each vault as the web app knows it: its own by name, a shared one by "/" and its share.
+        let mut vaults: Vec<(String, String, String, bool)> = Vec::new();
+        if let Some(i) = &who.instance {
+            let mut stmt = db.prepare("SELECT name FROM note_vaults WHERE instance = ?1 ORDER BY name COLLATE NOCASE")?;
+            let names: Vec<String> = stmt.query_map([i], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            vaults.extend(names.into_iter().filter(|n| n != MEMORIES).map(|n| (n.clone(), i.clone(), n, false)));
         }
-        for mut t in crate::todos::in_vault(&cloud, instance, vault, &triggers)? {
-            let due = t["due"].as_str().unwrap_or_default();
-            if due.is_empty() || due > today.as_str() || (t["done"] == true && due != today) {
-                continue;
+        for (id, g) in cloud.shared_with(&who.person, "vault")? {
+            vaults.push((format!("/{id}"), g.instance, g.thing, !g.edit));
+        }
+        let triggers = notes::todo_tags(db, who.instance.as_deref());
+        let mut newest = Vec::new();
+        for (_, instance, vault, _) in &vaults {
+            let mut stmt = db.prepare("SELECT path, modified FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0 AND path LIKE '%.md' ORDER BY modified DESC, path LIMIT ?3")?;
+            let rows: Vec<(String, i64)> = stmt.query_map(params![instance, vault, NOTES as i64], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+            newest.push(rows);
+        }
+        let shared = cloud.shares(&who, now())?["with_me"].take();
+        let instances: Vec<(String, u64)> = if who.role == "owner" {
+            let mut stmt = db.prepare("SELECT instance FROM people WHERE instance IS NOT NULL")?;
+            let all: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            all.into_iter().map(|i| (cloud.rows_of(&i), i)).map(|(rows, i)| (i, rows)).collect()
+        } else {
+            Vec::new()
+        };
+        let data = cloud.data.clone();
+        drop(cloud);
+        let (mut todos, mut recent, mut read_only) = (Vec::new(), Vec::new(), Vec::new());
+        for ((key, instance, vault, to_read), rows) in vaults.iter().zip(newest) {
+            if *to_read {
+                read_only.push(key.clone());
             }
-            t["vault"] = json!(key);
-            todos.push(t);
+            for mut t in crate::todos::in_vault(&app.cloud, instance, vault, &triggers)? {
+                let due = t["due"].as_str().unwrap_or_default();
+                if due.is_empty() || due > today.as_str() || (t["done"] == true && due != today) {
+                    continue;
+                }
+                t["vault"] = json!(key);
+                todos.push(t);
+            }
+            let dir = notes::vault_dir(&data, instance, vault);
+            for (path, modified) in rows {
+                let text = std::fs::read_to_string(dir.join(&path)).unwrap_or_default();
+                let (title, snippet, _) = notes::summary(&path, &text);
+                recent.push(json!({ "vault": key, "path": path, "title": title, "snippet": snippet, "modified": modified }));
+            }
         }
-        let dir = notes::vault_dir(&cloud.data, instance, vault);
-        let mut stmt = db.prepare("SELECT path, modified FROM note_files WHERE instance = ?1 AND vault = ?2 AND deleted = 0 AND path LIKE '%.md' ORDER BY modified DESC, path LIMIT ?3")?;
-        let rows: Vec<(String, i64)> = stmt.query_map(params![instance, vault, NOTES as i64], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-        for (path, modified) in rows {
-            let text = std::fs::read_to_string(dir.join(&path)).unwrap_or_default();
-            let (title, snippet, _) = notes::summary(&path, &text);
-            recent.push(json!({ "vault": key, "path": path, "title": title, "snippet": snippet, "modified": modified }));
+        recent.sort_by_key(|n| std::cmp::Reverse(n["modified"].as_i64().unwrap_or(0)));
+        recent.truncate(NOTES);
+        let mut out = json!({ "todos": todos, "todo_tags": triggers, "read_only": read_only, "notes": recent, "shared": shared });
+        if who.role == "owner" {
+            out["server"] = json!({ "version": env!("CARGO_PKG_VERSION"), "usage": instances.iter().map(|(i, rows)| crate::people::usage(&data, i) + rows).sum::<u64>() });
         }
-    }
-    recent.sort_by_key(|n| std::cmp::Reverse(n["modified"].as_i64().unwrap_or(0)));
-    recent.truncate(NOTES);
-    let mut out = json!({ "todos": todos, "todo_tags": triggers, "read_only": read_only, "notes": recent, "shared": cloud.shares(&who, now())?["with_me"] });
-    if who.role == "owner" {
-        let mut stmt = db.prepare("SELECT instance FROM people WHERE instance IS NOT NULL")?;
-        let instances: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        out["server"] = json!({ "version": env!("CARGO_PKG_VERSION"), "usage": instances.iter().map(|i| cloud.stored(i)).sum::<u64>() });
-    }
-    Ok(Json(out))
+        Ok(Json(out))
+    })
+    .await
 }
 
 #[cfg(test)]
