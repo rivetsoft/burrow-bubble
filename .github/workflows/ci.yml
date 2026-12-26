@@ -133,6 +133,16 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: node "$GITHUB_WORKSPACE/tests/web/calendar.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
 
+      # The groups and their counts, adding from the line, ticking, changing and deleting with Undo, the board, search, and a phone.
+      - name: Check Todos
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/todos.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
+      # Preferences, Devices: the list, renaming, forgetting, a computer made a phone, a pairing code, and what a phone may do.
+      - name: Check Devices
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/tests/web/devices.mjs" "$GITHUB_WORKSPACE/target/debug/burrow-bubble"
+
       # A picture of the person's own behind Home, and Home's text at WCAG AA over it.
       - name: Check Home's picture
         working-directory: ${{ runner.temp }}

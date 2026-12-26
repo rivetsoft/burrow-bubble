@@ -1,0 +1,1 @@
+- Preferences, Devices: Pair a Device closes a rename or a Forget question left open, so the pairing code isn't shown beside an unfinished change.

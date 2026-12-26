@@ -352,7 +352,7 @@ PAGES.devices = async (box) => {
     installRow() });
   put(box, heading("This device", 2), card);
 
-  put(box, intro("Devices", "Everything paired with this server, at " + location.origin + ". Forget one and it's signed out at once.", full() ? btn("", "accent", () => ((P.form = "kinds"), (P.pairing = null), stopPairing(), showPage()), { html: I("plus") + "Pair a Device" }) : null));
+  put(box, intro("Devices", "Everything paired with this server, at " + location.origin + ". Forget one and it's signed out at once.", full() ? btn("", "accent", () => ((P.form = "kinds"), (P.pairing = null), (P.edit = P.sure = P.error = ""), stopPairing(), showPage()), { html: I("plus") + "Pair a Device" }) : null));
   if (P.form === "kinds") {
     const kind = (k, icon, label, sub) => h("button", { type: "button", class: "kind", onclick: () => act(async () => {
       P.form = "";
